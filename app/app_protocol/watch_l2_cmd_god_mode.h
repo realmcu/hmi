@@ -7,13 +7,35 @@
 extern "C" {
 #endif
 
-/* 0x15 god mode: privileged, phone -> watch only. */
-#define WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE   0x01u
+/* 0x15 god mode: privileged debug channel. The system-config update is a
+ * START / READY / DATA* / END / RESULT session carried by five keys.
+ *
+ * This header only owns the wire keys and statuses. Session state, image
+ * validation, flash writes and reboot policy live in app_god. */
+#define WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_REQUEST 0x01u
+#define WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_READY   0x02u
+#define WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_DATA    0x03u
+#define WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_END     0x04u
+#define WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_RESULT  0x05u
 
-/* Response carries the same key and a 1-byte status value. */
-#define WATCH_L2_GOD_MODE_STATUS_OK              0x00u
-#define WATCH_L2_GOD_MODE_STATUS_UNSUPPORTED     0x01u
-#define WATCH_L2_GOD_MODE_STATUS_NOT_IMPLEMENTED 0x02u
+/* UPDATE_READY status. */
+#define WATCH_L2_GOD_MODE_READY_OK           0x00u
+#define WATCH_L2_GOD_MODE_READY_BUSY         0x01u
+#define WATCH_L2_GOD_MODE_READY_INVALID_SIZE 0x02u
+#define WATCH_L2_GOD_MODE_READY_NO_MEMORY    0x03u
+
+/* UPDATE_RESULT status. */
+#define WATCH_L2_GOD_MODE_RESULT_OK           0x00u
+#define WATCH_L2_GOD_MODE_RESULT_CRC_MISMATCH 0x01u
+#define WATCH_L2_GOD_MODE_RESULT_INCOMPLETE   0x02u
+#define WATCH_L2_GOD_MODE_RESULT_NO_SESSION   0x03u
+#define WATCH_L2_GOD_MODE_RESULT_INVALID_IMAGE 0x04u
+#define WATCH_L2_GOD_MODE_RESULT_NO_MEMORY     0x05u
+#define WATCH_L2_GOD_MODE_RESULT_WRITE_FAIL    0x06u
+#define WATCH_L2_GOD_MODE_RESULT_VERIFY_FAIL   0x07u
+
+/* Value of a response for a key the firmware does not define. */
+#define WATCH_L2_GOD_MODE_STATUS_UNSUPPORTED_KEY 0x7Fu
 
 void watch_l2_god_mode_register(void);
 
