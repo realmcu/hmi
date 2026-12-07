@@ -87,5 +87,5 @@ static void bt_task_entry(void *p_param)
 
 void hmi_bt_task_init(void)
 {
-    os_task_create(&app_task_handle, "bt_task", bt_task_entry, 0, BLE_TASK_STACK_SIZE, 2);
+    os_task_create(&app_task_handle, "bt_task", bt_task_entry, 0, BLE_TASK_STACK_SIZE, 3);
 }

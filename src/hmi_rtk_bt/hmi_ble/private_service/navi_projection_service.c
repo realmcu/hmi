@@ -1142,7 +1142,7 @@ static void navi_handle_frame_packet(const uint8_t *data, uint16_t len)
 #define NAVI_FILE_TYPE_VIDEO           0x02
 #define NAVI_FILE_TYPE_RAW             0x03
 
-/* 248 (L1 max payload) - 5 (L2 header) - 2 (chunk seq) */
+/* 248 (L1 max payload) -  (L2 header) - 2 (chunk seq) */
 #define NAVI_FILE_CHUNK_MAX            241U
 #define NAVI_FILE_CHUNK_REQ_MAX        2048U
 #define NAVI_FILE_SESSION_TIMEOUT_MS   10000UL
@@ -1601,15 +1601,9 @@ static void navi_file_dispatch(uint8_t key, const uint8_t *v, uint16_t len)
 #define NAVI_STREAM_WIDTH   513u
 #define NAVI_STREAM_HEIGHT  463u
 
-/* Sampling rate the device asks the phone for. 513x463 JPEG at quality 50 costs
- * roughly 7 KB per frame, and a single BLE link sustains about 90 KB/s here, so
- * five frames per second leaves headroom for retransmission. */
 #define NAVI_REQUEST_FPS    5u
 
-/* JPEG quality the phone should encode with. At 513x463 this keeps a frame
- * around 7 KB, comfortably inside the transport buffer, so the phone does not
- * have to discover the ceiling by getting NO_SPACE back. */
-#define NAVI_RECOMMEND_QUALITY 50u
+#define NAVI_RECOMMEND_QUALITY 35u
 
 /* Largest compressed frame the GUI stream pool can hold. Keep in sync with
  * APP_STREAM_MAX_FRAME in DashboardMain_user.c; the live value is read from the
