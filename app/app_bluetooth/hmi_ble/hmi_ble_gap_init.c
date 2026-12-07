@@ -253,6 +253,12 @@ void hmi_ble_gap_update_adv_identity(void)
             public_bd_addr_valid |= public_bd_addr[i] != 0;
         }
     }
+    /* Identify the unit on the bench: this is the address the controller
+     * advertises with, and it comes from the OCCD config, so it also shows
+     * whether a config write actually landed. */
+    APP_PRINT_ERROR6("BLE adv MAC %02x:%02x:%02x:%02x:%02x:%02x",
+                     public_bd_addr[5], public_bd_addr[4], public_bd_addr[3],
+                     public_bd_addr[2], public_bd_addr[1], public_bd_addr[0]);
 
     if (app_ota_mode_is_active())
     {

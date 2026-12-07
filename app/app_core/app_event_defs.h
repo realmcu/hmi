@@ -99,6 +99,16 @@ enum
     /* Record (0xC00~) */
     EVT_RECORD_START_REQ     = 0x0C00, /* payload: none */
     EVT_RECORD_STOP_REQ      = 0x0C01, /* payload: app_evt_record_stop_t */
+
+    /* God mode / privileged operations (0xD00~)
+     *
+     * The protocol layer owns the session buffer. It publishes END with
+     * [const uint8_t *buf][uint32_t size]; app_god validates/writes the
+     * buffer and publishes DONE with [const uint8_t *buf][uint8_t status].
+     * The protocol layer frees the buffer after DONE.
+     */
+    EVT_GOD_SYSTEM_CONFIG_UPDATE_END  = 0x0D00, /* payload: buf + size */
+    EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE = 0x0D01, /* payload: buf + status */
 };
 
 /* -------- Payload structs -------- */
@@ -203,6 +213,22 @@ typedef struct
 {
     uint8_t success;
 } app_evt_voice_prompt_rsp_t;
+
+typedef enum
+{
+    APP_GOD_OK = 0,
+    APP_GOD_BUSY,
+    APP_GOD_INVALID_SIZE,
+    APP_GOD_BAD_SEQ,
+    APP_GOD_INCOMPLETE,
+    APP_GOD_CRC_MISMATCH,
+    APP_GOD_NO_SESSION,
+    APP_GOD_INVALID_IMAGE,
+    APP_GOD_NO_MEMORY,
+    APP_GOD_WRITE_FAIL,
+    APP_GOD_VERIFY_FAIL,
+    APP_GOD_UNSUPPORTED_OP,
+} app_god_status_t;
 
 #ifdef __cplusplus
 }

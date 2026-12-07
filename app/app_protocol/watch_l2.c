@@ -1,5 +1,6 @@
 #include "watch_l2.h"
 #include "honey_protocol_log.h"
+#include "trace.h"
 
 #include <stdbool.h>
 
@@ -97,6 +98,8 @@ void watch_l2_handle(const uint8_t *data, uint16_t len)
 
     uint8_t cmd_id  = data[0];
     uint8_t version = (uint8_t)(data[1] >> 4);
+    APP_PRINT_ERROR2("watch_l2 cmd=0x%02x len=%u",
+                     (unsigned)cmd_id, (unsigned)len);
 
     watch_l2_kv_t kvs[L2_MAX_KVS];
     uint8_t     n = 0;

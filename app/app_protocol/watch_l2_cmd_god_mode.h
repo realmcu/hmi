@@ -10,8 +10,9 @@ extern "C" {
 /* 0x15 god mode: privileged debug channel. The system-config update is a
  * START / READY / DATA* / END / RESULT session carried by five keys.
  *
- * This header only owns the wire keys and statuses. Session state, image
- * validation, flash writes and reboot policy live in app_god. */
+ * This header only owns the wire keys and statuses. The protocol layer owns
+ * the session buffer/CRC; app_god owns image validation, flash writes and
+ * reboot policy. */
 #define WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_REQUEST 0x01u
 #define WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_READY   0x02u
 #define WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_DATA    0x03u
@@ -36,6 +37,9 @@ extern "C" {
 
 /* Value of a response for a key the firmware does not define. */
 #define WATCH_L2_GOD_MODE_STATUS_UNSUPPORTED_KEY 0x7Fu
+
+/* Largest DATA payload the phone may put in one L2 frame. */
+#define WATCH_L2_GOD_MODE_CHUNK_MAX 1024u
 
 void watch_l2_god_mode_register(void);
 

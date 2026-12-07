@@ -1,15 +1,19 @@
 /*
  * watch_l2_cmd_god_mode.c
  *
- * Thin wire adapter for the privileged god-mode channel. It only parses the
- * L2 keys and publishes EVT_GOD_CMD; all privileged work (session state,
- * image validation, flash write, rollback and reboot) lives in app_god.
+ * Wire adapter and session owner for the privileged god-mode channel.
+ *
+ * The protocol layer owns the system-config buffer: REQUEST allocates it,
+ * DATA fills it, and END publishes {buffer, size} to app_god. app_god
+ * validates/writes the buffer and publishes {buffer, status} back; this
+ * layer frees the buffer and replies to the phone.
  */
 
 #include "watch_l2_cmd_god_mode.h"
 #include "watch_l2.h"
 #include "honey_protocol.h"
 #include "honey_protocol_log.h"
+#include "trace.h"
 
 #include "app_event.h"
 #include "app_event_defs.h"
@@ -19,15 +23,29 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint32_t be16(const uint8_t *p)
-{
-    return ((uint32_t)p[0] << 8) | (uint32_t)p[1];
-}
+static uint8_t *s_buf;
+static uint32_t s_size;
+static uint32_t s_received;
+static uint32_t s_crc;
+static bool     s_active;
 
 static uint32_t be32(const uint8_t *p)
 {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16)
            | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static uint32_t crc32_update(uint32_t crc, const uint8_t *data, uint16_t len)
+{
+    for (uint16_t i = 0; i < len; i++)
+    {
+        crc ^= data[i];
+        for (uint8_t bit = 0; bit < 8u; bit++)
+        {
+            crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+        }
+    }
+    return crc;
 }
 
 static void god_mode_send(uint8_t key, const uint8_t *val, uint16_t val_len)
@@ -49,13 +67,13 @@ static void god_mode_send(uint8_t key, const uint8_t *val, uint16_t val_len)
         buf[pos++] = val[i];
     }
 
-    /* The config write can drop the BLE link and a reboot follows, so never
-     * block app_task on a 3s x 3 ACK retry. The phone can retry/query. */
     (void)honey_protocol_send_without_ack(buf, pos);
 }
 
 static void send_ready(uint8_t status, uint16_t chunk_max)
 {
+    APP_PRINT_ERROR2("L2 GOD ready status=%u chunk=%u",
+                     (unsigned)status, (unsigned)chunk_max);
     const uint8_t val[] =
     {
         status,
@@ -68,18 +86,8 @@ static void send_ready(uint8_t status, uint16_t chunk_max)
 
 static void send_result(uint8_t status)
 {
+    APP_PRINT_ERROR1("L2 GOD result=%u", (unsigned)status);
     god_mode_send(WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_RESULT, &status, 1u);
-}
-
-static uint8_t ready_status(app_god_status_t status)
-{
-    switch (status)
-    {
-    case APP_GOD_OK:        return WATCH_L2_GOD_MODE_READY_OK;
-    case APP_GOD_BUSY:      return WATCH_L2_GOD_MODE_READY_BUSY;
-    case APP_GOD_NO_MEMORY: return WATCH_L2_GOD_MODE_READY_NO_MEMORY;
-    default:                return WATCH_L2_GOD_MODE_READY_INVALID_SIZE;
-    }
 }
 
 static uint8_t result_status(app_god_status_t status)
@@ -97,39 +105,45 @@ static uint8_t result_status(app_god_status_t status)
     }
 }
 
-static void on_god_ready(app_event_id_t id, const void *payload, size_t len,
-                         void *user)
+static void session_free(void)
 {
-    (void)id;
-    (void)user;
-
-    if (payload == NULL || len != 3u)
-    {
-        return;
-    }
-
-    const uint8_t *val = payload;
-    send_ready(ready_status((app_god_status_t)val[0]),
-               (uint16_t)(((uint16_t)val[1] << 8) | val[2]));
+    free(s_buf);
+    s_buf      = NULL;
+    s_size     = 0;
+    s_received = 0;
+    s_crc      = 0;
+    s_active   = false;
 }
 
-static void on_god_result(app_event_id_t id, const void *payload, size_t len,
-                          void *user)
+static void on_god_done(app_event_id_t id, const void *payload, size_t len,
+                        void *user)
 {
     (void)id;
     (void)user;
 
-    if (payload == NULL || len != 1u)
+    if (payload == NULL || len != sizeof(const uint8_t *) + 1u)
     {
         return;
     }
 
-    send_result(result_status((app_god_status_t)*(const uint8_t *)payload));
+    const uint8_t *buf;
+    memcpy(&buf, payload, sizeof(buf));
+    uint8_t status = ((const uint8_t *)payload)[sizeof(buf)];
+
+    free((void *)buf);
+    s_buf      = NULL;
+    s_size     = 0;
+    s_received = 0;
+    s_crc      = 0;
+    s_active   = false;
+
+    send_result(result_status((app_god_status_t)status));
 }
 
 static void on_cmd_god_mode(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
 {
     (void)version;
+    APP_PRINT_ERROR1("L2 GOD cmd n=%u", (unsigned)n);
 
     for (uint8_t i = 0; i < n; i++)
     {
@@ -137,66 +151,84 @@ static void on_cmd_god_mode(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n
         {
         case WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_REQUEST:
             {
+                session_free();
 
                 uint32_t size = be32(kvs[i].val);
-
-                if (app_event_publish(EVT_GOD_SYSTEM_CONFIG_UPDATE_REQUEST,
-                                      &size, sizeof(size)) != 0)
+                APP_PRINT_ERROR1("L2 GOD req size=%u", (unsigned)size);
+                if (size == 0u || size > 0x2000u)
                 {
-                    HONEY_PROTOCOL_LOG("L2 GOD_MODE: BEGIN publish failed");
-                    send_ready(WATCH_L2_GOD_MODE_READY_BUSY, 0u);
+                    send_ready(WATCH_L2_GOD_MODE_READY_INVALID_SIZE, 0u);
+                    break;
                 }
+
+                s_buf = malloc(size);
+                if (s_buf == NULL)
+                {
+                    send_ready(WATCH_L2_GOD_MODE_READY_NO_MEMORY, 0u);
+                    break;
+                }
+
+                s_size     = size;
+                s_received = 0;
+                s_crc      = 0xFFFFFFFFu;
+                s_active   = true;
+                send_ready(WATCH_L2_GOD_MODE_READY_OK,
+                           WATCH_L2_GOD_MODE_CHUNK_MAX);
                 break;
             }
         case WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_DATA:
             {
-                if (kvs[i].val_len <= 2u)
+                uint16_t len = (kvs[i].val_len > 2u)
+                                   ? (uint16_t)(kvs[i].val_len - 2u)
+                                   : 0u;
+                if (!s_active || len == 0u || s_received + len > s_size)
                 {
-                    send_result(WATCH_L2_GOD_MODE_RESULT_INCOMPLETE);
                     break;
                 }
 
-                uint16_t len = (uint16_t)(kvs[i].val_len - 2u);
-                uint8_t *chunk = malloc((size_t)len + 4u);
-                if (chunk == NULL)
-                {
-                    send_result(WATCH_L2_GOD_MODE_RESULT_NO_MEMORY);
-                    break;
-                }
-
-                uint16_t seq = (uint16_t)be16(kvs[i].val);
-                chunk[0] = (uint8_t)(seq >> 8);
-                chunk[1] = (uint8_t)(seq & 0xFFu);
-                chunk[2] = (uint8_t)(len >> 8);
-                chunk[3] = (uint8_t)(len & 0xFFu);
-                memcpy(chunk + 4, kvs[i].val + 2, len);
-
-                const uint8_t *ptr = chunk;
-                if (app_event_publish(EVT_GOD_SYSTEM_CONFIG_UPDATE_DATA,
-                                      &ptr, sizeof(ptr)) != 0)
-                {
-                    free(chunk);
-                    HONEY_PROTOCOL_LOG("L2 GOD_MODE: DATA publish failed");
-                    send_result(WATCH_L2_GOD_MODE_RESULT_INCOMPLETE);
-                }
+                memcpy(s_buf + s_received, kvs[i].val + 2, len);
+                s_crc = crc32_update(s_crc, kvs[i].val + 2, len);
+                s_received += len;
                 break;
             }
         case WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_END:
             {
-                if (kvs[i].val_len < 4u)
+                if (!s_active)
                 {
-                    send_result(WATCH_L2_GOD_MODE_RESULT_INCOMPLETE);
+                    send_result(WATCH_L2_GOD_MODE_RESULT_NO_SESSION);
                     break;
                 }
 
                 uint32_t crc = be32(kvs[i].val);
+                if (s_received != s_size)
+                {
+                    session_free();
+                    send_result(WATCH_L2_GOD_MODE_RESULT_INCOMPLETE);
+                    break;
+                }
+                if ((s_crc ^ 0xFFFFFFFFu) != crc)
+                {
+                    session_free();
+                    send_result(WATCH_L2_GOD_MODE_RESULT_CRC_MISMATCH);
+                    break;
+                }
+
+                uint8_t msg[sizeof(const uint8_t *) + sizeof(uint32_t)];
+                const uint8_t *buf = s_buf;
+                uint32_t size = s_size;
+                memcpy(msg, &buf, sizeof(buf));
+                memcpy(msg + sizeof(buf), &size, sizeof(size));
 
                 if (app_event_publish(EVT_GOD_SYSTEM_CONFIG_UPDATE_END,
-                                      &crc, sizeof(crc)) != 0)
+                                      msg, sizeof(msg)) != 0)
                 {
-                    HONEY_PROTOCOL_LOG("L2 GOD_MODE: END publish failed");
+                    session_free();
                     send_result(WATCH_L2_GOD_MODE_RESULT_INCOMPLETE);
+                    break;
                 }
+
+                /* app_god owns the buffer until it publishes DONE. */
+                s_active = false;
                 break;
             }
         case WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_READY:
@@ -220,12 +252,9 @@ static void on_cmd_god_mode(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n
 void watch_l2_god_mode_register(void)
 {
     watch_l2_register(WATCH_L2_CMD_GOD_MODE, on_cmd_god_mode);
-    if (app_event_subscribe(EVT_GOD_READY, on_god_ready, NULL) != 0)
+    if (app_event_subscribe(EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE,
+                            on_god_done, NULL) != 0)
     {
-        HONEY_PROTOCOL_LOG("L2 GOD_MODE: EVT_GOD_READY subscribe failed");
-    }
-    if (app_event_subscribe(EVT_GOD_RESULT, on_god_result, NULL) != 0)
-    {
-        HONEY_PROTOCOL_LOG("L2 GOD_MODE: EVT_GOD_RESULT subscribe failed");
+        HONEY_PROTOCOL_LOG("L2 GOD_MODE: DONE subscribe failed");
     }
 }
