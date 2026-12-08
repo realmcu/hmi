@@ -119,6 +119,26 @@ cp "$RAW" "$TMP/bare.bin"
 cp "$TMP/bare.bin" "$TMP/ota.bin"
 "$PREPEND" /user_data1 "$TMP/ota.bin" /mp_ini "$MP_INI" /ic_type "$IC_TYPE" >/dev/null
 
+# The MP step stamps the version into the IMG header after the header SHA256
+# was generated. The watch validates SHA256(header[0x80..0x400) + payload)
+# against header[0x60..0x80] (with the not-ready bit at 0xC5 cleared), so an
+# MP image with a stale digest fails VALID_FW. Recompute it in the wrapped
+# copy; the payload is untouched.
+python3 - "$TMP/ota_MP.bin" <<'PY'
+import hashlib
+import struct
+import sys
+
+path = sys.argv[1]
+blob = bytearray(open(path, "rb").read())
+image = 512
+payload = struct.unpack_from("<I", blob, image + 0xD0)[0]
+covered = bytearray(blob[image + 0x80:image + 0x400 + payload])
+covered[0xC5 - 0x80] &= 0xBF
+blob[image + 0x60:image + 0x80] = hashlib.sha256(bytes(covered)).digest()
+open(path, "wb").write(bytes(blob))
+PY
+
 python3 - "$TMP/bare.bin" "$TMP/ota_MP.bin" "$RAW" <<'PY'
 import struct
 import sys
