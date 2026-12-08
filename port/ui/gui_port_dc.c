@@ -105,7 +105,7 @@ void port_gui_lcd_update(struct gui_dispdev *dc)
 
     if (dc->section_count == 0)
     {
-        rtk_lcd_hal_set_TE_type(LCDC_TE_TYPE_NO_TE);
+        rtk_lcd_hal_set_TE_type(LCDC_TE_TYPE_SW_TE);
         rtk_lcd_hal_set_window(0, dc->fb_height * dc->section_count, dc->fb_width, dc->fb_height);
         rtk_lcd_hal_start_transfer(dc->frame_buf, dc->fb_width * dc->fb_height);
     }
