@@ -7,6 +7,8 @@
 
 #include "app_display.h"
 
+#include "app_event.h"
+#include "app_event_defs.h"
 #include "posix.h"
 #include "posix_port.h"
 #include "ioctls/posix_ioctl_gpio.h"
@@ -70,11 +72,30 @@ static void lcd_det_init(void)
     }
 }
 
+/* KWS runs on its own worker; the event bus delivers this on app_task. Only
+ * post the same GUI message the key/touch paths use, so waking from voice
+ * follows the normal display-on flow. */
+static void on_kws_wake(app_event_id_t id, const void *payload,
+                        size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+
+    gui_msg_t msg = { .event = GUI_EVENT_DISPLAY_ON };
+    (void)gui_send_msg_to_server(&msg);
+}
+
 static int app_display_init(void)
 {
     gui_server_init();
     gui_set_keep_active_time(APP_DISPLAY_KEEP_ACTIVE_MS);
     lcd_det_init();
+    if (app_event_subscribe(EVT_KWS_WAKE, on_kws_wake, NULL) != 0)
+    {
+        APP_PRINT_ERROR0("display: KWS wake subscription failed");
+    }
     return 0;
 }
 
