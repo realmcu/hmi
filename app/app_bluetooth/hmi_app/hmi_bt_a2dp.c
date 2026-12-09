@@ -10,9 +10,7 @@
 #include "bt_a2dp.h"
 #include "hmi_br_edr_link.h"
 #include "hmi_bt_a2dp.h"
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
 #include "hmi_bt_avrcp.h"
-#endif
 
 #define HMI_A2DP_SRC_MAX_CREDITS  8
 
@@ -122,12 +120,10 @@ static void hmi_a2dp_bt_cback(T_BT_EVENT event_type, void *event_buf, uint16_t b
             p_a2dp->connected   = true;
             p_a2dp->src_credits = HMI_A2DP_SRC_MAX_CREDITS;
             APP_PRINT_INFO0("hmi_a2dp: connected");
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
             if (!bt_avrcp_connect_req(p_link->bd_addr))
             {
                 APP_PRINT_INFO0("hmi_a2dp: AVRCP connect request unavailable");
             }
-#endif
         }
         break;
 
@@ -136,9 +132,7 @@ static void hmi_a2dp_bt_cback(T_BT_EVENT event_type, void *event_buf, uint16_t b
         if (p_link != NULL)
         {
             memset(&a2dp_link[p_link->id], 0, sizeof(T_HMI_A2DP_LINK));
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
             hmi_bt_avrcp_play_status_update(param->a2dp_disconn_cmpl.bd_addr, false);
-#endif
             APP_PRINT_INFO0("hmi_a2dp: disconnected");
         }
         break;
@@ -201,12 +195,10 @@ static void hmi_a2dp_bt_cback(T_BT_EVENT event_type, void *event_buf, uint16_t b
             {
                 a2dp_stream_start_cb(param->a2dp_stream_start_ind.bd_addr, p_a2dp->role);
             }
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
             if (accepted && p_a2dp->role == BT_A2DP_ROLE_SNK)
             {
                 hmi_bt_avrcp_play_status_update(param->a2dp_stream_start_ind.bd_addr, true);
             }
-#endif
         }
         break;
 
@@ -267,9 +259,7 @@ static void hmi_a2dp_bt_cback(T_BT_EVENT event_type, void *event_buf, uint16_t b
         if (p_link != NULL)
         {
             a2dp_link[p_link->id].streaming = false;
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
             hmi_bt_avrcp_play_status_update(param->a2dp_stream_stop.bd_addr, false);
-#endif
             if (a2dp_stream_stop_cb != NULL)
             {
                 a2dp_stream_stop_cb(param->a2dp_stream_stop.bd_addr);
@@ -282,9 +272,7 @@ static void hmi_a2dp_bt_cback(T_BT_EVENT event_type, void *event_buf, uint16_t b
         if (p_link != NULL)
         {
             a2dp_link[p_link->id].streaming = false;
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
             hmi_bt_avrcp_play_status_update(param->a2dp_stream_close.bd_addr, false);
-#endif
             if (a2dp_stream_stop_cb != NULL)
             {
                 a2dp_stream_stop_cb(param->a2dp_stream_close.bd_addr);

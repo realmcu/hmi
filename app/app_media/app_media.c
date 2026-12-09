@@ -1,9 +1,27 @@
-/* Phone A2DP SBC -> Realtek DSP -> watch loudspeaker, plus AVRCP controls. */
+/* Audio event bridge for record/KWS, plus optional A2DP/AVRCP playback. */
 #include "app_media.h"
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "trace.h"
 
-#if defined(CONFIG_RTK_BR_PROFILE_A2DP)
+static void on_voice_prompt_request(app_event_id_t id, const void *payload,
+                                    size_t len, void *user)
+{
+    (void)id;
+    (void)user;
+    app_evt_voice_prompt_req_t request = {0};
+    if (payload != NULL && len == sizeof(request))
+    {
+        request = *(const app_evt_voice_prompt_req_t *)payload;
+    }
+    bool ok = app_media_voice_prompt_play(request.index, request.language, false);
+    app_evt_voice_prompt_rsp_t response = { .success = ok ? 1u : 0u };
+    if (app_event_publish(EVT_VOICE_PROMPT_RSP, &response, sizeof(response)) != 0)
+    {
+        APP_PRINT_WARN0("media: VP response publish failed");
+    }
+}
+
 #include <stddef.h>
 #include <string.h>
 #include <zephyr/kernel.h>
@@ -37,24 +55,6 @@ static bool started;
 static uint8_t volume = 8;
 static unsigned packets;
 static unsigned dropped;
-
-static void on_voice_prompt_request(app_event_id_t id, const void *payload,
-                                    size_t len, void *user)
-{
-    (void)id;
-    (void)user;
-    app_evt_voice_prompt_req_t request = {0};
-    if (payload != NULL && len == sizeof(request))
-    {
-        request = *(const app_evt_voice_prompt_req_t *)payload;
-    }
-    bool ok = app_media_voice_prompt_play(request.index, request.language, false);
-    app_evt_voice_prompt_rsp_t response = { .success = ok ? 1u : 0u };
-    if (app_event_publish(EVT_VOICE_PROMPT_RSP, &response, sizeof(response)) != 0)
-    {
-        APP_PRINT_WARN0("media: VP response publish failed");
-    }
-}
 
 static void amp_timer(uint8_t event, uint16_t param)
 {
@@ -491,41 +491,9 @@ static int media_init(void)
     hmi_bt_a2dp_set_sink_start_cb(on_sink_start);
     hmi_bt_a2dp_set_stream_stop_cb(on_stop);
     hmi_bt_a2dp_set_packet_cb(on_packet);
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
     hmi_bt_avrcp_set_volume_cb(on_volume);
-#endif
     return 0;
 }
-
-#else
-
-static int media_init(void)
-{
-    return app_event_subscribe(EVT_VOICE_PROMPT_REQ, on_voice_prompt_request, NULL) == 0
-           ? 0 : -1;
-}
-void app_media_audio_ready(void) {}
-app_media_state_t app_media_state(void) { return APP_MEDIA_STATE_IDLE; }
-bool app_media_connected(void) { return false; }
-int app_media_play(void) { return -1; }
-int app_media_pause(void) { return -1; }
-int app_media_next(void) { return -1; }
-int app_media_prev(void) { return -1; }
-int app_media_volume_set(uint8_t percent) { (void)percent; return -1; }
-uint8_t app_media_volume_get(void) { return 0; }
-const char *app_media_track_title(void) { return ""; }
-const char *app_media_track_artist(void) { return ""; }
-bool app_media_track_active(void) { return false; }
-bool app_media_speaker_free(void) { return false; }
-bool app_media_voice_prompt_play(uint8_t index, uint8_t language, bool relay)
-{
-    (void)index;
-    (void)language;
-    (void)relay;
-    return false;
-}
-
-#endif
 
 const app_module_t app_media_module =
 {

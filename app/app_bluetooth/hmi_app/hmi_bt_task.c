@@ -37,23 +37,15 @@
 #include "btm.h"
 #include "bt_bond.h"
 #include "bt_bond_api.h"
-#if defined(CONFIG_RTK_BR_PROFILE_HFP) || defined(CONFIG_RTK_BR_PROFILE_A2DP)
 #include "audio.h"
-#endif
 #include "sysm.h"
 #include "remote.h"
 #include "hmi_br_edr_gap_init.h"
 #include "hmi_bt_spp.h"
 #include "hmi_spp_capture.h"
-#ifdef CONFIG_RTK_BR_PROFILE_A2DP
 #include "hmi_bt_a2dp.h"
-#endif
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
 #include "hmi_bt_avrcp.h"
-#endif
-#ifdef CONFIG_RTK_BR_PROFILE_HFP
 #include "hmi_bt_hfp.h"
-#endif
 #ifdef CONFIG_RTK_BR_PROFILE_PAN
 #include "hmi_bt_pan.h"
 #endif
@@ -88,9 +80,7 @@ void *evt_queue_handle;  //!< Event queue handle
 void *io_queue_handle;   //!< IO queue handle
 static bool ota_only_task;
 
-#if defined(CONFIG_RTK_BR_PROFILE_HFP) || defined(CONFIG_RTK_BR_PROFILE_A2DP)
 static bool audio_ready;
-#endif
 
 
 
@@ -152,7 +142,7 @@ static void framework_init(void)
         APP_PRINT_ERROR0("Bluetooth manager was failed to initialize!\n");
     }
 
-#if defined(CONFIG_RTK_BR_PROFILE_HFP) || defined(CONFIG_RTK_BR_PROFILE_A2DP)
+#if defined(CONFIG_REALTEK_SUBSYS_AUDIO)
     audio_ready = audio_mgr_init(13 * 1024, 2 * 1024, 1024, 8 * 1024);
     if (!audio_ready)
     {
@@ -205,15 +195,9 @@ void bt_task_entry(void *p_param)
         hmi_br_edr_gap_init();
         hmi_bt_spp_init();
         hmi_spp_capture_init();
-#ifdef CONFIG_RTK_BR_PROFILE_A2DP
         hmi_bt_a2dp_init();
-#endif
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
         hmi_bt_avrcp_init();
-#endif
-#ifdef CONFIG_RTK_BR_PROFILE_HFP
         hmi_bt_hfp_init();
-#endif
 #ifdef CONFIG_RTK_BR_PROFILE_PAN
         {
             uint8_t bd_addr[6];
@@ -251,15 +235,11 @@ void bt_task_entry(void *p_param)
             T_IO_MSG io_msg;
             while (os_msg_recv(io_queue_handle, &io_msg, 0) == true)
             {
-#ifdef CONFIG_RTK_BR_PROFILE_HFP
                 if (io_msg.type == HMI_PHONE_IO_MSG_TYPE)
                 {
                     hmi_phone_handle_command(io_msg.u.buf);
                 }
-                else
-#endif
-#ifdef CONFIG_RTK_BR_PROFILE_AVRCP
-                if (io_msg.type == HMI_MEDIA_IO_MSG_TYPE)
+                else if (io_msg.type == HMI_MEDIA_IO_MSG_TYPE)
                 {
                     hmi_media_handle_command(io_msg.u.buf);
                 }
@@ -268,7 +248,6 @@ void bt_task_entry(void *p_param)
                     hmi_media_handle_volume(io_msg.u.buf);
                 }
                 else
-#endif
                 {
                     hmi_handle_bt_io_msg(io_msg);
                 }
