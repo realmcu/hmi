@@ -15,7 +15,7 @@ target_sources(${APP_TARGET_NAME} PRIVATE
 )
 
 # app/ota own headers + the copied compat shims (app_main.h/app_cfg.h/app_link_util.h/app_ble_gap.h).
-# PUBLIC so other eBadge code (e.g. hmi_ble_profile_init.c) can include app_ota_service.h.
+# PUBLIC so other eBadge code (e.g. ble_profile_init.c) can include app_ota_service.h.
 target_include_directories(${APP_TARGET_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # BLE-DFU only for this port (no SPP / BR-EDR OTA).

@@ -1,7 +1,7 @@
 /*
  * Entry points for the ported BLE OTA (DFU) module in eBadge_8773g.
  *  - app_ota_service_init(): register the DFU GATT service + init app_ota. Call once,
- *    after gatt_svc_init(), e.g. from hmi_ble_profile_init().
+ *    after gatt_svc_init(), e.g. from app_ble_profile_init().
  *  - app_ota_glue_link_connected/disconnected(): feed eBadge's GAP connect/disconnect
  *    events into the OTA link table (needed so the OTA reset-after-transfer works).
  */

@@ -14,7 +14,7 @@
 #include "app_media.h"
 #include "app_phone.h"
 #include "app_power.h"
-#include "hmi_ble_ctrl.h"
+#include "app_ble_ctrl.h"
 #include "gui_sysval.h"
 #include "gui_sysval_keys.h"
 
@@ -333,7 +333,7 @@ static int app_ui_sysval_init(void)
         return -1;
     }
 
-    set_connected(hmi_ble_ctrl_is_connected());
+    set_connected(app_ble_ctrl_is_connected());
     uint8_t battery;
     bool charging;
     if (app_power_get_battery(&battery))

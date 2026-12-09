@@ -34,8 +34,8 @@ static void on_voice_prompt_request(app_event_id_t id, const void *payload,
 #include "voice_prompt.h"
 #include "bt_a2dp.h"
 #include "hal_gpio.h"
-#include "hmi_bt_a2dp.h"
-#include "hmi_bt_avrcp.h"
+#include "app_a2dp.h"
+#include "app_avrcp.h"
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "trace.h"
@@ -112,7 +112,7 @@ static void release_track(void)
     }
 }
 
-static bool sbc_format(T_AUDIO_FORMAT_INFO *format, const T_HMI_A2DP_CODEC_SBC *sbc)
+static bool sbc_format(T_AUDIO_FORMAT_INFO *format, const T_APP_BT_A2DP_CODEC_SBC *sbc)
 {
     memset(format, 0, sizeof(*format));
     format->type = AUDIO_FORMAT_TYPE_SBC;
@@ -163,7 +163,7 @@ static bool sbc_format(T_AUDIO_FORMAT_INFO *format, const T_HMI_A2DP_CODEC_SBC *
     return true;
 }
 
-static bool on_sink_start(uint8_t *addr, T_HMI_A2DP_CODEC_SBC *codec)
+static bool on_sink_start(uint8_t *addr, T_APP_BT_A2DP_CODEC_SBC *codec)
 {
     (void)addr;
     if (!audio_ready)
@@ -402,8 +402,8 @@ bool app_media_voice_prompt_play(uint8_t index, uint8_t language, bool relay)
 
 app_media_state_t app_media_state(void)
 {
-    hmi_media_snapshot_t snapshot;
-    hmi_media_snapshot(&snapshot);
+    app_bt_media_snapshot_t snapshot;
+    app_bt_media_snapshot(&snapshot);
     if (!snapshot.connected)
     {
         return APP_MEDIA_STATE_IDLE;
@@ -413,8 +413,8 @@ app_media_state_t app_media_state(void)
 
 bool app_media_connected(void)
 {
-    hmi_media_snapshot_t snapshot;
-    hmi_media_snapshot(&snapshot);
+    app_bt_media_snapshot_t snapshot;
+    app_bt_media_snapshot(&snapshot);
     return snapshot.connected;
 }
 
@@ -429,7 +429,7 @@ int app_media_play(void)
     {
         return 0;
     }
-    return hmi_media_send(HMI_MEDIA_TOGGLE) ? 0 : -1;
+    return app_bt_media_send(APP_BT_MEDIA_TOGGLE) ? 0 : -1;
 }
 
 int app_media_pause(void)
@@ -438,15 +438,15 @@ int app_media_pause(void)
     {
         return 0;
     }
-    return hmi_media_send(HMI_MEDIA_TOGGLE) ? 0 : -1;
+    return app_bt_media_send(APP_BT_MEDIA_TOGGLE) ? 0 : -1;
 }
 
-int app_media_next(void) { return hmi_media_send(HMI_MEDIA_NEXT) ? 0 : -1; }
-int app_media_prev(void) { return hmi_media_send(HMI_MEDIA_PREVIOUS) ? 0 : -1; }
+int app_media_next(void) { return app_bt_media_send(APP_BT_MEDIA_NEXT) ? 0 : -1; }
+int app_media_prev(void) { return app_bt_media_send(APP_BT_MEDIA_PREVIOUS) ? 0 : -1; }
 
 int app_media_volume_set(uint8_t percent)
 {
-    return hmi_media_set_volume(percent) ? 0 : -1;
+    return app_bt_media_set_volume(percent) ? 0 : -1;
 }
 
 uint8_t app_media_volume_get(void)
@@ -456,9 +456,9 @@ uint8_t app_media_volume_get(void)
 
 const char *app_media_track_title(void)
 {
-    static char title[HMI_MEDIA_NAME_MAX];
-    hmi_media_snapshot_t snapshot;
-    hmi_media_snapshot(&snapshot);
+    static char title[APP_BT_MEDIA_NAME_MAX];
+    app_bt_media_snapshot_t snapshot;
+    app_bt_media_snapshot(&snapshot);
     memcpy(title, snapshot.title, sizeof(title));
     title[sizeof(title) - 1u] = '\0';
     return title;
@@ -466,9 +466,9 @@ const char *app_media_track_title(void)
 
 const char *app_media_track_artist(void)
 {
-    static char artist[HMI_MEDIA_NAME_MAX];
-    hmi_media_snapshot_t snapshot;
-    hmi_media_snapshot(&snapshot);
+    static char artist[APP_BT_MEDIA_NAME_MAX];
+    app_bt_media_snapshot_t snapshot;
+    app_bt_media_snapshot(&snapshot);
     memcpy(artist, snapshot.artist, sizeof(artist));
     artist[sizeof(artist) - 1u] = '\0';
     return artist;
@@ -488,10 +488,10 @@ static int media_init(void)
         APP_PRINT_ERROR0("media: speaker amplifier GPIO init failed");
         return -1;
     }
-    hmi_bt_a2dp_set_sink_start_cb(on_sink_start);
-    hmi_bt_a2dp_set_stream_stop_cb(on_stop);
-    hmi_bt_a2dp_set_packet_cb(on_packet);
-    hmi_bt_avrcp_set_volume_cb(on_volume);
+    app_bt_a2dp_set_sink_start_cb(on_sink_start);
+    app_bt_a2dp_set_stream_stop_cb(on_stop);
+    app_bt_a2dp_set_packet_cb(on_packet);
+    app_bt_avrcp_set_volume_cb(on_volume);
     return 0;
 }
 

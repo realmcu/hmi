@@ -15,7 +15,7 @@
 #include "app_lower_init.h"
 #include "app_core.h"
 #include "app_ota_mode.h"
-#include "hmi_bt_task.h"
+#include "app_bt_task.h"
 
 /* Boot messages go to both the console and the trace stream. */
 #define BOOT_LOG(fmt, ...)                  \
@@ -34,7 +34,7 @@ int main(void)
         BOOT_LOG("[OTA] enter dedicated normal OTA mode");
         app_ota_mode_clear_request();
         app_ota_mode_set_active(true);
-        if (hmi_bt_task_start_ota_mode())
+        if (app_bt_task_start_ota_mode())
         {
             return 0;
         }
