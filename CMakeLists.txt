@@ -15,6 +15,10 @@ set(WRISTBAND_BOARD_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}"
     CACHE PATH "Board configuration directory")
 
+# honey_protocol lives in the west `protocol` project, next to this one.
+set(WRISTBAND_PROTOCOL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../protocol"
+    CACHE PATH "honey_protocol project directory")
+
 if(NOT EXISTS "${WRISTBAND_SDK_ROOT}/inc/platform/trace.h")
     message(FATAL_ERROR "SDK not found at ${WRISTBAND_SDK_ROOT}")
 endif()
@@ -23,6 +27,14 @@ project(wristband LANGUAGES C ASM)
 
 # compile_commands.json for clangd / IDEs
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# app_bluetooth / app_protocol are carried in the tree but only build once the
+# RTL8762D BLE stack port exists.
+option(WRISTBAND_WITH_BT "Build the app_bluetooth and app_protocol modules" OFF)
+
+# port/ carries the board/product ports (flashdb, posix, ui) for the shared
+# modules; they are reference material until the RTL8762D port exists.
+option(WRISTBAND_WITH_PORT "Build the port/ modules" OFF)
 
 # ---------------------------------------------------------------------------
 # Compile settings shared by every target in this tree
@@ -61,6 +73,18 @@ target_compile_definitions(wristband_common INTERFACE REALTEK_OSIF_NO_NAME_ARGS)
 target_link_libraries(wristband_common INTERFACE wristband_platform)
 
 add_subdirectory(app)
+add_subdirectory(port)
+
+if(EXISTS "${WRISTBAND_PROTOCOL_DIR}/honey_protocol.c")
+    add_library(honey_protocol STATIC
+        ${WRISTBAND_PROTOCOL_DIR}/honey_protocol.c
+        ${WRISTBAND_PROTOCOL_DIR}/honey_protocol_task.c
+    )
+    target_include_directories(honey_protocol PUBLIC ${WRISTBAND_PROTOCOL_DIR})
+    target_link_libraries(honey_protocol PUBLIC wristband_common)
+else()
+    message(STATUS "honey_protocol: not found in ${WRISTBAND_PROTOCOL_DIR}")
+endif()
 
 # Application entry stays in the project root. It is a library rather than an
 # executable source so it is linked after wristband_platform, which keeps

@@ -10,7 +10,8 @@ configuration from there.
 | Path | Content |
 | --- | --- |
 | `CMakeLists.txt` | project setup, linker script generation, link and packaging |
-| `app/` | application layer (event bus, module registry) and the project's own modules |
+| `app/` | application layer: `app_core/` (event bus, registry, app task), `app_bluetooth/`, `app_protocol/` |
+| `port/` | board/product ports: `flashdb/`, `posix/`, `ui/` |
 | `main.c` | application entry |
 | `platform/` | SDK glue: system init, newlib stubs, DFU module |
 | `cmake/arm-none-eabi.cmake` | cross toolchain (`arm-none-eabi-gcc`) |
@@ -27,6 +28,12 @@ Every directory owns its `CMakeLists.txt`: `platform/` builds the SDK glue as
 `app/` that provides a `CMakeLists.txt` is added automatically, so a new module
 is just a new directory. `wristband_common` carries the shared compile flags,
 the RTL8762D OSIF define and the SDK include paths.
+
+`app_bluetooth/`, `app_protocol/` and everything under `port/` come from the
+RTL87x3G watch project. They are carried in the tree as the starting point for
+the port but are not compiled yet: enable them with
+`-DWRISTBAND_WITH_BT=ON` / `-DWRISTBAND_WITH_PORT=ON` once the RTL8762D BLE
+stack (and, for `port/`, the FlashDB / HoneyGUI / device drivers) exist.
 
 ## Build
 

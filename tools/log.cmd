@@ -79,6 +79,6 @@ if not defined LOG (
 )
 
 echo [log] file = %LOG%
-findstr /i /c:"wristband" /c:"In SoC Mode" /c:"Upperstack" /c:"[BOOT]" /c:"[DFU]" /c:"[OS]" /c:"Error" "%LOG%"
+findstr /i /c:"wristband" /c:"In SoC Mode" /c:"Upperstack" /c:"[BOOT]" /c:"[DFU]" /c:"[OS]" /c:"[app]" /c:"[ble_adv]" /c:"Error" "%LOG%"
 if errorlevel 1 type "%LOG%"
 exit /b 0

@@ -9,19 +9,23 @@
 
 #include "app_core.h"
 
+/* Debug probes readable through SWD while the board runs. */
+volatile unsigned int g_boot_rc;
+
 int main(void)
 {
     DBG_DIRECT("wristband: boot");
 
-    if (app_core_init() != 0)
+    int boot_rc = app_core_boot();
+    g_boot_rc = (unsigned int)boot_rc;
+    if (boot_rc != 0)
     {
-        DBG_DIRECT("wristband: app_core_init failed");
+        DBG_DIRECT("wristband: app_core_boot failed");
         for (;;)
         {
         }
     }
 
-    app_core_start();
     os_sched_start();
 
     return 0;

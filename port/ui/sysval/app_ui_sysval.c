@@ -1,0 +1,356 @@
+/*
+ * App-to-HoneyGUI sysval bridge.
+ *
+ * App modules stay independent of HoneyGUI. This port subscribes to their
+ * events and republishes values on the GUI-thread-safe sysval bus.
+ */
+
+#include "app_ui_sysval.h"
+
+#include "app_event.h"
+#include "app_event_defs.h"
+#include "app_health.h"
+#include "app_log.h"
+#include "app_media.h"
+#include "app_phone.h"
+#include "app_power.h"
+#include "hmi_ble_ctrl.h"
+#include "gui_sysval.h"
+#include "gui_sysval_keys.h"
+
+#include <zephyr/sys/printk.h>
+#include <os_sched.h>
+#include <os_sync.h>
+
+static bool s_connected;
+static bool s_connected_valid;
+
+APP_LOG_MODULE_REGISTER(app_ui_sysval);
+
+static void publish_int(const char *key, int32_t value)
+{
+    gui_sysval_value_t v = gui_sysval_value_int(value);
+    (void)gui_sysval_publish(key, &v);
+}
+
+static void publish_bool(const char *key, bool value)
+{
+    gui_sysval_value_t v = gui_sysval_value_bool(value);
+    (void)gui_sysval_publish(key, &v);
+}
+
+static void publish_str(const char *key, const char *value)
+{
+    gui_sysval_value_t v = gui_sysval_value_str(value);
+    (void)gui_sysval_publish(key, &v);
+}
+
+static const char *media_state_name(void)
+{
+    if (!app_media_connected())
+    {
+        return GUI_SYSVAL_MEDIA_STATE_UNAVAILABLE;
+    }
+    switch (app_media_state())
+    {
+    case APP_MEDIA_STATE_PLAYING: return GUI_SYSVAL_MEDIA_STATE_PLAYING;
+    case APP_MEDIA_STATE_PAUSED:  return GUI_SYSVAL_MEDIA_STATE_PAUSED;
+    default:                      return GUI_SYSVAL_MEDIA_STATE_STOPPED;
+    }
+}
+
+static const char *phone_state_name(void)
+{
+    switch (app_phone_state())
+    {
+    case APP_PHONE_STATE_INCOMING: return GUI_SYSVAL_PHONE_STATE_INCOMING;
+    case APP_PHONE_STATE_OUTGOING: return GUI_SYSVAL_PHONE_STATE_OUTGOING;
+    case APP_PHONE_STATE_ACTIVE:   return GUI_SYSVAL_PHONE_STATE_ACTIVE;
+    case APP_PHONE_STATE_IDLE:     return GUI_SYSVAL_PHONE_STATE_IDLE;
+    default:                       return GUI_SYSVAL_PHONE_STATE_UNAVAILABLE;
+    }
+}
+
+static const char *phone_route_name(void)
+{
+    if (app_phone_state() == APP_PHONE_STATE_DISCONNECTED)
+    {
+        return GUI_SYSVAL_PHONE_ROUTE_UNAVAILABLE;
+    }
+    return app_phone_get_watch_audio() ? GUI_SYSVAL_PHONE_ROUTE_DEVICE :
+                                         GUI_SYSVAL_PHONE_ROUTE_PHONE;
+}
+
+static void publish_media_state(void)
+{
+    publish_str(GUI_SYSVAL_KEY_MEDIA_MUSIC_STATE, media_state_name());
+}
+
+static void publish_media_metadata(void)
+{
+    publish_str(GUI_SYSVAL_KEY_MEDIA_MUSIC_TITLE, app_media_track_title());
+    publish_str(GUI_SYSVAL_KEY_MEDIA_MUSIC_ARTIST, app_media_track_artist());
+}
+
+static void publish_phone_state(void)
+{
+    publish_str(GUI_SYSVAL_KEY_PHONE_STATE, phone_state_name());
+}
+
+static void publish_phone_number(void)
+{
+    char number[GUI_SYSVAL_STR_MAX];
+    app_phone_peer_number(number, sizeof(number));
+    publish_str(GUI_SYSVAL_KEY_PHONE_NUMBER, number);
+}
+
+static void publish_phone_flags(void)
+{
+    publish_bool(GUI_SYSVAL_KEY_AUDIO_MUTED, app_phone_get_muted());
+    publish_str(GUI_SYSVAL_KEY_PHONE_AUDIO_ROUTE, phone_route_name());
+}
+
+static void publish_health_today(void)
+{
+    health_daily_rollup_t today;
+    app_health_get_today(&today);
+
+    int32_t kcal = (int32_t)((today.calories_dkcal + 5u) / 10u);
+    publish_int(GUI_SYSVAL_KEY_HEALTH_PEDOMETER_STEPS, (int32_t)today.steps);
+    publish_int(GUI_SYSVAL_KEY_HEALTH_PEDOMETER_DISTANCE,
+                (int32_t)today.distance_m);
+    publish_int(GUI_SYSVAL_KEY_HEALTH_PEDOMETER_CALORIES, kcal);
+}
+
+static void publish_health_hr(void)
+{
+    uint8_t bpm = 0;
+    if (app_health_get_heart_rate(&bpm, NULL))
+    {
+        publish_int(GUI_SYSVAL_KEY_HEALTH_HEART_RATE, bpm);
+    }
+}
+
+static void on_power_level(app_event_id_t id, const void *payload,
+                           size_t len, void *user)
+{
+    (void)id; (void)user;
+    if (payload == NULL || len != sizeof(app_evt_power_level_t))
+    {
+        return;
+    }
+
+    const app_evt_power_level_t *ev = payload;
+    publish_int(GUI_SYSVAL_KEY_POWER_BATTERY_LEVEL, ev->percent);
+}
+
+static void on_power_charging(app_event_id_t id, const void *payload,
+                              size_t len, void *user)
+{
+    (void)id; (void)user;
+    if (payload == NULL || len != sizeof(app_evt_power_charging_t))
+    {
+        return;
+    }
+
+    const app_evt_power_charging_t *ev = payload;
+    publish_bool(GUI_SYSVAL_KEY_POWER_BATTERY_CHARGING, ev->charging);
+}
+
+static void on_health_updated(app_event_id_t id, const void *payload,
+                              size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    publish_health_today();
+}
+
+static void on_health_hr_updated(app_event_id_t id, const void *payload,
+                                 size_t len, void *user)
+{
+    (void)id; (void)user;
+    if (payload != NULL && len == sizeof(uint8_t) && *(const uint8_t *)payload != 0u)
+    {
+        publish_int(GUI_SYSVAL_KEY_HEALTH_HEART_RATE, *(const uint8_t *)payload);
+    }
+}
+
+static void on_media_state(app_event_id_t id, const void *payload,
+                           size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    publish_media_state();
+    printk("[sysval] media=%s\n", media_state_name());
+}
+
+static void on_media_metadata(app_event_id_t id, const void *payload,
+                              size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    publish_media_metadata();
+}
+
+static void on_media_volume(app_event_id_t id, const void *payload,
+                            size_t len, void *user)
+{
+    (void)id; (void)user;
+    if (payload != NULL && len == sizeof(uint8_t))
+    {
+        uint8_t volume = *(const uint8_t *)payload;
+        publish_int(GUI_SYSVAL_KEY_MEDIA_MUSIC_VOLUME, volume);
+        printk("[sysval] media volume=%u%%\n", (unsigned)volume);
+    }
+}
+
+static void on_phone_state(app_event_id_t id, const void *payload,
+                           size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    publish_phone_state();
+    publish_phone_number();
+    publish_phone_flags();
+    printk("[sysval] phone=%s\n", phone_state_name());
+}
+
+static void on_phone_number(app_event_id_t id, const void *payload,
+                            size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    publish_phone_number();
+    char number[GUI_SYSVAL_STR_MAX];
+    app_phone_peer_number(number, sizeof(number));
+    printk("[sysval] number=%s\n", number);
+}
+
+static void on_phone_muted(app_event_id_t id, const void *payload,
+                           size_t len, void *user)
+{
+    (void)id; (void)user;
+    if (payload != NULL && len == sizeof(bool))
+    {
+        bool muted = *(const bool *)payload;
+        publish_bool(GUI_SYSVAL_KEY_AUDIO_MUTED, muted);
+        printk("[sysval] muted=%u\n", muted ? 1u : 0u);
+    }
+}
+
+static void on_phone_route(app_event_id_t id, const void *payload,
+                           size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    publish_str(GUI_SYSVAL_KEY_PHONE_AUDIO_ROUTE, phone_route_name());
+    printk("[sysval] route=%s\n", phone_route_name());
+}
+
+static void set_connected(bool connected)
+{
+    uint32_t key = os_lock();
+    s_connected = connected;
+    s_connected_valid = true;
+    os_unlock(key);
+    publish_bool(GUI_SYSVAL_KEY_CONNECTIVITY_BLUETOOTH_CONNECTED, connected);
+}
+
+static void on_ble_connected(app_event_id_t id, const void *payload,
+                             size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    set_connected(true);
+}
+
+static void on_ble_disconnected(app_event_id_t id, const void *payload,
+                                size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    set_connected(false);
+}
+
+bool app_ui_sysval_get_battery(uint8_t *percent)
+{
+    return app_power_get_battery(percent);
+}
+
+bool app_ui_sysval_get_charging(bool *charging)
+{
+    return app_power_get_charging(charging);
+}
+
+bool app_ui_sysval_get_connected(bool *connected)
+{
+    if (connected == NULL) { return false; }
+
+    uint32_t key = os_lock();
+    bool valid = s_connected_valid;
+    *connected = s_connected;
+    os_unlock(key);
+    return valid;
+}
+
+void app_ui_sysval_publish_all(void)
+{
+    uint8_t battery;
+    bool charging;
+    bool connected;
+
+    if (app_power_get_battery(&battery))
+    {
+        publish_int(GUI_SYSVAL_KEY_POWER_BATTERY_LEVEL, battery);
+    }
+    if (app_power_get_charging(&charging))
+    {
+        publish_bool(GUI_SYSVAL_KEY_POWER_BATTERY_CHARGING, charging);
+    }
+    if (app_ui_sysval_get_connected(&connected))
+    {
+        publish_bool(GUI_SYSVAL_KEY_CONNECTIVITY_BLUETOOTH_CONNECTED, connected);
+    }
+    publish_health_today();
+    publish_health_hr();
+    publish_media_state();
+    publish_int(GUI_SYSVAL_KEY_MEDIA_MUSIC_VOLUME, app_media_volume_get());
+    publish_media_metadata();
+    publish_phone_state();
+    publish_phone_number();
+    publish_phone_flags();
+}
+
+static int app_ui_sysval_init(void)
+{
+    if (app_event_subscribe(EVT_POWER_LEVEL, on_power_level, NULL) != 0 ||
+        app_event_subscribe(EVT_POWER_CHARGING, on_power_charging, NULL) != 0 ||
+        app_event_subscribe(EVT_HEALTH_STEPS_UPDATED, on_health_updated, NULL) != 0 ||
+        app_event_subscribe(EVT_HEALTH_HR_UPDATED, on_health_hr_updated, NULL) != 0 ||
+        app_event_subscribe(EVT_BLE_CONNECTED, on_ble_connected, NULL) != 0 ||
+        app_event_subscribe(EVT_BLE_DISCONNECTED, on_ble_disconnected, NULL) != 0 ||
+        app_event_subscribe(EVT_MEDIA_STATE_CHANGED, on_media_state, NULL) != 0 ||
+        app_event_subscribe(EVT_MEDIA_METADATA, on_media_metadata, NULL) != 0 ||
+        app_event_subscribe(EVT_MEDIA_VOLUME_CHANGED, on_media_volume, NULL) != 0 ||
+        app_event_subscribe(EVT_PHONE_STATE_CHANGED, on_phone_state, NULL) != 0 ||
+        app_event_subscribe(EVT_PHONE_NUMBER_CHANGED, on_phone_number, NULL) != 0 ||
+        app_event_subscribe(EVT_PHONE_MUTED_CHANGED, on_phone_muted, NULL) != 0 ||
+        app_event_subscribe(EVT_PHONE_ROUTE_CHANGED, on_phone_route, NULL) != 0)
+    {
+        APP_LOGE("sysval bridge subscription failed");
+        return -1;
+    }
+
+    set_connected(hmi_ble_ctrl_is_connected());
+    uint8_t battery;
+    bool charging;
+    if (app_power_get_battery(&battery))
+    {
+        publish_int(GUI_SYSVAL_KEY_POWER_BATTERY_LEVEL, battery);
+    }
+    if (app_power_get_charging(&charging))
+    {
+        publish_bool(GUI_SYSVAL_KEY_POWER_BATTERY_CHARGING, charging);
+    }
+    app_ui_sysval_publish_all();
+    APP_LOGI("sysval bridge ready");
+    return 0;
+}
+
+const app_module_t app_ui_sysval_module =
+{
+    .name = "ui_sysval",
+    .init = app_ui_sysval_init,
+};
