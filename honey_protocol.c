@@ -250,7 +250,12 @@ void honey_protocol_init(honey_protocol_send_fn_t send,
     s_wait_ack_seq = 0;
     s_wait_ack_armed = false;
 
+#ifdef REALTEK_OSIF_NO_NAME_ARGS
+    /* RTL8762D OSIF drops the debug-name argument. */
+    os_sem_create(&s_ack_sem, 0, 1);
+#else
     os_sem_create(&s_ack_sem, "honeyack", 0, 1);
+#endif
 }
 
 int honey_protocol_receive(uint8_t *buf, uint16_t max_len)

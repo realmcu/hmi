@@ -206,8 +206,14 @@ void honey_protocol_task_init(honey_protocol_send_fn_t send, honey_protocol_rece
     s_frame_cb = frame_cb;
     honey_protocol_init(send, receive, honey_protocol_on_frame);
 
+#ifdef REALTEK_OSIF_NO_NAME_ARGS
+    /* RTL8762D OSIF drops the debug-name argument. */
+    os_msg_queue_create(&s_queue_handle,
+                        HONEY_PROTOCOL_QUEUE_SIZE, sizeof(honey_protocol_msg_t));
+#else
     os_msg_queue_create(&s_queue_handle, "honeyQ",
                         HONEY_PROTOCOL_QUEUE_SIZE, sizeof(honey_protocol_msg_t));
+#endif
 
     os_task_create(&s_honey_protocol_task_handle, "honeyProto", honey_protocol_task,
                    NULL, HONEY_PROTOCOL_TASK_STACK_SIZE, HONEY_PROTOCOL_TASK_PRIORITY);
