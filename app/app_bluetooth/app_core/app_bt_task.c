@@ -27,6 +27,7 @@
 #include "app_media.h"
 #include "app_record.h"
 #include "app_kws.h"
+#include "app_vad.h"
 #include "trace.h"
 #include "app_ble_gap_init.h"
 #include "app_ble_gap_msg.h"
@@ -153,6 +154,7 @@ static void app_bt_framework_init(void)
         app_media_audio_ready();
         app_record_audio_ready();
         app_kws_audio_ready();
+        app_vad_audio_ready();
     }
 #endif
 

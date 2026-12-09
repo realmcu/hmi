@@ -112,6 +112,9 @@ enum
 
     /* KWS (0xE00~) */
     EVT_KWS_WAKE             = 0x0E00, /* payload: app_evt_kws_wake_t */
+
+    /* VAD (0xF00~) */
+    EVT_VAD_ACTIVITY         = 0x0F00, /* payload: app_evt_vad_activity_t */
 };
 
 /* -------- Payload structs -------- */
@@ -151,6 +154,7 @@ typedef struct
     uint8_t reason;  /* app_record_stop_reason_t */
 } app_evt_record_stop_t;
 typedef struct { uint8_t score; } app_evt_kws_wake_t;
+typedef struct { uint8_t status; } app_evt_vad_activity_t;
 typedef struct { bool    charging; } app_evt_power_charging_t;
 
 /**
