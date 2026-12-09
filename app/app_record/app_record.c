@@ -3,6 +3,7 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_media.h"
+#include "app_kws.h"
 #include "audio.h"
 #include "audio_track.h"
 #include "gui_api_os.h"
@@ -310,10 +311,14 @@ bool app_record_start(void)
         return false;
     }
 
+    /* The always-on KWS track owns the MIC; hand it over first. */
+    app_kws_suspend();
+
     k_mutex_lock(&s_record_lock, K_FOREVER);
     if (s_record_track != NULL || app_media_track_active())
     {
         k_mutex_unlock(&s_record_lock);
+        app_kws_resume();
         return false;
     }
 
@@ -336,6 +341,7 @@ bool app_record_start(void)
     if (s_record_read_buf == NULL)
     {
         k_mutex_unlock(&s_record_lock);
+        app_kws_resume();
         return false;
     }
 
@@ -347,6 +353,7 @@ bool app_record_start(void)
         gui_free(s_record_read_buf);
         s_record_read_buf = NULL;
         k_mutex_unlock(&s_record_lock);
+        app_kws_resume();
         return false;
     }
 
@@ -360,6 +367,7 @@ bool app_record_start(void)
         s_record_read_buf = NULL;
         k_mutex_unlock(&s_record_lock);
         audio_track_release(handle);
+        app_kws_resume();
         return false;
     }
 
@@ -396,6 +404,7 @@ static void app_record_stop_internal(app_record_stop_reason_t reason)
         APP_PRINT_INFO1("record: MIC capture stopped, bytes=%u",
                         s_stream_bytes);
         (void)record_notify_stopped((uint8_t)reason);
+        app_kws_resume();
     }
 }
 

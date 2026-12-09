@@ -109,6 +109,9 @@ enum
      */
     EVT_GOD_SYSTEM_CONFIG_UPDATE_END  = 0x0D00, /* payload: buf + size */
     EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE = 0x0D01, /* payload: buf + status */
+
+    /* KWS (0xE00~) */
+    EVT_KWS_WAKE             = 0x0E00, /* payload: app_evt_kws_wake_t */
 };
 
 /* -------- Payload structs -------- */
@@ -147,6 +150,7 @@ typedef struct
 {
     uint8_t reason;  /* app_record_stop_reason_t */
 } app_evt_record_stop_t;
+typedef struct { uint8_t score; } app_evt_kws_wake_t;
 typedef struct { bool    charging; } app_evt_power_charging_t;
 
 /**

@@ -26,6 +26,7 @@
 #include "hmi_bt_task.h"
 #include "app_media.h"
 #include "app_record.h"
+#include "app_kws.h"
 #include "trace.h"
 #include "hmi_ble_gap_init.h"
 #include "hmi_ble_gap_msg.h"
@@ -161,6 +162,7 @@ static void framework_init(void)
     {
         app_media_audio_ready();
         app_record_audio_ready();
+        app_kws_audio_ready();
     }
 #endif
 

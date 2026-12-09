@@ -5,6 +5,7 @@
 #include <zephyr/dt-bindings/pinctrl/rtl87x3g-pinctrl.h>
 #include <zephyr/dt-bindings/gpio/realtek-rtl87x3g-gpio.h>
 #include <rtl87x3g-display-lcd.dtsi>
+#include <address_map.h>
 
 / {
 	chosen {
@@ -33,6 +34,62 @@
 	/* ST77916 360x360 QSPI: override dtsi default (480x272) */
 	width = <360>;
 	height = <360>;
+};
+
+/* PSRAM layout: measured at boot, SPIC1 = 4 MB, SPIC3 = 4 MB (total 8 MB).
+ *
+ *   SPIC1_MEM_BASE, 4 MiB:
+ *     +0        +32 KiB         KWS tensor arena + context (cacheable)
+ *     +32 KiB   +4 MiB-32 KiB   free / reserved
+ *
+ *   SPIC3_MEM_BASE, 4 MiB:
+ *     +0        +512 KiB        DSP reserved
+ *     +512 KiB  +3.5 MiB        GUI lower heap
+ *
+ * NOTE: the DSP does access the first 512 KiB of PSRAM1 (removing it makes
+ * dsp_mailbox_process reset the chip), so it must stay reserved. PSRAM0 is
+ * mapped cacheable by app_mpu_config(); KWS runs from there.
+ *
+ * The GUI and KWS sizes are consumed from these nodes:
+ *   - port/ui/gui_port_os.c: gui_lower_heap[] sized by psram1_gui
+ *   - app/app_kws/app_kws.c: arena/context placed in psram0_kws
+ * All PSRAM regions are NOLOAD; PSRAM is brought up in app_system_lower_init.
+ */
+/ {
+    /* SPIC1 PSRAM: KWS at the start, rest free. */
+    psram0_layout: psram0-layout {
+        #address-cells = <1>;
+        #size-cells = <1>;
+
+        psram0_kws: memory@22000000 {
+            compatible = "zephyr,memory-region";
+            reg = <SPIC1_MEM_BASE DT_SIZE_K(32)>;
+            zephyr,memory-region = "PSRAM0_KWS";
+        };
+
+        psram0_free: memory@22008000 {
+            compatible = "zephyr,memory-region";
+            reg = <(SPIC1_MEM_BASE + 32 * 1024) (4 * 1024 * 1024 - 32 * 1024)>;
+            zephyr,memory-region = "PSRAM0_FREE";
+        };
+    };
+
+    psram1_layout: psram1-layout {
+        #address-cells = <1>;
+        #size-cells = <1>;
+
+        psram1_dsp: memory@24000000 {
+            compatible = "zephyr,memory-region";
+            reg = <SPIC3_MEM_BASE DT_SIZE_K(512)>;
+            zephyr,memory-region = "PSRAM1_DSP";
+        };
+
+        psram1_gui: memory@24080000 {
+            compatible = "zephyr,memory-region";
+            reg = <(SPIC3_MEM_BASE + 512 * 1024) (3584 * 1024)>;
+            zephyr,memory-region = "PSRAM1_GUI";
+        };
+    };
 };
 
 &pinctrl {

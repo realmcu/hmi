@@ -13,13 +13,12 @@
 #include "wdg.h"
 #include "gui_server.h"
 #include "gui_api_dc.h"
-#include "address_map.h"
+#include <zephyr/devicetree.h>
+#include <zephyr/linker/devicetree_regions.h>
 #include "stdlib.h"
 #include "stdio.h"
 #include "gui_api.h"
 #include "trace.h"
-
-#define DSP_RSV_SIZE (512 * 1024)
 
 extern bool gui_port_dc_lcd_is_work(void);
 extern bool gui_port_lcd_is_on(void);
@@ -124,6 +123,13 @@ static bool port_mq_recv(void *handle, void *buffer, uint32_t size, uint32_t tim
 
 __attribute__((aligned(4))) static uint8_t port_mem_heap[GUI_HEAP_SIZE] = {0};
 
+/* GUI lower heap lives in the PSRAM1 block declared by the board overlay.
+ * The address/size live in psram1_gui; this section is NOLOAD and the GUI
+ * allocator initialises the pool after PSRAM is powered up. */
+static uint8_t gui_lower_heap[DT_REG_SIZE(DT_NODELABEL(psram1_gui))]
+    __attribute__((section(LINKER_DT_NODE_REGION_NAME(DT_NODELABEL(psram1_gui))),
+                   aligned(4)));
+
 static struct gui_os_api os_api =
 {
     .name = "rtk_osif",
@@ -146,8 +152,8 @@ static struct gui_os_api os_api =
     .mem_addr = (void *)port_mem_heap,
     .mem_size = GUI_HEAP_SIZE,
 
-    .lower_mem_addr = (void *)(SPIC3_MEM_BASE + DSP_RSV_SIZE),
-    .lower_mem_size = 0x600000,
+    .lower_mem_addr = (void *)gui_lower_heap,
+    .lower_mem_size = sizeof(gui_lower_heap),
     .mem_threshold_size = 10 * 1024,
 
     /*enable this if use printf*/

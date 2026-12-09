@@ -22,6 +22,7 @@
 #include "app_event_defs.h"
 #include "trace.h"
 #include "app_record.h"
+#include "app_kws.h"
 
 #define MEDIA_LATENCY_MS 120
 #define SPEAKER_AMP_PIN P1_1
@@ -257,6 +258,7 @@ static void on_audio(T_AUDIO_EVENT event, void *buf, uint16_t len)
         return;
     }
     app_record_handle_audio_event((uint32_t)event, param, len);
+    app_kws_handle_audio_event((uint32_t)event, param, len);
     if (event == AUDIO_EVENT_VOICE_PROMPT_STARTED &&
         len >= sizeof(T_AUDIO_EVENT_PARAM_VOICE_PROMPT_STARTED))
     {

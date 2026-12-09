@@ -39,9 +39,10 @@ extern "C" {
 
 #define HEALTH_ODR_HZ            25u
 
-/* Debug input source: keep the sensor read as the 25 Hz pacing source, but
- * feed the embedded SD_001 Q9 trace into GSA instead of live sensor data. */
-#define HEALTH_USE_SD001_SAMPLE  1
+/* Debug input source: feed the embedded SD_001 Q9 trace into GSA instead of
+ * live sensor data. Disabled: the 527 KB trace does not fit alongside the
+ * KWS model in the application partition, so GSA runs on the live sensor. */
+#define HEALTH_USE_SD001_SAMPLE  0
 
 /* OSIF uses larger numbers for higher priorities. Keep the worker below
  * app_task (priority 3) so sampling cannot preempt event dispatch. */

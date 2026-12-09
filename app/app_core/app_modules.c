@@ -17,6 +17,7 @@
 #include "app_god.h"
 #include "app_haptic.h"
 #include "app_record.h"
+#include "app_kws.h"
 #include "app_health.h"
 #include "app_media.h"
 #include "app_phone.h"
@@ -36,6 +37,7 @@ const app_module_t *const app_module_list[] =
     &app_setting_module,    /* KV backing, others read defaults during init */
     &app_god_module,        /* privileged services, subscribed before protocol */
     &app_record_module,     /* record event subscriptions, before UI fills slots */
+    &app_kws_module,        /* wake word, starts from the audio-ready hook */
     &app_haptic_module,     /* vibration motor, independent of audio stack */
     &app_media_module,      /* register A2DP/AVRCP hooks before BT task starts */
     &app_phone_module,      /* phone state/event bridge, before BT task starts */

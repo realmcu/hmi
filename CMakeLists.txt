@@ -38,6 +38,12 @@ app_post_build()
 # Here that variable points at an empty Kconfig inside the application project to avoid a build error.
 set(ZEPHYR_FLASHDB_KCONFIG ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb/Kconfig)
 
+# The board overlay includes the Realtek HAL address map for SPIC1/SPIC3
+# base addresses. Devicetree is preprocessed during find_package(Zephyr),
+# so this must be set before it.
+list(APPEND DTS_EXTRA_CPPFLAGS
+    -I$ENV{ZEPHYR_BASE}/../modules/hal/realtek/rtl87x3g/platform/inc)
+
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(deskmate)
 
