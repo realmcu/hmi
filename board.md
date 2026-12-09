@@ -1,6 +1,6 @@
 # RTL8762D EVB 板卡操作说明
 
-![RTL8762D EVB 板卡](8f64d9b88c719e375bc2cb925205a89a.jpg)
+![RTL8762D EVB 板卡](rtl8762d_evb_board.jpg)
 
 ## 控件说明
 
@@ -39,6 +39,9 @@
 按黑色按键。
 
 ## 备注
+
+- 这套按键/开关只影响 UART 下载（FT232 + MPTool）和 FT232 看 LOG；用
+  J-Link 通过 SWD 烧写时不需要切到下载模式（但白开关在下载档时应用不会启动）。
 
 - 串口参数：115200 8N1（`LOG_BAUD_RATE` 在 `otp_config.h` 中配置）。
 - 原文有两条编号 3、缺 4，已按逻辑重新编号，内容未删。

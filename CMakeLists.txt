@@ -10,7 +10,7 @@ get_filename_component(WRISTBAND_SDK_ROOT "${WRISTBAND_SDK_ROOT}" ABSOLUTE)
 # Board configuration owned by this application lives in the project root,
 # the same layout the HoneyComb honeygui project uses:
 #   app.ld, board.h, mem_config.h, otp_config.h, mp.ini
-#   firmware/flash_map.h, firmware/flash map.ini, firmware/*.bin
+#   tools/firmware/flash_map.h, tools/firmware/flash map.ini, tools/firmware/*.bin
 set(WRISTBAND_BOARD_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}"
     CACHE PATH "Board configuration directory")
@@ -25,53 +25,11 @@ project(wristband LANGUAGES C ASM)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ---------------------------------------------------------------------------
-# Toolchain options (must match the SDK prebuilt libraries)
+# Compile settings shared by every target in this tree
 # ---------------------------------------------------------------------------
-set(MCU_FLAGS -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard)
-
-set(APP_SOURCES
-    ${WRISTBAND_SDK_ROOT}/src/mcu/rtl876x/system_rtl876x.c
-    ${WRISTBAND_SDK_ROOT}/src/mcu/rtl876x/stdlib_wrapper.c
-    # OTA support is enabled in board.h (SUPPORT_NORMAL_OTA), so the DFU
-    # module that system_rtl876x.c calls into is part of the image.
-    ${WRISTBAND_SDK_ROOT}/src/dfu/dfu_application.c
-    ${WRISTBAND_SDK_ROOT}/src/dfu/dfu_main.c
-    ${WRISTBAND_SDK_ROOT}/src/dfu/dfu_task.c
-    ${WRISTBAND_SDK_ROOT}/src/platform/dfu_flash.c
-    ${WRISTBAND_SDK_ROOT}/src/ble/profile/server/dfu_service.c
-    # Keep main.c last: the SDK images start at flash address APP_ADDR with
-    # system_rtl876x's user_boot_fw_selection(), and the ROM boot code expects
-    # the same layout.
-    main.c
-)
-
-add_executable(app ${APP_SOURCES})
-
-target_include_directories(app PRIVATE
-    ${WRISTBAND_SDK_ROOT}/inc
-    ${WRISTBAND_SDK_ROOT}/bin/upperstack_img/upperstack_0_0
-    ${WRISTBAND_SDK_ROOT}/inc/app
-    ${WRISTBAND_SDK_ROOT}/inc/bluetooth
-    ${WRISTBAND_SDK_ROOT}/inc/bluetooth/gap
-    ${WRISTBAND_SDK_ROOT}/inc/bluetooth/gap/gap_lib
-    ${WRISTBAND_SDK_ROOT}/inc/bluetooth/profile
-    ${WRISTBAND_SDK_ROOT}/inc/bluetooth/profile/server
-    ${WRISTBAND_SDK_ROOT}/inc/bluetooth/profile/client
-    ${WRISTBAND_SDK_ROOT}/inc/os
-    ${WRISTBAND_SDK_ROOT}/inc/os/osif
-    ${WRISTBAND_SDK_ROOT}/inc/peripheral
-    ${WRISTBAND_SDK_ROOT}/inc/platform
-    ${WRISTBAND_SDK_ROOT}/src/dfu
-    ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral
-    ${WRISTBAND_BOARD_DIR}
-    ${WRISTBAND_BOARD_DIR}/firmware
-)
-
-# Upperstack/OTA images are flashed separately (see bin/default_bin).
-target_compile_definitions(app PRIVATE SUPPORT_ALONE_UPPERSTACK_IMG)
-
-target_compile_options(app PRIVATE
-    ${MCU_FLAGS}
+set(WRISTBAND_MCU_FLAGS -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard)
+set(WRISTBAND_COMPILE_OPTIONS
+    ${WRISTBAND_MCU_FLAGS}
     -specs=nano.specs
     -std=c99
     -O1
@@ -79,6 +37,36 @@ target_compile_options(app PRIVATE
     -ffunction-sections
     -fdata-sections
 )
+
+# ---------------------------------------------------------------------------
+# Targets: one CMakeLists.txt per directory
+#   platform/  SDK glue: system init, newlib stubs, DFU module
+#   app/       application layer and the project's own business modules
+# ---------------------------------------------------------------------------
+# CMake wants at least one source for an executable. This placeholder has no
+# code, so the first section of FLASH_TEXT still comes from the SDK's
+# system_rtl876x.c (user_boot_fw_selection), which is the layout the official
+# images use.
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/placeholder.c"
+     "/* generated: real sources live in the libraries below */\n")
+add_executable(app "${CMAKE_CURRENT_BINARY_DIR}/placeholder.c")
+
+add_subdirectory(platform)
+
+# Anything linking this interface compiles with the project flags and the
+# RTL8762D OSIF quirk (os_sem_create/os_msg_queue_create take no debug name).
+add_library(wristband_common INTERFACE)
+target_compile_options(wristband_common INTERFACE ${WRISTBAND_COMPILE_OPTIONS})
+target_compile_definitions(wristband_common INTERFACE REALTEK_OSIF_NO_NAME_ARGS)
+target_link_libraries(wristband_common INTERFACE wristband_platform)
+
+add_subdirectory(app)
+
+# Application entry stays in the project root. It is a library rather than an
+# executable source so it is linked after wristband_platform, which keeps
+# user_boot_fw_selection() as the first function of FLASH_TEXT.
+add_library(wristband_main STATIC main.c)
+target_link_libraries(wristband_main PUBLIC wristband_common wristband_app)
 
 # ---------------------------------------------------------------------------
 # Linker script: app.ld needs the C preprocessor (it #includes mem_config.h)
@@ -89,12 +77,13 @@ add_custom_command(
     OUTPUT "${LD_GEN}"
     COMMAND ${CMAKE_C_COMPILER} -E -P -x c
             -I ${WRISTBAND_BOARD_DIR}
-            -I ${WRISTBAND_BOARD_DIR}/firmware
+            -I ${WRISTBAND_BOARD_DIR}/tools
+            -I ${WRISTBAND_BOARD_DIR}/tools/firmware
             ${WRISTBAND_BOARD_DIR}/app.ld
             -o ${LD_GEN}
     DEPENDS "${WRISTBAND_BOARD_DIR}/app.ld"
             "${WRISTBAND_BOARD_DIR}/mem_config.h"
-            "${WRISTBAND_BOARD_DIR}/firmware/flash_map.h"
+            "${WRISTBAND_BOARD_DIR}/tools/firmware/flash_map.h"
     COMMENT "Preprocessing app.ld"
     VERBATIM
 )
@@ -109,7 +98,7 @@ add_custom_command(
     OUTPUT "${STARTUP_OBJ}"
     COMMAND ${CMAKE_COMMAND} -E make_directory
             "${CMAKE_CURRENT_BINARY_DIR}/build"
-    COMMAND ${CMAKE_C_COMPILER} -x assembler-with-cpp ${MCU_FLAGS}
+    COMMAND ${CMAKE_C_COMPILER} -x assembler-with-cpp ${WRISTBAND_MCU_FLAGS}
             -O1 -Wall -ffunction-sections -fdata-sections
             -c "${STARTUP_SRC}" -o "${STARTUP_OBJ}"
     DEPENDS "${STARTUP_SRC}"
@@ -130,6 +119,11 @@ add_dependencies(app linker_script)
 set(SDK_BIN "${WRISTBAND_SDK_ROOT}/bin")
 
 target_link_libraries(app PRIVATE
+    wristband_platform
+    wristband_app
+    wristband_main
+    # Pulled after the libraries so the first section of FLASH_TEXT still comes
+    # from system_rtl876x.c (user_boot_fw_selection), as in the official images.
     "${STARTUP_OBJ}"
     "${SDK_BIN}/rom_symbol_gcc.axf"
     "${SDK_BIN}/upperstack_img/upperstack_0_0/gap_utils.a"
@@ -140,7 +134,9 @@ target_link_libraries(app PRIVATE
 )
 
 target_link_options(app PRIVATE
-    ${MCU_FLAGS}
+    ${WRISTBAND_MCU_FLAGS}
+    # Keep SystemInit referenced before wristband_platform is scanned.
+    -Wl,--undefined=SystemInit
     # The ROM boot code jumps to Reset_Handler -> SystemInit -> main(); newlib's
     # _start/crti/crtn are never used and their orphan .init/.fini sections
     # would land in the heap region of app.ld.

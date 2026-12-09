@@ -1,15 +1,28 @@
 /*
- * Minimal wristband application.
+ * Wristband application entry.
  *
- * Prints one line through the SDK log path (ROM log_direct) and then idles.
+ * Brings up the app layer (event bus + module registry) on top of the SDK
+ * ROM OS, then hands control to the scheduler.
  */
 #include "trace.h"
+#include "os_sched.h"
+
+#include "app_core.h"
 
 int main(void)
 {
-    DBG_DIRECT("wristband: hello from main.c");
+    DBG_DIRECT("wristband: boot");
 
-    for (;;)
+    if (app_core_init() != 0)
     {
+        DBG_DIRECT("wristband: app_core_init failed");
+        for (;;)
+        {
+        }
     }
+
+    app_core_start();
+    os_sched_start();
+
+    return 0;
 }

@@ -2,16 +2,16 @@
 #
 # Build the RTL8762D wristband image.
 #
-#   ./build.sh              configure and build
-#   ./build.sh rebuild      remove build/ first, then build
-#   ./build.sh clean        remove build/ only
-#   ./build.sh -j 8         build with 8 parallel jobs
-#   ./build.sh -v           verbose build (full command lines)
+#   ./tools/build.sh              configure and build
+#   ./tools/build.sh rebuild      remove build/ first, then build
+#   ./tools/build.sh clean        remove build/ only
+#   ./tools/build.sh -j 8         build with 8 parallel jobs
+#   ./tools/build.sh -v           verbose build (full command lines)
 #
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD_DIR="${SCRIPT_DIR}/build"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD_DIR="${ROOT_DIR}/build"
 JOBS=""
 VERBOSE=0
 ACTION="build"
@@ -63,8 +63,8 @@ elif ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     exit 1
 fi
 
-cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" -G Ninja \
-      -DCMAKE_TOOLCHAIN_FILE="${SCRIPT_DIR}/cmake/arm-none-eabi.cmake" \
+cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE="${ROOT_DIR}/cmake/arm-none-eabi.cmake" \
       ${TOOLCHAIN_ARGS[@]+"${TOOLCHAIN_ARGS[@]}"}
 
 BUILD_ARGS=(--build "${BUILD_DIR}")

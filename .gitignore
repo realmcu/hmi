@@ -1,1 +1,3 @@
 build/
+tools/log-tool/DebugAnalyzer.log
+tools/log-tool/DataFile/

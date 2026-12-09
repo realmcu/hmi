@@ -1,0 +1,8 @@
+// Reset the target and let it run (used to capture the boot log).
+si SWD
+speed 4000
+device RTL8762D
+connect
+r
+g
+exit

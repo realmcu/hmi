@@ -69,6 +69,10 @@ SECTIONS
 
     FLASH_TEXT  :
     {
+        /* First bytes of the app area: the ROM boot callback, as in the
+           official images. Pinned here because the build links the SDK
+           sources as a library instead of a flat object list. */
+        KEEP(* (.text.user_boot_fw_selection))
         *(.text*)
         . = ALIGN(4);
         *(.rodata*)

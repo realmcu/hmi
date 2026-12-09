@@ -9,20 +9,36 @@ configuration from there.
 
 | Path | Content |
 | --- | --- |
+| `CMakeLists.txt` | project setup, linker script generation, link and packaging |
+| `app/` | application layer (event bus, module registry) and the project's own modules |
 | `main.c` | application entry |
-| `CMakeLists.txt` | build, link and image packaging |
+| `platform/` | SDK glue: system init, newlib stubs, DFU module |
 | `cmake/arm-none-eabi.cmake` | cross toolchain (`arm-none-eabi-gcc`) |
 | `app.ld` | GNU ld script (preprocessed to `build/app.ld.gen`) |
 | `mem_config.h` | RAM split: app global / heap / share cache |
 | `board.h` | product feature matrix and DLPS peripheral switches |
 | `otp_config.h` | OTA, reboot record, upperstack and log settings |
 | `mp.ini` | MP header content used by `prepend_header` |
-| `firmware/` | `flash_map.h` + `flash map.ini` and the prebuilt OTA header / patch / fsbl / upperstack images |
+| `tools/` | helper scripts (`build.sh`) and `tools/firmware/` (flash map + prebuilt OTA header / patch / fsbl / upperstack images) |
 | `build/` | generated output, created by CMake |
+
+Every directory owns its `CMakeLists.txt`: `platform/` builds the SDK glue as
+`wristband_platform`, `app/` builds `wristband_app`, and any sub-directory of
+`app/` that provides a `CMakeLists.txt` is added automatically, so a new module
+is just a new directory. `wristband_common` carries the shared compile flags,
+the RTL8762D OSIF define and the SDK include paths.
 
 ## Build
 
 Needs the Arm GNU Toolchain (validated with 13.2.rel1), CMake >= 3.20 and Ninja.
+
+```bash
+./tools/build.sh            # configure (if needed), build, print the image path
+./tools/build.sh rebuild    # remove build/ first
+./tools/build.sh clean      # remove build/ only
+```
+
+The script is a thin wrapper around CMake; the equivalent manual steps are:
 
 ```bash
 cmake -S . -B build -G Ninja \
@@ -34,13 +50,13 @@ cmake --build build
 `ARM_TOOLCHAIN_DIR` can be omitted when `arm-none-eabi-gcc` is on `PATH`.
 
 The board config follows the internal HoneyComb `board/evb_stack_img/honeygui`
-project: files sit in the project root, `firmware/flash_map.h` is generated
-from `firmware/flash map.ini` (16 Mbit flash, 1 MByte app area, 128 KByte app
+project: files sit in the project root, `tools/firmware/flash_map.h` is
+generated from `tools/firmware/flash map.ini` (16 Mbit flash, 1 MByte app area, 128 KByte app
 data at `0x0092C000`), and `mem_config.h` gives the app 80 KByte of the 144
 KByte data RAM.
 
 `app.ld` is run through the C preprocessor (it includes `mem_config.h` and
-`firmware/flash_map.h`), producing `build/app.ld.gen`, which is passed to
+`tools/firmware/flash_map.h`), producing `build/app.ld.gen`, which is passed to
 `-T`. Override the config directory with `-DWRISTBAND_BOARD_DIR=<dir>`.
 
 ## Output
