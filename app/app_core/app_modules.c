@@ -11,7 +11,7 @@
 
 #include "app_module.h"
 
-#include "app_time.h"
+#include "app_period.h"
 #include "app_power.h"
 #include "app_setting.h"
 #include "app_god.h"
@@ -33,7 +33,7 @@ extern const app_module_t app_ui_sysval_module;
 
 const app_module_t *const app_module_list[] =
 {
-    &app_time_module,       /* clock/timezone, others timestamp against it */
+    &app_period_module,     /* 15-min / day boundary events off the RTC */
     &app_power_module,      /* battery monitor, come up early */
     &app_setting_module,    /* KV backing, others read defaults during init */
     &app_god_module,        /* privileged services, subscribed before protocol */

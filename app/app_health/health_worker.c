@@ -23,7 +23,7 @@
  * event dispatcher, so a sector erase there stalls event dispatch.
  *
  * Boundary ownership: this module no longer decides when a bucket ends.
- * app_time owns the wall clock and publishes the :00/:15/:30/:45 boundaries,
+ * app_period publishes the :00/:15/:30/:45 boundaries off the RTC,
  * so every consumer agrees on which bucket
  * is current and two devices booted at different moments still align — which
  * is what makes cross-device aggregation on the phone possible. The wall-clock
@@ -34,7 +34,9 @@
  */
 
 #include "app_health_internal.h"
-#include "app_time.h"
+#include "posix.h"
+#include "posix_port.h"
+#include "ioctls/posix_ioctl_rtc.h"
 #include "app_log.h"
 
 #include <errno.h>
@@ -43,6 +45,26 @@
 #include <os_sched.h>
 #include <os_sync.h>
 #include <os_task.h>
+
+static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
+
+/* Wall clock seconds from the POSIX RTC device; 0 when unreadable. */
+static uint32_t rtc_now(void)
+{
+    if (s_rtc_fd == POSIX_FD_NULL)
+    {
+        (void)posix_port_init_all();
+        s_rtc_fd = posix_open("/dev/rtc0");
+    }
+
+    uint32_t sec = 0u;
+    if (s_rtc_fd == POSIX_FD_NULL ||
+        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
+    {
+        return 0u;
+    }
+    return sec;
+}
 #include <zephyr/kernel.h>
 
 #include "health_algorithm.h"
@@ -83,7 +105,7 @@ static uint8_t      s_bucket_last_mode;
 static uint32_t     s_bucket_samples;
 static uint32_t     s_last_today_publish_ms;
 
-/* Zeroed by health_worker_on_day_changed(); app_time owns the notion of
+/* Zeroed by health_worker_on_day_changed(); app_period owns the notion of
  * "the wall-clock day rolled over", so no day index is tracked here. */
 static health_acc_t s_today_acc;
 
@@ -237,7 +259,7 @@ static void today_snapshot(health_daily_rollup_t *out)
  * Two callers: the bucket-boundary tick (on app_task, via
  * health_worker_on_bucket_boundary) and the worker's own stop path.
  *
- * @c boundary_sec is the closing boundary reported by app_time. A scheduled
+ * @c boundary_sec is the closing boundary reported by app_period. A scheduled
  * flush uses the preceding natural-quarter boundary as the record timestamp.
  * A partial flush passes 0 and maps the current time to the start of its
  * natural-quarter bucket. Thus every record describes [ts, ts + 15 minutes),
@@ -296,7 +318,7 @@ static void flush_step_bucket(bool partial_bucket, uint32_t boundary_sec)
     }
     else
     {
-        uint32_t now = app_time_now();
+        uint32_t now = rtc_now();
         if (now == 0u)
         {
             APP_LOGE("flush rejected: RTC time is invalid");

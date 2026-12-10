@@ -28,33 +28,6 @@
 static posix_fd_t s_rtc_fd    = POSIX_FD_NULL;
 static fdb_time_t s_last_time = 0;
 
-/* posix_rtc_time_t → wall clock seconds (1970 epoch).
- * Uses Howard Hinnant's days_from_civil algorithm: March is treated as the first month of the year, so leap days
- * fall naturally at year end and the formula becomes purely linear. Valid for year >= 1970. */
-static fdb_time_t rtc_time_to_epoch(const posix_rtc_time_t *t)
-{
-    if (t->year < 1970 || t->month < 1 || t->month > 12 ||
-        t->mday  < 1    || t->mday   > 31 ||
-        t->hour  > 23   || t->minute > 59 || t->second > 60)
-    {
-        return (fdb_time_t) - 1;
-    }
-
-    int32_t  y   = (int32_t)t->year - (t->month <= 2 ? 1 : 0);
-    int32_t  era = y / 400;
-    uint32_t yoe = (uint32_t)(y - era * 400);                       /* 0..399 */
-    uint32_t m   = t->month + (t->month > 2 ? -3u : 9u);             /* Mar=0..Feb=11 */
-    uint32_t doy = (153u * m + 2u) / 5u + t->mday - 1u;              /* 0..365 */
-    uint32_t doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;         /* 0..146096 */
-    int64_t  days = (int64_t)era * 146097 + (int64_t)doe - 719468;
-
-    int64_t secs = days * 86400
-                   + (int64_t)t->hour   * 3600
-                   + (int64_t)t->minute * 60
-                   + (int64_t)t->second;
-    return (fdb_time_t)secs;
-}
-
 fdb_time_t flashdb_get_time(void)
 {
     if (s_rtc_fd == POSIX_FD_NULL)
@@ -66,17 +39,14 @@ fdb_time_t flashdb_get_time(void)
         }
     }
 
-    posix_rtc_time_t rt;
-    if (posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_CALENDAR, &rt) != POSIX_OK)
+    uint32_t sec = 0u;
+    if (posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK ||
+        sec == 0u)
     {
         return s_last_time;
     }
 
-    fdb_time_t now = rtc_time_to_epoch(&rt);
-    if (now == (fdb_time_t) - 1)
-    {
-        return s_last_time;
-    }
+    fdb_time_t now = (fdb_time_t)sec;
 
     if (now <= s_last_time)
     {

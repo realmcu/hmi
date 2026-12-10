@@ -21,11 +21,33 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_health_types.h"
-#include "app_time.h"
+#include "posix.h"
+#include "posix_port.h"
+#include "ioctls/posix_ioctl_rtc.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
+
+static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
+
+/* Wall clock seconds from the POSIX RTC device; 0 when unreadable. */
+static uint32_t rtc_now(void)
+{
+    if (s_rtc_fd == POSIX_FD_NULL)
+    {
+        (void)posix_port_init_all();
+        s_rtc_fd = posix_open("/dev/rtc0");
+    }
+
+    uint32_t sec = 0u;
+    if (s_rtc_fd == POSIX_FD_NULL ||
+        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
+    {
+        return 0u;
+    }
+    return sec;
+}
 
 typedef enum
 {
@@ -308,7 +330,7 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
             memcpy(&distance_m, &rsp[12], sizeof(distance_m));
             memcpy(&calories_dkcal, &rsp[16], sizeof(calories_dkcal));
             uint8_t value[23];
-            put_u32(&value[0], app_time_now());
+            put_u32(&value[0], rtc_now());
             put_u32(&value[4], steps);
             put_u32(&value[8], distance_m);
             put_u32(&value[12], calories_dkcal);

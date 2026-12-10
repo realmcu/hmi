@@ -2,11 +2,32 @@
 #include "watch_l2.h"
 #include "honey_protocol.h"
 #include "honey_protocol_log.h"
-#include "app_time.h"
 #include "app_event.h"
 #include "app_event_defs.h"
 #include <gap.h>
 #include <string.h>
+#include <time.h>
+
+#include "posix.h"
+#include "posix_port.h"
+#include "ioctls/posix_ioctl_rtc.h"
+
+static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
+
+static int rtc_set_epoch(uint32_t sec)
+{
+    if (s_rtc_fd == POSIX_FD_NULL)
+    {
+        (void)posix_port_init_all();
+        s_rtc_fd = posix_open("/dev/rtc0");
+    }
+    if (s_rtc_fd == POSIX_FD_NULL)
+    {
+        return -1;
+    }
+    return posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_SET_EPOCH, &sec) == POSIX_OK
+         ? 0 : -1;
+}
 
 #include "app_ota.h"
 #include "patch_header_check.h"
@@ -107,14 +128,17 @@ static void on_cmd_settings(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n
                        ((uint32_t)v[2] <<  8) |
                        (uint32_t)v[3];
 
+        time_t when = (time_t)sec;
         struct tm calendar;
-        app_time_to_calendar(sec, &calendar);
-        HONEY_PROTOCOL_LOG("L2 SETTINGS set time sec=%u calendar=%04d-%02d-%02d %02d:%02d:%02d",
-                  (unsigned)sec, calendar.tm_year + 1900, calendar.tm_mon + 1,
-                  calendar.tm_mday, calendar.tm_hour, calendar.tm_min,
-                  calendar.tm_sec);
+        if (gmtime_r(&when, &calendar) != NULL)
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS set time sec=%u calendar=%04d-%02d-%02d %02d:%02d:%02d",
+                      (unsigned)sec, calendar.tm_year + 1900, calendar.tm_mon + 1,
+                      calendar.tm_mday, calendar.tm_hour, calendar.tm_min,
+                      calendar.tm_sec);
+        }
 
-        if (app_time_set(sec) != 0)
+        if (rtc_set_epoch(sec) != 0)
         {
             HONEY_PROTOCOL_LOG("L2 SETTINGS failed to set RTC");
             continue;
