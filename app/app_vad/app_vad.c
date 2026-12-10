@@ -255,6 +255,16 @@ static void app_vad_thread_entry(void *param)
     }
 }
 
+static void on_audio_ready(app_event_id_t id, const void *payload,
+                           size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+    app_vad_audio_ready();
+}
+
 static int app_vad_init(void)
 {
     if (s_inited)
@@ -272,6 +282,11 @@ static int app_vad_init(void)
                         APP_VAD_TASK_STACK, APP_VAD_TASK_PRIORITY))
     {
         APP_PRINT_ERROR0("vad: task create failed");
+        return -1;
+    }
+    if (app_event_subscribe(EVT_AUDIO_READY, on_audio_ready, NULL) != 0)
+    {
+        APP_PRINT_ERROR0("vad: audio ready subscription failed");
         return -1;
     }
 

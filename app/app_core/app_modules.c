@@ -37,11 +37,11 @@ const app_module_t *const app_module_list[] =
     &app_power_module,      /* battery monitor, come up early */
     &app_setting_module,    /* KV backing, others read defaults during init */
     &app_god_module,        /* privileged services, subscribed before protocol */
+    &app_media_module,      /* audio hub: subscribes before other audio users */
     &app_record_module,     /* record event subscriptions, before UI fills slots */
     &app_kws_module,        /* wake word, starts from the audio-ready hook */
     &app_vad_module,        /* HW VAD, starts from the audio-ready hook */
     &app_haptic_module,     /* vibration motor, independent of audio stack */
-    &app_media_module,      /* register A2DP/AVRCP hooks before BT task starts */
     &app_phone_module,      /* phone state/event bridge, before BT task starts */
     &app_bluetooth_module,        /* stack ready before higher profiles */
     &app_watch_l2_module,         /* depends on ble */

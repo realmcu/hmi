@@ -3,7 +3,6 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_media.h"
-#include "app_kws.h"
 #include "audio.h"
 #include "audio_track.h"
 #include "gui_api_os.h"
@@ -208,6 +207,16 @@ static void on_record_stop_req(app_event_id_t id, const void *payload,
     }
 }
 
+static void on_audio_ready(app_event_id_t id, const void *payload,
+                           size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+    app_record_audio_ready();
+}
+
 int app_record_init(void)
 {
     if (s_record_initialized)
@@ -218,9 +227,15 @@ int app_record_init(void)
     k_mutex_init(&s_record_lock);
     k_work_init(&s_record_stop_work, record_limit_work);
     if (app_event_subscribe(EVT_RECORD_START_REQ, on_record_start_req, NULL) != 0 ||
-        app_event_subscribe(EVT_RECORD_STOP_REQ, on_record_stop_req, NULL) != 0)
+        app_event_subscribe(EVT_RECORD_STOP_REQ, on_record_stop_req, NULL) != 0 ||
+        app_event_subscribe(EVT_AUDIO_READY, on_audio_ready, NULL) != 0)
     {
         APP_PRINT_ERROR0("record: event subscription failed");
+        return -1;
+    }
+    if (app_media_subscribe_audio_event(app_record_handle_audio_event) != 0)
+    {
+        APP_PRINT_ERROR0("record: audio event subscription failed");
         return -1;
     }
     s_record_initialized = true;
@@ -312,13 +327,13 @@ bool app_record_start(void)
     }
 
     /* The always-on KWS track owns the MIC; hand it over first. */
-    app_kws_suspend();
+    (void)app_media_mic_release();
 
     k_mutex_lock(&s_record_lock, K_FOREVER);
     if (s_record_track != NULL || app_media_track_active())
     {
         k_mutex_unlock(&s_record_lock);
-        app_kws_resume();
+        app_media_mic_acquire();
         return false;
     }
 
@@ -341,7 +356,7 @@ bool app_record_start(void)
     if (s_record_read_buf == NULL)
     {
         k_mutex_unlock(&s_record_lock);
-        app_kws_resume();
+        app_media_mic_acquire();
         return false;
     }
 
@@ -353,7 +368,7 @@ bool app_record_start(void)
         gui_free(s_record_read_buf);
         s_record_read_buf = NULL;
         k_mutex_unlock(&s_record_lock);
-        app_kws_resume();
+        app_media_mic_acquire();
         return false;
     }
 
@@ -367,11 +382,12 @@ bool app_record_start(void)
         s_record_read_buf = NULL;
         k_mutex_unlock(&s_record_lock);
         audio_track_release(handle);
-        app_kws_resume();
+        app_media_mic_acquire();
         return false;
     }
 
     APP_PRINT_INFO0("record: MIC capture started (PCM 16 kHz mono 16-bit)");
+    (void)app_event_publish(EVT_RECORD_STARTED, NULL, 0);
     return true;
 }
 
@@ -404,7 +420,9 @@ static void app_record_stop_internal(app_record_stop_reason_t reason)
         APP_PRINT_INFO1("record: MIC capture stopped, bytes=%u",
                         s_stream_bytes);
         (void)record_notify_stopped((uint8_t)reason);
-        app_kws_resume();
+        app_evt_record_stop_t stopped = {.reason = (uint8_t)reason};
+        (void)app_event_publish(EVT_RECORD_STOPPED, &stopped, sizeof(stopped));
+        app_media_mic_acquire();
     }
 }
 

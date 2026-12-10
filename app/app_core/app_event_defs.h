@@ -99,6 +99,8 @@ enum
     /* Record (0xC00~) */
     EVT_RECORD_START_REQ     = 0x0C00, /* payload: none */
     EVT_RECORD_STOP_REQ      = 0x0C01, /* payload: app_evt_record_stop_t */
+    EVT_RECORD_STARTED       = 0x0C02, /* payload: none */
+    EVT_RECORD_STOPPED       = 0x0C03, /* payload: app_evt_record_stop_t */
 
     /* God mode / privileged operations (0xD00~)
      *
@@ -115,6 +117,9 @@ enum
 
     /* VAD (0xF00~) */
     EVT_VAD_ACTIVITY         = 0x0F00, /* payload: app_evt_vad_activity_t */
+
+    /* Audio lifecycle (0x1000~) */
+    EVT_AUDIO_READY          = 0x1000, /* payload: none */
 };
 
 /* -------- Payload structs -------- */

@@ -32,7 +32,7 @@
 #include "app_event_defs.h"
 #include "app_kws_flags.h"
 #include "app_phone.h"
-#include "app_record.h"
+#include "app_media.h"
 #include "audio.h"
 #include "audio_track.h"
 #include "aimodel.h"
@@ -82,6 +82,7 @@ static bool s_audio_ready;
 static bool s_active;
 static bool s_engine_ready;
 static volatile bool s_phone_active;
+static bool s_mic_released;
 
 static uint8_t s_read_buf[KWS_READ_BYTES];
 static int16_t s_stage[KWS_SAMPLES_PER_TICK];
@@ -360,7 +361,7 @@ void app_kws_resume(void)
     (void)os_mutex_take(s_lock, 0xFFFFFFFFu);
 
     if (!s_audio_ready || !s_engine_ready || s_active || s_phone_active ||
-        app_record_is_active())
+        s_mic_released)
     {
         (void)os_mutex_give(s_lock);
         return;
@@ -515,6 +516,32 @@ static void on_phone_state(app_event_id_t id, const void *payload, size_t len,
     }
 }
 
+/* app_media owns the MIC handover so capture users do not call KWS directly. */
+static bool kws_mic_hook(bool release)
+{
+    if (release)
+    {
+        s_mic_released = true;
+        app_kws_suspend();
+    }
+    else
+    {
+        s_mic_released = false;
+        app_kws_resume();
+    }
+    return true;
+}
+
+static void on_audio_ready(app_event_id_t id, const void *payload,
+                           size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+    app_kws_audio_ready();
+}
+
 static int app_kws_init(void)
 {
     if (s_inited)
@@ -536,6 +563,21 @@ static int app_kws_init(void)
     if (app_event_subscribe(EVT_PHONE_STATE_CHANGED, on_phone_state, NULL) != 0)
     {
         APP_PRINT_ERROR0("kws: phone event subscription failed");
+        return -1;
+    }
+    if (app_event_subscribe(EVT_AUDIO_READY, on_audio_ready, NULL) != 0)
+    {
+        APP_PRINT_ERROR0("kws: audio ready subscription failed");
+        return -1;
+    }
+    if (app_media_subscribe_audio_event(app_kws_handle_audio_event) != 0)
+    {
+        APP_PRINT_ERROR0("kws: audio event subscription failed");
+        return -1;
+    }
+    if (app_media_mic_owner_register(kws_mic_hook) != 0)
+    {
+        APP_PRINT_ERROR0("kws: MIC owner registration failed");
         return -1;
     }
 

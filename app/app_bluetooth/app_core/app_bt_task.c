@@ -24,10 +24,8 @@
 #include <app_msg.h>
 #include <app_timer.h>
 #include "app_bt_task.h"
-#include "app_media.h"
-#include "app_record.h"
-#include "app_kws.h"
-#include "app_vad.h"
+#include "app_event.h"
+#include "app_event_defs.h"
 #include "trace.h"
 #include "app_ble_gap_init.h"
 #include "app_ble_gap_msg.h"
@@ -151,10 +149,8 @@ static void app_bt_framework_init(void)
     }
     else
     {
-        app_media_audio_ready();
-        app_record_audio_ready();
-        app_kws_audio_ready();
-        app_vad_audio_ready();
+        /* Every audio consumer brings itself up when this event lands. */
+        (void)app_event_publish(EVT_AUDIO_READY, NULL, 0);
     }
 #endif
 

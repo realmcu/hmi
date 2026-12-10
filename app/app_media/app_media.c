@@ -39,11 +39,10 @@ static void on_voice_prompt_request(app_event_id_t id, const void *payload,
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "trace.h"
-#include "app_record.h"
-#include "app_kws.h"
 
 #define MEDIA_LATENCY_MS 120
 #define SPEAKER_AMP_PIN P1_1
+#define MEDIA_AUDIO_SUBS_MAX 4
 
 static T_AUDIO_PLUGIN_HANDLE plugin;
 static uint8_t timer_module;
@@ -55,6 +54,53 @@ static bool started;
 static uint8_t volume = 8;
 static unsigned packets;
 static unsigned dropped;
+static app_media_audio_event_cb_t s_audio_subs[MEDIA_AUDIO_SUBS_MAX];
+static app_media_mic_owner_hook_t s_mic_owner;
+static bool s_record_active;
+
+int app_media_subscribe_audio_event(app_media_audio_event_cb_t cb)
+{
+    if (cb == NULL)
+    {
+        return -1;
+    }
+    for (size_t i = 0; i < MEDIA_AUDIO_SUBS_MAX; ++i)
+    {
+        if (s_audio_subs[i] == cb)
+        {
+            return 0;
+        }
+        if (s_audio_subs[i] == NULL)
+        {
+            s_audio_subs[i] = cb;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int app_media_mic_owner_register(app_media_mic_owner_hook_t hook)
+{
+    if (hook == NULL || s_mic_owner != NULL)
+    {
+        return -1;
+    }
+    s_mic_owner = hook;
+    return 0;
+}
+
+bool app_media_mic_release(void)
+{
+    return (s_mic_owner == NULL) ? true : s_mic_owner(true);
+}
+
+void app_media_mic_acquire(void)
+{
+    if (s_mic_owner != NULL)
+    {
+        (void)s_mic_owner(false);
+    }
+}
 
 static void amp_timer(uint8_t event, uint16_t param)
 {
@@ -257,8 +303,13 @@ static void on_audio(T_AUDIO_EVENT event, void *buf, uint16_t len)
     {
         return;
     }
-    app_record_handle_audio_event((uint32_t)event, param, len);
-    app_kws_handle_audio_event((uint32_t)event, param, len);
+    for (size_t i = 0; i < MEDIA_AUDIO_SUBS_MAX; ++i)
+    {
+        if (s_audio_subs[i] != NULL)
+        {
+            s_audio_subs[i]((uint32_t)event, param, len);
+        }
+    }
     if (event == AUDIO_EVENT_VOICE_PROMPT_STARTED &&
         len >= sizeof(T_AUDIO_EVENT_PARAM_VOICE_PROMPT_STARTED))
     {
@@ -373,7 +424,7 @@ void app_media_audio_ready(void)
 
 bool app_media_speaker_free(void)
 {
-    return audio_ready && track == NULL && !app_record_is_active();
+    return audio_ready && track == NULL && !s_record_active;
 }
 
 bool app_media_voice_prompt_play(uint8_t index, uint8_t language, bool relay)
@@ -474,8 +525,38 @@ const char *app_media_track_artist(void)
     return artist;
 }
 
+static void on_audio_ready(app_event_id_t id, const void *payload,
+                           size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+    app_media_audio_ready();
+}
+
+static void on_record_state(app_event_id_t id, const void *payload,
+                            size_t len, void *user)
+{
+    (void)payload;
+    (void)len;
+    (void)user;
+    s_record_active = (id == EVT_RECORD_STARTED);
+}
+
 static int media_init(void)
 {
+    if (app_event_subscribe(EVT_AUDIO_READY, on_audio_ready, NULL) != 0)
+    {
+        APP_PRINT_ERROR0("media: EVT_AUDIO_READY subscribe failed");
+        return -1;
+    }
+    if (app_event_subscribe(EVT_RECORD_STARTED, on_record_state, NULL) != 0 ||
+        app_event_subscribe(EVT_RECORD_STOPPED, on_record_state, NULL) != 0)
+    {
+        APP_PRINT_ERROR0("media: record state subscribe failed");
+        return -1;
+    }
     if (app_event_subscribe(EVT_VOICE_PROMPT_REQ, on_voice_prompt_request, NULL) != 0)
     {
         APP_PRINT_ERROR0("media: EVT_VOICE_PROMPT_REQ subscribe failed");
