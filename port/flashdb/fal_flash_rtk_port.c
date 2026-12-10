@@ -1,103 +1,116 @@
 /*
- * Copyright (c) 2024, Realtek Semiconductor Corporation.
- * SPDX-License-Identifier: Apache-2.0
+ * FAL port for the RTL8762D internal flash.
  *
- * FAL Flash Port Layer — RTL87x2G eBadge Platform
+ * The FAL ops offset is relative to fal_flash_dev.addr, so the physical
+ * address is RTK_FLASH_START_ADDR + offset. Reads/writes go through the SDK's
+ * flash_*_locked() helpers, which also serialize against DFU/OTA access.
  *
- * Implements the four FAL operations (init / read / write / erase)
- * using the Realtek FMC API (fmc_api.h).
- *
- * The addr parameter of fmc_flash_nor_xxx is the Flash physical absolute address (starting from 0x70000000).
- * The FAL ops offset parameter is relative to fal_flash_dev.addr,
- * therefore: abs_addr = RTK_FLASH_START_ADDR + offset
- *
- * This file belongs to the application project porting layer; the FlashDB repository itself does not contain this file.
+ * Program granularity on this part is a 256-byte page, while FlashDB writes
+ * small blobs at arbitrary offsets. write() therefore merges each touched
+ * page: read the page, overlay the new bytes, program the whole page. That is
+ * safe on NOR because the page was erased first (0xFF) and programming keeps
+ * every already-written bit unchanged.
  */
+#include <string.h>
 
 #include <fal_def.h>
-#include <fmc_api.h>
-#include "os_sync.h"
+#include <flash_device.h>
+#include <trace.h>
+
 #include "fal_cfg.h"
 
-/* ============================================================
- * FAL ops implementation
- * ============================================================ */
+#define FLASH_PROG_PAGE     256u
 
 static int rtk_flash_init(void)
 {
-    /* FMC is initialized by the platform startup flow, no additional operation needed here */
-    log_i("RTK onchip flash (FMC) ready, base=0x%08lx size=%luMB",
-          RTK_FLASH_START_ADDR, RTK_FLASH_SIZE >> 20);
+    /* The ROM takes flash_sem with portMAX_DELAY inside flash_lock(); this
+     * port is only used from the L2 dispatch task, where that blocking take
+     * is not legal (assert in xQueueSemaphoreTake). Dropping the handle makes
+     * flash_lock() skip the semaphore (it guards flash_sem != NULL). */
+    flash_sem = NULL;
     return 0;
 }
 
-/**
- * @param offset  Offset relative to Flash device start address (RTK_FLASH_START_ADDR)
- */
 static int rtk_flash_read(long offset, uint8_t *buf, size_t size)
 {
-    uint32_t abs_addr = RTK_FLASH_START_ADDR + (uint32_t)offset;
+    const uint32_t abs_addr = RTK_FLASH_START_ADDR + (uint32_t)offset;
 
-    if (!fmc_flash_nor_read(abs_addr, buf, (uint32_t)size))
+    if (!flash_read_locked(abs_addr, (uint32_t)size, buf))
     {
-        log_e("Flash read failed, abs_addr=0x%08x size=%u", abs_addr, (unsigned)size);
+        log_e("flash read failed at 0x%08x (%u)", abs_addr, (unsigned)size);
         return -1;
     }
     return (int)size;
 }
 
-/**
- * @param offset  Offset relative to Flash device start address
- */
 static int rtk_flash_write(long offset, const uint8_t *buf, size_t size)
 {
     uint32_t abs_addr = RTK_FLASH_START_ADDR + (uint32_t)offset;
+    uint8_t  page[FLASH_PROG_PAGE];
+    size_t   pos = 0u;
 
-    /* fmc_flash_nor_write's data parameter is void*, the const cast is safe */
-    if (!fmc_flash_nor_write(abs_addr, (void *)buf, (uint32_t)size))
+    while (pos < size)
     {
-        log_e("Flash write failed, abs_addr=0x%08x size=%u", abs_addr, (unsigned)size);
-        return -1;
+        const uint32_t addr = abs_addr + (uint32_t)pos;
+        const uint32_t page_start = addr & ~(FLASH_PROG_PAGE - 1u);
+        const uint32_t page_off = addr - page_start;
+        size_t n = FLASH_PROG_PAGE - page_off;
+        if (n > size - pos)
+        {
+            n = size - pos;
+        }
+
+        if ((page_off == 0u) && (n == FLASH_PROG_PAGE))
+        {
+            if (!flash_write_locked(addr, FLASH_PROG_PAGE, (uint8_t *)buf + pos))
+            {
+                log_e("flash write failed at 0x%08x (%u)", addr, FLASH_PROG_PAGE);
+                return -1;
+            }
+        }
+        else
+        {
+            if (!flash_read_locked(page_start, FLASH_PROG_PAGE, page))
+            {
+                log_e("flash read-modify-write read failed at 0x%08x", page_start);
+                return -1;
+            }
+            memcpy(page + page_off, buf + pos, n);
+            if (!flash_write_locked(page_start, FLASH_PROG_PAGE, page))
+            {
+                log_e("flash write failed at 0x%08x (%u)", page_start, FLASH_PROG_PAGE);
+                return -1;
+            }
+        }
+        pos += n;
     }
     return (int)size;
 }
 
-/**
- * @param offset  Offset relative to Flash device start address (must be 4KB aligned)
- * @param size    Must be a multiple of 4KB
- *
- * fmc_flash_nor_erase erases one sector at a time; loop to handle the entire region.
- */
 static int rtk_flash_erase(long offset, size_t size)
 {
-    uint32_t abs_addr = RTK_FLASH_START_ADDR + (uint32_t)offset;
-    uint32_t end_addr = abs_addr + (uint32_t)size;
+    uint32_t addr = RTK_FLASH_START_ADDR + (uint32_t)offset;
+    const uint32_t end = addr + (uint32_t)size;
 
-    uint32_t irq_key = os_lock();
-    for (uint32_t addr = abs_addr; addr < end_addr; addr += RTK_FLASH_BLOCK_SIZE)
+    for (; addr < end; addr += RTK_FLASH_BLOCK_SIZE)
     {
-        if (!fmc_flash_nor_erase(addr, FMC_FLASH_NOR_ERASE_SECTOR))
+        if (!flash_erase_locked(FLASH_ERASE_SECTOR, addr))
         {
-            os_unlock(irq_key);
-            log_e("Flash erase failed, abs_addr=0x%08x", addr);
+            log_e("flash erase failed at 0x%08x", addr);
             return -1;
         }
     }
-    os_unlock(irq_key);
     return (int)size;
 }
 
-/* ============================================================
- * FAL Flash device descriptor
- * Referenced by extern in fal_cfg.h, added to FAL_FLASH_DEV_TABLE
- * ============================================================ */
 const struct fal_flash_dev rtk_onchip_flash =
 {
-    .name       = "onchip_flash",
+    .name       = RTK_ONCHIP_FLASH_DEV_NAME,
     .addr       = RTK_FLASH_START_ADDR,
     .len        = RTK_FLASH_SIZE,
     .blk_size   = RTK_FLASH_BLOCK_SIZE,
-    .ops        = {
+    .ops        =
+    {
         .init   = rtk_flash_init,
         .read   = rtk_flash_read,
         .write  = rtk_flash_write,

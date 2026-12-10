@@ -15,11 +15,15 @@
 #include <trace.h>
 
 #include "app_bt_task.h"
+#include "app_ble_ctrl.h"
 #include "app_log.h"
 #include "app_ble_gap_init.h"
 #include "app_ble_gap_msg.h"
 #include "app_ble_profile_init.h"
 #include "app_module.h"
+
+#include "honey_protocol_task.h"
+#include "watch_l2.h"
 
 #define BT_TASK_NAME                 "bt_task"
 #define BT_TASK_STACK_SIZE           (1024 * 4)
@@ -81,6 +85,22 @@ bool app_bt_send_msg_to_bt_task(T_IO_MSG *p_msg)
     return os_msg_send(io_queue_handle, p_msg, 0u);
 }
 
+bool app_bt_notify_hmi_tx(void)
+{
+    T_IO_MSG msg;
+    msg.type = IO_MSG_TYPE_OTHERS;
+    msg.subtype = APP_BT_MSG_HMI_TX;
+    msg.u.param = 0u;
+
+    if (!app_bt_send_msg_to_bt_task(&msg))
+    {
+        return false;
+    }
+
+    uint8_t event = EVENT_IO_TO_APP;
+    return os_msg_send(evt_queue_handle, &event, 0u);
+}
+
 static int app_bt_task_init(void)
 {
     if (!os_task_create(&app_task_handle, BT_TASK_NAME, app_bt_task_entry, NULL,
@@ -89,6 +109,10 @@ static int app_bt_task_init(void)
         APP_LOGE("failed to create %s", TRACE_STRING(BT_TASK_NAME));
         return -1;
     }
+
+    /* Wire the BLE transport into the transport-agnostic protocol stack. */
+    honey_protocol_task_init(app_ble_ctrl_send, app_ble_ctrl_receive, watch_l2_handle);
+
     return 0;
 }
 

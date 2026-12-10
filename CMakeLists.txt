@@ -89,6 +89,71 @@ else()
     message(STATUS "honey_protocol: not found in ${WRISTBAND_PROTOCOL_DIR}")
 endif()
 
+# FlashDB (west project) with the FAL port in port/flashdb.
+set(WRISTBAND_FLASHDB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../FlashDB"
+    CACHE PATH "FlashDB project directory")
+
+set(WRISTBAND_POSIX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../posix"
+    CACHE PATH "POSIX device layer project directory")
+
+if(EXISTS "${WRISTBAND_FLASHDB_DIR}/src/fdb.c")
+    add_library(flashdb STATIC
+        ${WRISTBAND_FLASHDB_DIR}/src/fdb.c
+        ${WRISTBAND_FLASHDB_DIR}/src/fdb_kvdb.c
+        ${WRISTBAND_FLASHDB_DIR}/src/fdb_tsdb.c
+        ${WRISTBAND_FLASHDB_DIR}/src/fdb_utils.c
+        ${WRISTBAND_FLASHDB_DIR}/src/bf/fdb_bf.c
+        ${WRISTBAND_FLASHDB_DIR}/port/fal/src/fal.c
+        ${WRISTBAND_FLASHDB_DIR}/port/fal/src/fal_flash.c
+        ${WRISTBAND_FLASHDB_DIR}/port/fal/src/fal_partition.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb/fal_flash_rtk_port.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb/flashdb_registry.c
+    )
+    target_include_directories(flashdb PUBLIC
+        ${WRISTBAND_FLASHDB_DIR}/inc
+        ${WRISTBAND_FLASHDB_DIR}/port/fal/inc
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb
+        ${WRISTBAND_SDK_ROOT}/inc
+        ${WRISTBAND_SDK_ROOT}/inc/platform
+        ${WRISTBAND_SDK_ROOT}/inc/os
+        ${WRISTBAND_SDK_ROOT}/inc/app
+        ${WRISTBAND_SDK_ROOT}/src/dfu
+    )
+    target_compile_options(flashdb PRIVATE ${WRISTBAND_COMPILE_OPTIONS})
+else()
+    message(STATUS "FlashDB: not found in ${WRISTBAND_FLASHDB_DIR}")
+endif()
+
+# POSIX device layer core (used by app_protocol to set the time).
+if(EXISTS "${WRISTBAND_POSIX_DIR}/core/posix_device.c")
+    add_library(posix_device STATIC
+        ${WRISTBAND_POSIX_DIR}/core/posix_device.c
+        ${WRISTBAND_POSIX_DIR}/core/posix_init.c
+    )
+    target_include_directories(posix_device PUBLIC
+        ${WRISTBAND_POSIX_DIR}/include
+        ${WRISTBAND_POSIX_DIR}/include/ioctls
+    )
+    target_compile_options(posix_device PRIVATE ${WRISTBAND_COMPILE_OPTIONS})
+else()
+    message(STATUS "posix: not found in ${WRISTBAND_POSIX_DIR}")
+endif()
+
+# POSIX device ports of this product: /dev/rtc0 on the RTL8762D RTC
+# peripheral (24-bit counter + prescaler, wrapped as a wall clock).
+if(TARGET posix_device)
+    add_library(posix_port_rtc STATIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_rtc.c
+        ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_rtc.c
+    )
+    target_include_directories(posix_port_rtc PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/posix
+        ${CMAKE_CURRENT_SOURCE_DIR}/app/app_compat
+    )
+    target_link_libraries(posix_port_rtc PUBLIC posix_device wristband_platform)
+    target_compile_options(posix_port_rtc PRIVATE ${WRISTBAND_COMPILE_OPTIONS})
+endif()
+
 # Application entry stays in the project root. It is a library rather than an
 # executable source so it is linked after wristband_platform, which keeps
 # user_boot_fw_selection() as the first function of FLASH_TEXT.

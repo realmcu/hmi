@@ -16,6 +16,7 @@
 #include "app_ble_gap_init.h"
 #include "app_ble_gap_msg.h"
 #include "app_ble_ctrl.h"
+#include "app_bt_task.h"
 
 #define APP_BLE_ADV_RESTART_DELAY_MS    400u
 
@@ -105,6 +106,12 @@ static void app_bt_handle_conn_state(const T_GAP_CONN_STATE_CHANGE *state)
 
 void app_bt_handle_bt_io_msg(T_IO_MSG io_msg)
 {
+    if ((io_msg.type == IO_MSG_TYPE_OTHERS) && (io_msg.subtype == APP_BT_MSG_HMI_TX))
+    {
+        app_ble_ctrl_tx_pump();
+        return;
+    }
+
     if (io_msg.type != IO_MSG_TYPE_BT_STATUS)
     {
         return;
