@@ -14,6 +14,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FW="${FW:-$ROOT_DIR/build/bin/app.bin}"
 ADDR="${ADDR:-0x0082C000}"
+if [ -z "${JLINK_CMD:-}" ]; then
+    JLINK_CMD="$(command -v JLinkExe 2>/dev/null || true)"
+fi
+if [ -z "${JLINK_CMD:-}" ]; then
+    for p in "$HOME/.local/JLink_Linux_V692_x86_64/JLinkExe" \
+             /opt/SEGGER/JLink/JLinkExe /usr/bin/JLinkExe; do
+        [ -x "$p" ] && { JLINK_CMD="$p"; break; }
+    done
+fi
 JLINK_CMD="${JLINK_CMD:-JLinkExe}"
 DRY="${DRY:-0}"
 

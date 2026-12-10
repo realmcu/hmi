@@ -15,11 +15,13 @@
 
 #include "app_ble_gap_init.h"
 #include "app_ble_gap_msg.h"
+#include "app_ble_ctrl.h"
 
 #define APP_BLE_ADV_RESTART_DELAY_MS    400u
 
 static uint8_t s_adv_state = GAP_ADV_STATE_IDLE;
 static uint8_t s_adv_retry;
+static uint8_t s_conn_state = GAP_CONN_STATE_DISCONNECTED;
 
 /* SWD-readable bring-up probes. */
 volatile unsigned int g_adv_start_ret;
@@ -27,6 +29,10 @@ volatile unsigned int g_ble_state;
 
 void app_ble_gap_start_adv(void)
 {
+    if (s_conn_state != GAP_CONN_STATE_DISCONNECTED)
+    {
+        return;
+    }
     if (s_adv_state == GAP_ADV_STATE_ADVERTISING || s_adv_state == GAP_ADV_STATE_START)
     {
         return;
@@ -38,6 +44,7 @@ void app_ble_gap_start_adv(void)
     if (cause == GAP_CAUSE_SUCCESS)
     {
         s_adv_retry = 0u;
+        DBG_DIRECT("wristband: adv start ok");
         APP_PRINT_INFO0("app_ble_gap_start_adv: requested");
     }
     else
@@ -68,7 +75,8 @@ static void app_bt_handle_dev_state(const T_GAP_DEV_STATE_CHANGE *state)
     {
         app_ble_gap_start_adv_after_init();
     }
-    else if (state->new_state.gap_adv_state == GAP_ADV_STATE_IDLE)
+    else if ((state->new_state.gap_adv_state == GAP_ADV_STATE_IDLE) &&
+             (s_conn_state == GAP_CONN_STATE_DISCONNECTED))
     {
         if (state->new_state.gap_adv_sub_state != GAP_ADV_TO_IDLE_CAUSE_CONN)
         {
@@ -79,13 +87,19 @@ static void app_bt_handle_dev_state(const T_GAP_DEV_STATE_CHANGE *state)
 
 static void app_bt_handle_conn_state(const T_GAP_CONN_STATE_CHANGE *state)
 {
+    s_conn_state = state->new_state;
     APP_PRINT_INFO3("conn state: conn_id %d new_state %d disc_cause 0x%x",
                     state->conn_id, state->new_state, state->disc_cause);
 
     if (state->new_state == GAP_CONN_STATE_DISCONNECTED)
     {
+        app_ble_ctrl_set_connection(state->conn_id, false);
         s_adv_state = GAP_ADV_STATE_IDLE;
         app_ble_gap_start_adv();
+    }
+    else if (state->new_state == GAP_CONN_STATE_CONNECTED)
+    {
+        app_ble_ctrl_set_connection(state->conn_id, true);
     }
 }
 

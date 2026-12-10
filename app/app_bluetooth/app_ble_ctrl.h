@@ -1,22 +1,19 @@
 #ifndef _APP_BLE_CTRL_H_
 #define _APP_BLE_CTRL_H_
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#include <stdbool.h>
+#include <stdint.h>
 
-#include <app_msg.h>
-#include <gap_le.h>
-#include <profile_server_ext.h>
-#include <profile_client.h>
-
+/* Register the private HMI service (runs inside bt_task). */
 void app_ble_ctrl_init(void);
-bool app_ble_ctrl_is_connected(void);
-int  app_ble_ctrl_send(const uint8_t *data, uint16_t len);
-int  app_ble_ctrl_receive(uint8_t *data, uint16_t max_len);
 
-#ifdef __cplusplus
-}
-#endif
+/* Connection tracking, driven by the GAP message handler. */
+void app_ble_ctrl_set_connection(uint8_t conn_id, bool connected);
+bool app_ble_ctrl_is_connected(void);
+
+/* Transport for honey_protocol: send chunks over EVENT notifications,
+ * receive CMD writes as one byte stream. */
+int app_ble_ctrl_send(const uint8_t *data, uint16_t len);
+int app_ble_ctrl_receive(uint8_t *data, uint16_t max_len);
 
 #endif /* _APP_BLE_CTRL_H_ */

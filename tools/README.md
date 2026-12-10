@@ -8,6 +8,7 @@ Helper scripts for the RTL8762D wristband, covering the **build -> flash -> capt
 - `flash-local.sh` -- flash with a J-Link attached to this machine
 - `flash.cmd` -- flash from a native Windows cmd (called by `flash-linux2win.sh`)
 - `log.sh` -- capture the log; native serial is saved raw, a Windows board is captured and decoded
+- `log-local.sh` -- capture **and decode** locally with the Linux ConsoleDebugAnalyzer
 - `log.cmd` -- Windows side capture + decode with DebugAnalyzer
 - `jlink/install_devices.cmd` -- register RTL8762D and the SPI-flash loader in a J-Link installation
 - `log-tool/` -- the DebugAnalyzer bundle used to decode the binary log stream
@@ -139,11 +140,16 @@ On first use the script pushes the bundled `log-tool/` to `%USERPROFILE%\.wristb
 ### Linux: board attached natively
 
 ```bash
-./tools/log.sh local            # TTY=/dev/ttyUSB0 by default
-TTY=/dev/ttyACM0 DURATION=5 ./tools/log.sh local
+./tools/log-local.sh                                   # /dev/ttyACM0 @ 115200, 10 s, reset first
+PORT=/dev/ttyUSB0 ./tools/log-local.sh                 # FT232 instead of the J-Link CDC UART
+DURATION=20 ./tools/log-local.sh
+NORESET=1 ./tools/log-local.sh                         # board already running
+JLINK_CMD=$HOME/.local/JLink_Linux_V692_x86_64/JLinkExe ./tools/log-local.sh
 ```
 
-This only saves the raw stream (`build/log_*.bin`). DebugAnalyzer is Windows-only, so copy the file to Windows and decode it there with the matching `app.trace`.
+`log-local.sh` starts the Linux `ConsoleDebugAnalyzer` (`tools/log-tool/console`), resets the board through the local J-Link, captures for `DURATION` seconds and prints the decoded log. It generates `build/log/console-debug-analyzer.json` with the current `build/bin/app.trace`, so build and decode always match. The decoder is told `-partNum RTL87X2D`; it does not know the string `RTL8762D`.
+
+`./tools/log.sh local` still exists and only saves the raw stream (`build/log_*.bin`) for Windows.
 
 ### Notes
 

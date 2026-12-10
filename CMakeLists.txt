@@ -36,6 +36,9 @@ option(WRISTBAND_WITH_BT "Build the app_bluetooth and app_protocol modules" OFF)
 # modules; they are reference material until the RTL8762D port exists.
 option(WRISTBAND_WITH_PORT "Build the port/ modules" OFF)
 
+# Debug aid: echo CMD writes back on the EVENT notification (BLE only).
+option(WRISTBAND_BLE_LOOPBACK "Echo CMD writes back on EVENT" OFF)
+
 # ---------------------------------------------------------------------------
 # Compile settings shared by every target in this tree
 # ---------------------------------------------------------------------------

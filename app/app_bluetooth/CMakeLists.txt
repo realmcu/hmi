@@ -6,14 +6,21 @@
 # -DWRISTBAND_WITH_BT=ON once the BLE stack port exists.
 target_sources(wristband_app PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/app_bt_task.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/app_ble_ctrl.c
     ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/app_ble_gap_cb.c
     ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/app_ble_gap_init.c
     ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/app_ble_gap_msg.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/app_ble_profile_init.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/app_ble_profile_init.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/private_service/app_ble_ctrl_service.c)
 target_include_directories(wristband_app PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/app_ble
+    ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/private_service
     ${WRISTBAND_PROTOCOL_DIR})
+
+if(WRISTBAND_BLE_LOOPBACK)
+    target_compile_definitions(wristband_app PRIVATE WRISTBAND_BLE_LOOPBACK)
+endif()
 
 if(WRISTBAND_WITH_BT)
     add_subdirectory(app_ble)
