@@ -34,9 +34,8 @@ extern const size_t              app_module_count;
 /* Handle for the single app-layer task. Kept for future stop/inspection. */
 static void *s_app_task_handle;
 
-/* Debug probes readable through SWD while the board runs. */
+/* Debug probe readable through SWD while the board runs. */
 volatile unsigned int g_task_entered;
-volatile unsigned int g_task_beats;
 
 /**
  * @brief  app_task entry — trampoline into the event dispatch loop.
@@ -49,6 +48,7 @@ static void app_task_body(void *param)
 {
     (void)param;
     g_task_entered = 1u;
+    APP_LOGI("app_task entered");
     /* RTL8762D: the ROM OSIF is only usable once the scheduler runs, so the
      * queue and module bring-up happen here instead of on the main thread. */
     (void)app_core_init();
@@ -66,7 +66,6 @@ int app_core_init(void)
         APP_LOGE("event bus init failed");
         return -1;
     }
-
 
     for (size_t i = 0; i < app_module_count; ++i)
     {

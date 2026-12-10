@@ -9,7 +9,7 @@
 
 #include "app_module.h"
 
-extern const app_module_t app_ble_adv_module;   /* app_ble_adv */
+extern const app_module_t app_bluetooth_module;   /* app_bluetooth */
 
 #ifdef WRISTBAND_WITH_BT
 extern const app_module_t app_bluetooth_module;   /* app_bluetooth */
@@ -28,7 +28,7 @@ const size_t app_module_count =
 #else
 const app_module_t *const app_module_list[] =
 {
-    &app_ble_adv_module,     /* advertising smoke test */
+    &app_bluetooth_module,   /* BT task: GAP stack + advertising */
 };
 const size_t app_module_count =
     sizeof(app_module_list) / sizeof(app_module_list[0]);

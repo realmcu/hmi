@@ -1,44 +1,38 @@
 # app_bluetooth
 
-BLE stack glue, carried over from the RTL87x3G watch project and kept in the
-same shape as its current tree:
+BLE stack glue of the watch project, kept in the same shape as its current
+tree minus classic Bluetooth and audio:
 
-- `app_core/`               - application glue (`app_ble_ctrl`, `app_ble_nus`)
-- `app_ble/`                - GAP callbacks and profile init (`app_ble_gap_*`,
-                               `app_ble_profile_init`) plus `app_ble_adv.c`,
-                               the RTL8762D bring-up module that is already
-                               built (GAP init + connectable advertisement)
-- `app_ble/private_service/` - vendor services (`app_ble_ctrl_service`,
-                               `app_ble_stream_service`,
-                               `app_ble_nordic_uart_service`)
+```
+app_bt_task.c/.h            BT task entry, defines app_bluetooth_module
+app_ble/app_ble_gap_cb.*    LE callbacks
+app_ble/app_ble_gap_init.*  device name / appearance / advertising parameters
+app_ble/app_ble_gap_msg.*   GAP message handling, starts the advertisement
+app_ble/app_ble_profile_init.*  GATT services (stub on the RTL8762D for now)
+app_ble/private_service/    ctrl / stream / nordic UART services
+app_ble_ctrl.c/.h           protocol transport over the ctrl service
+app_ble_nus.c/.h            Nordic UART service glue
+```
 
-The RTL8762D has no classic Bluetooth and no audio path, so these parts of the
-watch tree were dropped:
+Dropped for the RTL8762D (no classic Bluetooth, no audio):
 
-- `app_br_edr/` (classic BT GAP / link)
-- `app_core/app_{a2dp,avrcp,hfp,pan,spp,spp_capture,bt_task}.*`
+- `app_br_edr/`
+- `app_a2dp.*`, `app_avrcp.*`, `app_hfp.*`, `app_spp.*`, `app_pan.*`,
+  `app_spp_capture.*`
+- the `CONFIG_RTK_BT_BREDR` branches of `app_bt_task.c`
 
-Everything builds only with `-DWRISTBAND_WITH_BT=ON`; it does not compile
-against the RTL8762D SDK yet.
+## Status on the RTL8762D
+
+- `app_bt_task.c`, `app_ble_gap_cb/init/msg` are ported: the board advertises
+  as `WB-8762D` and re-advertises after a disconnect.
+- `app_ble_profile_init.c` is a stub: the watch registers services through the
+  RTL87x3G `gatt_svc` framework while the RTL8762D SDK uses `profile_server`,
+  so `app_ble_ctrl` / `app_ble_nus` / OTA services still need that port.
 
 ## Mapping to the RTL8762D SDK
-
-The watch sources include RTL87x3G stack headers. Where they differ, the
-RTL8762D SDK is the reference:
 
 | watch (RTL87x3G) | RTL8762D SDK |
 | --- | --- |
 | `gap.h`, `gap_le.h`, `gap_conn_le.h`, `bt_types.h` | `inc/bluetooth/gap/` (same family, same names) |
 | `profile_server_ext.h`, `bt_gatt_svc.h` | `inc/bluetooth/profile/profile_server.h`, `inc/bluetooth/profile/gatt.h` |
-| `app_ble_gap_msg.h` (`T_IO_MSG` + task queue) | `inc/app/app_msg.h`; the canonical task loop is `sdk/src/sample/ble_peripheral/app_task.c` |
-| `app_bt_task.h` | dropped with the classic BT half |
-
-## Enabling the port
-
-1. Re-target `app_ble/app_ble_gap_*.c` and `app_ble/app_ble_profile_init.c` at
-   the RTL8762D GAP/profile API above, following
-   `sdk/src/sample/ble_peripheral/`.
-2. Add the vendor services (`app_ble/private_service/`) to the profile server
-   table.
-3. Wire the transport into `honey_protocol` (send/receive callbacks) and turn on
-   `-DWRISTBAND_WITH_BT=ON` together with `app_protocol`.
+| `app_ble_gap_msg.h` IO message flow | `inc/app/app_msg.h`; `sdk/src/sample/ble_peripheral/app_task.c` |

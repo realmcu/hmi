@@ -47,13 +47,9 @@ extern "C" {
 int app_core_init(void);
 
 /**
- * @brief  Create the app task; the task then runs app_core_init() itself,
- *         because the RTL8762D ROM OSIF needs the scheduler running before
- *         queues and module bring-up can be used.
- *
- * Call it from main() right before os_sched_start().
- *
- * @return 0 on success, negative when the task could not be created.
+ * @brief  Create the app task. The task itself runs app_core_init(), because
+ *         the RTL8762D ROM OSIF needs the scheduler for queues and module
+ *         bring-up. Call it from main() right before os_sched_start().
  */
 int app_core_boot(void);
 

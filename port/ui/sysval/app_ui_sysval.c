@@ -14,7 +14,7 @@
 #include "app_media.h"
 #include "app_phone.h"
 #include "app_power.h"
-#include "hmi_ble_ctrl.h"
+#include "app_ble_ctrl.h"
 #include "gui_sysval.h"
 #include "gui_sysval_keys.h"
 
@@ -135,26 +135,23 @@ static void on_power_level(app_event_id_t id, const void *payload,
                            size_t len, void *user)
 {
     (void)id; (void)user;
-    if (payload == NULL || len != sizeof(app_evt_power_level_t))
+    if (payload == NULL || len != sizeof(uint8_t))
     {
         return;
     }
-
-    const app_evt_power_level_t *ev = payload;
-    publish_int(GUI_SYSVAL_KEY_POWER_BATTERY_LEVEL, ev->percent);
+    publish_int(GUI_SYSVAL_KEY_POWER_BATTERY_LEVEL, *(const uint8_t *)payload);
 }
 
 static void on_power_charging(app_event_id_t id, const void *payload,
                               size_t len, void *user)
 {
     (void)id; (void)user;
-    if (payload == NULL || len != sizeof(app_evt_power_charging_t))
+    if (payload == NULL || len != sizeof(uint8_t))
     {
         return;
     }
-
-    const app_evt_power_charging_t *ev = payload;
-    publish_bool(GUI_SYSVAL_KEY_POWER_BATTERY_CHARGING, ev->charging);
+    publish_bool(GUI_SYSVAL_KEY_POWER_BATTERY_CHARGING,
+                 *(const uint8_t *)payload != 0u);
 }
 
 static void on_health_updated(app_event_id_t id, const void *payload,
@@ -333,7 +330,7 @@ static int app_ui_sysval_init(void)
         return -1;
     }
 
-    set_connected(hmi_ble_ctrl_is_connected());
+    set_connected(app_ble_ctrl_is_connected());
     uint8_t battery;
     bool charging;
     if (app_power_get_battery(&battery))

@@ -11,14 +11,15 @@
 /* Latest snapshot cached from EVT_BLE_CONN_PARAM. Valid only when
  * s_have_info == true; cleared on EVT_BLE_DISCONNECTED so a stale RSP
  * isn't sent for a link that has since dropped. */
-static app_evt_ble_conn_param_t s_last_info;
+/* [0] interval, [1] latency, [2] supervision timeout, [3] MTU */
+static uint16_t                 s_last_info[4];
 static bool                     s_have_info;
 
 static void on_ble_conn_param(app_event_id_t id, const void *payload,
                               size_t len, void *user)
 {
     (void)id; (void)user;
-    if (payload == NULL || len != sizeof(app_evt_ble_conn_param_t))
+    if (payload == NULL || len != sizeof(s_last_info))
     {
         return;
     }
@@ -60,20 +61,18 @@ static void on_cmd_conn_param(uint8_t version, const watch_l2_kv_t *kvs, uint8_t
         buf[pos++] = 0x00;
         buf[pos++] = 0x07;
 
-        buf[pos++] = (uint8_t)(s_last_info.conn_interval >> 8);
-        buf[pos++] = (uint8_t)(s_last_info.conn_interval & 0xFF);
-        buf[pos++] = (uint8_t)(s_last_info.conn_latency >> 8);
-        buf[pos++] = (uint8_t)(s_last_info.conn_latency & 0xFF);
-        buf[pos++] = (uint8_t)(s_last_info.conn_supervision_timeout >> 8);
-        buf[pos++] = (uint8_t)(s_last_info.conn_supervision_timeout & 0xFF);
-        buf[pos++] = (uint8_t)(s_last_info.conn_mtu_size & 0xFF);
+        buf[pos++] = (uint8_t)(s_last_info[0] >> 8);
+        buf[pos++] = (uint8_t)(s_last_info[0] & 0xFF);
+        buf[pos++] = (uint8_t)(s_last_info[1] >> 8);
+        buf[pos++] = (uint8_t)(s_last_info[1] & 0xFF);
+        buf[pos++] = (uint8_t)(s_last_info[2] >> 8);
+        buf[pos++] = (uint8_t)(s_last_info[2] & 0xFF);
+        buf[pos++] = (uint8_t)(s_last_info[3] & 0xFF);
 
         honey_protocol_send_with_ack(buf, pos);
 
         HONEY_PROTOCOL_LOG("L2 CONN_PARAM: interval=%d latency=%d timeout=%d mtu=%d",
-                  s_last_info.conn_interval, s_last_info.conn_latency,
-                  s_last_info.conn_supervision_timeout,
-                  s_last_info.conn_mtu_size);
+                  s_last_info[0], s_last_info[1], s_last_info[2], s_last_info[3]);
     }
 }
 
