@@ -10,6 +10,7 @@
 #include "audio_track.h"
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_record.h"
 #include "patch_header_check.h"
 #include "img_ctrl_ext.h"
 #include "trace.h"
@@ -295,9 +296,9 @@ static void cap_capture_cmd(const uint8_t *p, uint16_t len, bool *enable)
 
         if (user_mic)
         {
-            app_evt_record_stop_t stop = {0};
+            uint8_t reason = APP_RECORD_STOP_COMPLETED;
 
-            (void)app_event_publish(EVT_RECORD_STOP_REQ, &stop, sizeof(stop));
+            (void)app_event_publish(EVT_RECORD_STOP_REQ, &reason, sizeof(reason));
         }
         app_bt_spp_link_boost(s_peer, false);
     }

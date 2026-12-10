@@ -2,7 +2,7 @@
  * app_setting.c — skeleton
  *
  * TODO: forward all get/set/del to FlashDB KV. Maintain a static
- *       key-name -> app_setting_key_id_t mapping table; on successful
+ *       key-name -> key id (uint8_t) mapping table; on successful
  *       set publish EVT_SETTING_CHANGED with the mapped id.
  */
 

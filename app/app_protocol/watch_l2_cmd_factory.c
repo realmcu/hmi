@@ -5,6 +5,10 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_haptic.h"
+#include "app_power.h"
+#include "app_media.h"
+#include "app_health_types.h"
 #include "flashdb_registry.h"
 
 #include "honey_protocol_task.h"
@@ -35,12 +39,9 @@ static bool send_factory(uint8_t key, const uint8_t *value, uint16_t length);
 
 static void request_haptic(uint8_t action, uint8_t strength, uint16_t duration_ms)
 {
-    app_evt_haptic_request_t request =
-    {
-        .action = action,
-        .strength = strength,
-        .duration_ms = duration_ms,
-    };
+    const uint32_t request = (uint32_t)action |
+                             ((uint32_t)strength << 8) |
+                             ((uint32_t)duration_ms << 16);
     if (app_event_publish(EVT_HAPTIC_REQUEST, &request, sizeof(request)) != 0)
     {
         HONEY_PROTOCOL_LOG("L2 FACTORY haptic request failed action=%u", action);
@@ -52,11 +53,12 @@ static void on_power_voltage_response(app_event_id_t id, const void *payload,
 {
     (void)id;
     (void)user;
-    if (payload == NULL || len != sizeof(app_evt_power_voltage_rsp_t))
+    if (payload == NULL || len != sizeof(int16_t))
     {
         return;
     }
-    int16_t millivolts = ((const app_evt_power_voltage_rsp_t *)payload)->millivolts;
+    int16_t millivolts;
+    memcpy(&millivolts, payload, sizeof(millivolts));
     uint8_t response[7] =
     {
         WATCH_L2_CMD_FACTORY, 0x00u, 0x04u, 0x00u, 0x02u,
@@ -74,9 +76,9 @@ static void on_voice_prompt_response(app_event_id_t id, const void *payload,
     (void)id;
     (void)user;
     uint8_t success = 0u;
-    if (payload != NULL && len == sizeof(app_evt_voice_prompt_rsp_t))
+    if (payload != NULL && len == sizeof(uint8_t))
     {
-        success = ((const app_evt_voice_prompt_rsp_t *)payload)->success != 0u ? 1u : 0u;
+        success = *(const uint8_t *)payload != 0u ? 1u : 0u;
     }
     uint8_t response[6] = {
         WATCH_L2_CMD_FACTORY, 0x00u, 0x2Bu, 0x00u, 0x01u, success,
@@ -299,14 +301,14 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
 
     case 0x2Au:
         {
-            app_evt_voice_prompt_req_t request = {0};
+            uint16_t request = 0u;
             if (kv->val_len >= 1u)
             {
-                request.index = kv->val[0];
+                request = (uint16_t)kv->val[0];
             }
             if (kv->val_len >= 2u)
             {
-                request.language = kv->val[1];
+                request |= (uint16_t)kv->val[1] << 8;
             }
             if (app_event_publish(EVT_VOICE_PROMPT_REQ,
                                   &request, sizeof(request)) != 0)
@@ -336,7 +338,7 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
     case 0x31u:
         if (kv->val_len == 1u && kv->val[0] != 0u)
         {
-            app_health_measure_req_t request = APP_HEALTH_REQ_HR_START;
+            const uint8_t request = APP_HEALTH_REQ_HR_START;
             if (app_event_publish(EVT_HEALTH_MEASURE_REQ,
                                   &request, sizeof(request)) != 0)
             {
@@ -345,7 +347,7 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
         }
         else
         {
-            app_health_measure_req_t request = APP_HEALTH_REQ_HR_STOP;
+            const uint8_t request = APP_HEALTH_REQ_HR_STOP;
             if (app_event_publish(EVT_HEALTH_MEASURE_REQ,
                                   &request, sizeof(request)) != 0)
             {

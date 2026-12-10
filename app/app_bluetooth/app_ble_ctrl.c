@@ -154,14 +154,7 @@ static void gap_app_bt_msg(T_IO_MSG *p_gap_msg)
                  * reset, UI, power module, ...). Delivery is asynchronous on
                  * app_task; the xfer reset used to be posted to l2_task via
                  * honey_protocol_run_on_dispatch — now it is just one subscriber. */
-                {
-                    app_evt_ble_disconnected_t ev =
-                    {
-                        .conn_id = gap_msg.msg_data.gap_conn_state_change.conn_id,
-                        .reason  = gap_msg.msg_data.gap_conn_state_change.disc_cause,
-                    };
-                    (void)app_event_publish(EVT_BLE_DISCONNECTED, &ev, sizeof ev);
-                }
+                (void)app_event_publish(EVT_BLE_DISCONNECTED, NULL, 0);
                 APP_PRINT_INFO0("gap_app_bt_msg: disconnected");
                 break;
 
@@ -171,12 +164,7 @@ static void gap_app_bt_msg(T_IO_MSG *p_gap_msg)
                     app_ble_conn_handle = le_get_conn_handle(conn_id);
                     APP_PRINT_INFO1("gap_app_bt_msg: connected, conn_handle 0x%x", app_ble_conn_handle);
 
-                    app_evt_ble_connected_t ev =
-                    {
-                        .conn_id     = conn_id,
-                        .conn_handle = app_ble_conn_handle,
-                    };
-                    (void)app_event_publish(EVT_BLE_CONNECTED, &ev, sizeof ev);
+                    (void)app_event_publish(EVT_BLE_CONNECTED, NULL, 0);
                 }
                 break;
 

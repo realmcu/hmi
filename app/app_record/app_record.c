@@ -200,10 +200,10 @@ static void on_record_stop_req(app_event_id_t id, const void *payload,
 {
     (void)id;
     (void)user;
-    if (payload != NULL && len == sizeof(app_evt_record_stop_t))
+    if (payload != NULL && len == sizeof(uint8_t))
     {
-        const app_evt_record_stop_t *request = payload;
-        app_record_stop_internal((app_record_stop_reason_t)request->reason);
+        app_record_stop_internal((app_record_stop_reason_t)
+                                 *(const uint8_t *)payload);
     }
 }
 
@@ -420,7 +420,7 @@ static void app_record_stop_internal(app_record_stop_reason_t reason)
         APP_PRINT_INFO1("record: MIC capture stopped, bytes=%u",
                         s_stream_bytes);
         (void)record_notify_stopped((uint8_t)reason);
-        app_evt_record_stop_t stopped = {.reason = (uint8_t)reason};
+        const uint8_t stopped = (uint8_t)reason;
         (void)app_event_publish(EVT_RECORD_STOPPED, &stopped, sizeof(stopped));
         app_media_mic_acquire();
     }

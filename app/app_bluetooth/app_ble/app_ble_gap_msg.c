@@ -20,7 +20,8 @@
 
 static T_GAP_DEV_STATE gap_dev_state = {0, 0, 0, 0};                 /**< GAP device state */
 static T_GAP_CONN_STATE gap_conn_state = GAP_CONN_STATE_DISCONNECTED; /**< GAP connection state */
-static app_evt_ble_conn_param_t app_ble_conn_info = {0, 0, 0, 0};       /**< Cached BLE connection info */
+/* [0] interval, [1] latency, [2] supervision timeout, [3] MTU */
+static uint16_t app_ble_conn_info[4];
 
 static T_LE_MSG_CBACK_ITEM gap_msg_list = {NULL, NULL};
 
@@ -336,7 +337,7 @@ static void app_handle_conn_param_update_evt(uint8_t conn_id, uint8_t status, ui
             update_conn_info(conn_id);
             (void)app_event_publish(EVT_BLE_CONN_PARAM, &app_ble_conn_info, sizeof app_ble_conn_info);
             APP_PRINT_INFO3("app_handle_conn_param_update_evt update success:conn_interval 0x%x, conn_latency 0x%x, conn_supervision_timeout 0x%x",
-                            app_ble_conn_info.conn_interval, app_ble_conn_info.conn_latency, app_ble_conn_info.conn_supervision_timeout);
+                            app_ble_conn_info[0], app_ble_conn_info[1], app_ble_conn_info[2]);
         }
         break;
 
@@ -487,10 +488,10 @@ void app_bt_handle_bt_io_msg(T_IO_MSG io_msg)
 
 static void update_conn_info(uint8_t conn_id)
 {
-    le_get_conn_param(GAP_PARAM_CONN_INTERVAL, &app_ble_conn_info.conn_interval, conn_id);
-    le_get_conn_param(GAP_PARAM_CONN_LATENCY, &app_ble_conn_info.conn_latency, conn_id);
-    le_get_conn_param(GAP_PARAM_CONN_TIMEOUT, &app_ble_conn_info.conn_supervision_timeout, conn_id);
-    le_get_conn_param(GAP_PARAM_CONN_MTU_SIZE, &app_ble_conn_info.conn_mtu_size, conn_id);
+    le_get_conn_param(GAP_PARAM_CONN_INTERVAL, &app_ble_conn_info[0], conn_id);
+    le_get_conn_param(GAP_PARAM_CONN_LATENCY, &app_ble_conn_info[1], conn_id);
+    le_get_conn_param(GAP_PARAM_CONN_TIMEOUT, &app_ble_conn_info[2], conn_id);
+    le_get_conn_param(GAP_PARAM_CONN_MTU_SIZE, &app_ble_conn_info[3], conn_id);
 }
 
 

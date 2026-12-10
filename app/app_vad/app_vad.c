@@ -101,7 +101,7 @@ static void app_vad_isr(void)
 
 static void app_vad_publish_activity(bool voice)
 {
-    app_evt_vad_activity_t activity = {.status = voice ? 1U : 0U};
+    const uint8_t activity = voice ? 1u : 0u;
 
     if (app_event_publish(EVT_VAD_ACTIVITY, &activity, sizeof(activity)) != 0)
     {

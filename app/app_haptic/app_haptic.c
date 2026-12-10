@@ -82,21 +82,25 @@ static void on_haptic_request(app_event_id_t id, const void *payload,
 {
     (void)id;
     (void)user;
-    if (payload == NULL || len != sizeof(app_evt_haptic_request_t))
+    if (payload == NULL || len != sizeof(uint32_t))
     {
         return;
     }
-    const app_evt_haptic_request_t *req = payload;
-    switch (req->action)
+    const uint32_t packed = *(const uint32_t *)payload;
+    const uint8_t action = (uint8_t)(packed & 0xFFu);
+    const uint8_t strength = (uint8_t)((packed >> 8) & 0xFFu);
+    const uint16_t duration_ms = (uint16_t)((packed >> 16) & 0xFFFFu);
+
+    switch (action)
     {
     case APP_HAPTIC_REQ_START:
-        (void)app_haptic_start(req->strength);
+        (void)app_haptic_start(strength);
         break;
     case APP_HAPTIC_REQ_STOP:
         (void)app_haptic_stop();
         break;
     case APP_HAPTIC_REQ_PULSE:
-        (void)app_haptic_pulse(req->duration_ms, req->strength);
+        (void)app_haptic_pulse(duration_ms, strength);
         break;
     default:
         break;

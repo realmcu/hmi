@@ -2,7 +2,9 @@
 #define __APP_HEALTH_H__
 
 #include "app_module.h"
-#include "app_health_internal.h"   /* health_daily_rollup_t + health_pedo_record_t */
+#include "app_health_types.h"      /* health_daily_rollup_t + health_pedo_record_t */
+
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {

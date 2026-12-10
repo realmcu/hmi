@@ -135,26 +135,23 @@ static void on_power_level(app_event_id_t id, const void *payload,
                            size_t len, void *user)
 {
     (void)id; (void)user;
-    if (payload == NULL || len != sizeof(app_evt_power_level_t))
+    if (payload == NULL || len != sizeof(uint8_t))
     {
         return;
     }
-
-    const app_evt_power_level_t *ev = payload;
-    publish_int(GUI_SYSVAL_KEY_POWER_BATTERY_LEVEL, ev->percent);
+    publish_int(GUI_SYSVAL_KEY_POWER_BATTERY_LEVEL, *(const uint8_t *)payload);
 }
 
 static void on_power_charging(app_event_id_t id, const void *payload,
                               size_t len, void *user)
 {
     (void)id; (void)user;
-    if (payload == NULL || len != sizeof(app_evt_power_charging_t))
+    if (payload == NULL || len != sizeof(uint8_t))
     {
         return;
     }
-
-    const app_evt_power_charging_t *ev = payload;
-    publish_bool(GUI_SYSVAL_KEY_POWER_BATTERY_CHARGING, ev->charging);
+    publish_bool(GUI_SYSVAL_KEY_POWER_BATTERY_CHARGING,
+                 *(const uint8_t *)payload != 0u);
 }
 
 static void on_health_updated(app_event_id_t id, const void *payload,

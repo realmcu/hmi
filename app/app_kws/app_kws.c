@@ -206,7 +206,7 @@ static void kws_report(uint8_t score, uint32_t inference_us)
     }
     s_last_wake_ms = now;
 
-    app_evt_kws_wake_t event = {.score = score};
+    const uint8_t event = score;
     if (app_event_publish(EVT_KWS_WAKE, &event, sizeof(event)) != 0)
     {
         APP_PRINT_WARN0("kws: wake publish failed");

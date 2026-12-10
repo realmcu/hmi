@@ -19,6 +19,20 @@ extern "C" {
 
 extern const app_module_t app_god_module;
 
+/* EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE status (last payload byte). */
+#define APP_GOD_OK               0u
+#define APP_GOD_BUSY             1u
+#define APP_GOD_INVALID_SIZE     2u
+#define APP_GOD_BAD_SEQ          3u
+#define APP_GOD_INCOMPLETE       4u
+#define APP_GOD_CRC_MISMATCH     5u
+#define APP_GOD_NO_SESSION       6u
+#define APP_GOD_INVALID_IMAGE    7u
+#define APP_GOD_NO_MEMORY        8u
+#define APP_GOD_WRITE_FAIL       9u
+#define APP_GOD_VERIFY_FAIL      10u
+#define APP_GOD_UNSUPPORTED_OP   11u
+
 #ifdef __cplusplus
 }
 #endif

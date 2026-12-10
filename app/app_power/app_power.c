@@ -45,14 +45,13 @@ static bool charger_state_is_charging(T_CHARGER_STATE state)
 
 static void publish_battery(uint8_t percent)
 {
-    app_evt_power_level_t ev = { .percent = percent };
-    (void)app_event_publish(EVT_POWER_LEVEL, &ev, sizeof ev);
+    (void)app_event_publish(EVT_POWER_LEVEL, &percent, sizeof(percent));
 }
 
 static void publish_charging(bool charging)
 {
-    app_evt_power_charging_t ev = { .charging = charging };
-    (void)app_event_publish(EVT_POWER_CHARGING, &ev, sizeof ev);
+    const uint8_t ev = charging ? 1u : 0u;
+    (void)app_event_publish(EVT_POWER_CHARGING, &ev, sizeof(ev));
 }
 
 static void power_soc_cb(uint8_t soc)
@@ -172,9 +171,8 @@ static void on_power_voltage_request(app_event_id_t id, const void *payload,
     }
     int16_t millivolts = 0;
     (void)app_power_get_voltage_mv(&millivolts);
-    app_evt_power_voltage_rsp_t response = { .millivolts = millivolts };
     if (app_event_publish(EVT_POWER_VOLTAGE_RSP,
-                         &response, sizeof(response)) != 0)
+                         &millivolts, sizeof(millivolts)) != 0)
     {
         APP_LOGW("EVT_POWER_VOLTAGE_RSP publish failed");
     }

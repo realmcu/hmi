@@ -23,6 +23,11 @@ typedef enum
 
 extern const app_module_t app_haptic_module;
 
+/* EVT_HAPTIC_REQUEST action values (payload byte [7:0]). */
+#define APP_HAPTIC_REQ_START     1u
+#define APP_HAPTIC_REQ_STOP      2u
+#define APP_HAPTIC_REQ_PULSE     3u
+
 int app_haptic_start(uint8_t strength);
 int app_haptic_stop(void);
 int app_haptic_pulse(uint16_t duration_ms, uint8_t strength);

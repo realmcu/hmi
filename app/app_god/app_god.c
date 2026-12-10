@@ -49,7 +49,7 @@ static uint32_t s_pending_size;
 static void *s_task;
 static void *s_sem;
 
-static app_god_status_t commit_pending(void);
+static uint8_t commit_pending(void);
 static void app_god_task(void *arg);
 
 /*
@@ -176,7 +176,7 @@ static bool flash_matches_at(uint32_t base, const uint8_t *img, uint32_t len)
     return true;
 }
 
-static void publish_done(const uint8_t *buf, app_god_status_t status)
+static void publish_done(const uint8_t *buf, uint8_t status)
 {
     uint8_t msg[sizeof(buf) + 1u];
     memcpy(msg, &buf, sizeof(buf));
@@ -224,11 +224,11 @@ static bool syscfg_write_image(const uint8_t *img, uint32_t len)
     return erased && written;
 }
 
-static app_god_status_t commit_pending(void)
+static uint8_t commit_pending(void)
 {
     const uint8_t *buf = s_pending_buf;
     uint32_t size = s_pending_size;
-    app_god_status_t status;
+    uint8_t status;
 
     if (buf == NULL || size == 0u || !image_valid(buf, size))
     {

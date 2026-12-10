@@ -2,6 +2,7 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_record.h"
 #include "honey_protocol_log.h"
 #include "watch_l2.h"
 
@@ -31,9 +32,7 @@ static void on_cmd_record(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
         case WATCH_L2_RECORD_KEY_CANCEL:
             if (kv->val_len == 0u)
             {
-                app_evt_record_stop_t request = {
-                    .reason = WATCH_L2_RECORD_STOP_CANCELLED_BY_PHONE,
-                };
+                const uint8_t request = WATCH_L2_RECORD_STOP_CANCELLED_BY_PHONE;
                 (void)app_event_publish(EVT_RECORD_STOP_REQ, &request, sizeof(request));
             }
             break;

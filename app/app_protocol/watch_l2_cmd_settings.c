@@ -120,8 +120,7 @@ static void on_cmd_settings(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n
             continue;
         }
 
-        app_evt_time_synced_t ev = { .sec = sec };
-        if (app_event_publish(EVT_TIME_SYNCED, &ev, sizeof ev) != 0)
+        if (app_event_publish(EVT_TIME_SYNCED, &sec, sizeof(sec)) != 0)
         {
             HONEY_PROTOCOL_LOG("L2 SETTINGS failed to publish EVT_TIME_SYNCED");
         }

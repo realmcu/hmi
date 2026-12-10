@@ -9,13 +9,15 @@ static void on_voice_prompt_request(app_event_id_t id, const void *payload,
 {
     (void)id;
     (void)user;
-    app_evt_voice_prompt_req_t request = {0};
-    if (payload != NULL && len == sizeof(request))
+    uint16_t packed = 0u;
+    if (payload != NULL && len == sizeof(packed))
     {
-        request = *(const app_evt_voice_prompt_req_t *)payload;
+        packed = *(const uint16_t *)payload;
     }
-    bool ok = app_media_voice_prompt_play(request.index, request.language, false);
-    app_evt_voice_prompt_rsp_t response = { .success = ok ? 1u : 0u };
+    const uint8_t index = (uint8_t)(packed & 0xFFu);
+    const uint8_t language = (uint8_t)((packed >> 8) & 0xFFu);
+    bool ok = app_media_voice_prompt_play(index, language, false);
+    const uint8_t response = ok ? 1u : 0u;
     if (app_event_publish(EVT_VOICE_PROMPT_RSP, &response, sizeof(response)) != 0)
     {
         APP_PRINT_WARN0("media: VP response publish failed");

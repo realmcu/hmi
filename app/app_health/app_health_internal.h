@@ -24,6 +24,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "app_health_types.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -49,49 +51,6 @@ extern "C" {
 #define HEALTH_WORKER_PRIO       2
 #define HEALTH_WORKER_STACK      1536u
 
-
-/* --------------------------------------------------------------
- * On-flash record layout (18 B).
- *
- * The exact byte layout is part of the storage ABI: TSDB records already
- * on the device from a previous firmware version must still parse. Fields
- * are integer-only (no float / no host-endianness assumptions beyond
- * "little-endian ARM") and struct is packed to keep header ↔ payload math
- * stable across compiler versions.
- * -------------------------------------------------------------- */
-typedef struct
-{
-    uint32_t ts;            /* natural 15-minute bucket start, wall seconds */
-    uint16_t steps;         /* clipped to 0xFFFF                            */
-    uint16_t distance_m;    /* metres, clipped to 0xFFFF                    */
-    uint16_t calories_dkcal; /* 0.1 kcal units, clipped to 0xFFFF           */
-    uint8_t  hr_avg;        /* bpm — 0 when hr not implemented yet          */
-    uint8_t  bucket_min;    /* always HEALTH_BUCKET_MIN today, kept for     */
-    /*  forward-compat if product ever changes it   */
-    uint8_t  mode;          /* 0=walk 1=run 2=invalid (gsa_pedo_info.mode)  */
-    uint8_t  flags;         /* HEALTH_RECORD_FLAG_*                         */
-    uint32_t reserved;      /* pad to 18 bytes; future field growth room    */
-} __attribute__((packed)) health_pedo_record_t;
-
-#define HEALTH_RECORD_FLAG_HAS_HR          (1u << 0)
-#define HEALTH_RECORD_FLAG_PARTIAL_BUCKET  (1u << 1)
-
-_Static_assert(sizeof(health_pedo_record_t) == 18,
-               "health_pedo_record_t must stay 18 bytes; flash layout depends on it");
-
-/* --------------------------------------------------------------
- * Aggregated view of "today so far", rendered on demand from
- * health_worker's RAM accumulator. Never persisted: a reboot restarts the
- * day at zero, and the per-bucket TSDB records are the durable history.
- * The accumulator behind it is zeroed when the wall-clock day rolls over,
- * which is detected on read rather than by a midnight timer.
- * -------------------------------------------------------------- */
-typedef struct
-{
-    uint32_t steps;
-    uint32_t distance_m;
-    uint32_t calories_dkcal;
-} health_daily_rollup_t;
 
 /* --------------------------------------------------------------
  * health_db — TSDB / KV facade.

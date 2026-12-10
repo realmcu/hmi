@@ -196,11 +196,11 @@ static void on_evt_health_measure_req(app_event_id_t id, const void *payload,
 {
     (void)id;
     (void)user;
-    if (payload == NULL || len != sizeof(app_health_measure_req_t))
+    if (payload == NULL || len != sizeof(uint8_t))
     {
         return;
     }
-    switch (*(const app_health_measure_req_t *)payload)
+    switch (*(const uint8_t *)payload)
     {
     case APP_HEALTH_REQ_HR_START:
         app_health_start_heart_rate();
@@ -250,6 +250,80 @@ static void on_evt_power_low(app_event_id_t id, const void *payload,
     APP_LOGW("EVT_POWER_LOW — stopping health worker");
     health_worker_stop(HEALTH_STOP_FLUSH);
     health_hrm_set_suspended(true);
+}
+
+/* Data service used by the L2 protocol: the caller keeps the read cursor by
+ * asking for one record at a time, so no module-to-module API call is needed.
+ * The response is a raw byte envelope, see EVT_HEALTH_DATA_RSP above. */
+#define HEALTH_RSP_LEN 26u
+_Static_assert(HEALTH_RSP_LEN <= APP_EVENT_MAX_PAYLOAD,
+               "health response must fit one event queue slot");
+
+static void on_health_data_req(app_event_id_t id, const void *payload,
+                               size_t len, void *user)
+{
+    (void)id;
+    (void)user;
+
+    if (payload == NULL || len < sizeof(uint8_t))
+    {
+        return;
+    }
+
+    const uint8_t op = *(const uint8_t *)payload;
+    uint8_t rsp[HEALTH_RSP_LEN] = {0};
+    int16_t status = 0;
+    uint32_t count = 0u;
+    uint8_t data_len = 0u;
+
+    rsp[0] = op;
+
+    switch (op)
+    {
+    case APP_HEALTH_OP_RESET:
+        app_health_history_reset_uncommitted();
+        break;
+    case APP_HEALTH_OP_COUNT:
+        status = (int16_t)app_health_history_pending_count(&count);
+        break;
+    case APP_HEALTH_OP_NEXT:
+        {
+            health_pedo_record_t record;
+            const int rc = app_health_history_read(&record);
+            status = (int16_t)rc;
+            if (rc > 0)
+            {
+                memcpy(&rsp[8], &record, sizeof(record));
+                data_len = (uint8_t)sizeof(record);
+            }
+        }
+        break;
+    case APP_HEALTH_OP_COMMIT:
+        status = (int16_t)app_health_history_commit();
+        break;
+    case APP_HEALTH_OP_TODAY:
+        {
+            health_daily_rollup_t today;
+            app_health_get_today(&today);
+            memcpy(&rsp[8], &today.steps, sizeof(today.steps));
+            memcpy(&rsp[12], &today.distance_m, sizeof(today.distance_m));
+            memcpy(&rsp[16], &today.calories_dkcal,
+                   sizeof(today.calories_dkcal));
+        }
+        break;
+    default:
+        status = -EINVAL;
+        break;
+    }
+
+    memcpy(&rsp[1], &status, sizeof(status));
+    memcpy(&rsp[3], &count, sizeof(count));
+    rsp[7] = data_len;
+
+    if (app_event_publish(EVT_HEALTH_DATA_RSP, rsp, sizeof(rsp)) != 0)
+    {
+        APP_LOGE("publish EVT_HEALTH_DATA_RSP failed");
+    }
 }
 
 static int health_init(void)
@@ -310,6 +384,12 @@ static int health_init(void)
                             on_evt_health_measure_req, NULL) != 0)
     {
         APP_LOGE("subscribe EVT_HEALTH_MEASURE_REQ failed");
+        return -1;
+    }
+    if (app_event_subscribe(EVT_HEALTH_DATA_REQ,
+                            on_health_data_req, NULL) != 0)
+    {
+        APP_LOGE("subscribe EVT_HEALTH_DATA_REQ failed");
         return -1;
     }
 

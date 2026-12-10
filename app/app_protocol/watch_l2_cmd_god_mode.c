@@ -17,6 +17,7 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_god.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -90,7 +91,7 @@ static void send_result(uint8_t status)
     god_mode_send(WATCH_L2_GOD_MODE_SYSTEM_CONFIG_UPDATE_RESULT, &status, 1u);
 }
 
-static uint8_t result_status(app_god_status_t status)
+static uint8_t result_status(uint8_t status)
 {
     switch (status)
     {
@@ -137,7 +138,7 @@ static void on_god_done(app_event_id_t id, const void *payload, size_t len,
     s_crc      = 0;
     s_active   = false;
 
-    send_result(result_status((app_god_status_t)status));
+    send_result(result_status(status));
 }
 
 static void on_cmd_god_mode(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
