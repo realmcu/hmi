@@ -130,4 +130,10 @@ typedef struct
 #define POSIX_RTC_IOCTL_SET_CALIBRATION  POSIX_IOC(POSIX_DEVICE_MAGIC_RTC, 8)
 #define POSIX_RTC_IOCTL_GET_CALIBRATION  POSIX_IOC(POSIX_DEVICE_MAGIC_RTC, 9)
 
+/* Epoch helpers: arg = uint32_t*, wall clock seconds since 1970-01-01.
+ * GET_EPOCH returns POSIX_ERR_AGAIN while the RTC has no valid time;
+ * SET_EPOCH is refused in ISR context. */
+#define POSIX_RTC_IOCTL_GET_EPOCH        POSIX_IOC(POSIX_DEVICE_MAGIC_RTC, 10)
+#define POSIX_RTC_IOCTL_SET_EPOCH        POSIX_IOC(POSIX_DEVICE_MAGIC_RTC, 11)
+
 #endif /* POSIX_IOCTL_RTC_H */

@@ -23,6 +23,7 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/rtc.h>
 #include <zephyr/kernel.h>
+#include <time.h>
 #include <string.h>
 
 /* ---------- Controller private data ---------- */
@@ -56,8 +57,8 @@ typedef struct rtc_file_s
     void  *update_arg;
 } rtc_file_t;
 
-/* app_time, FlashDB and diagnostics may each keep an RTC file open. */
-#define MAX_RTC_FILES 4
+/* app_period, FlashDB and diagnostics may each keep an RTC file open. */
+#define MAX_RTC_FILES 8
 static rtc_file_t s_rtc_files[MAX_RTC_FILES];
 
 /* Reverse lookup table: Zephyr callbacks carry only (dev, id), so we must recover the rtc_file_t from them
@@ -138,6 +139,32 @@ static void rtc_time_to_zephyr(const posix_rtc_time_t *p, struct rtc_time *z)
     z->tm_yday  = (p->yday == 0xFFFF) ? -1 : (int)p->yday;
     z->tm_isdst = -1;
     z->tm_nsec  = (int)p->nsec;
+}
+
+/* Calendar -> wall clock seconds (1970 epoch).
+ * Howard Hinnant's days_from_civil: March is the first month, so leap days
+ * fall at year end and the mapping stays linear. Timezone-free by design. */
+static uint32_t civil_to_epoch(const posix_rtc_time_t *t)
+{
+    if (t->year < 1970 || t->month < 1 || t->month > 12 ||
+        t->mday < 1 || t->mday > 31 || t->hour > 23 ||
+        t->minute > 59 || t->second > 60)
+    {
+        return 0u;
+    }
+
+    int32_t  year = (int32_t)t->year - (t->month <= 2 ? 1 : 0);
+    int32_t  era  = year / 400;
+    uint32_t yoe  = (uint32_t)(year - era * 400);
+    uint32_t m    = t->month + (t->month > 2 ? -3u : 9u);
+    uint32_t doy  = (153u * m + 2u) / 5u + t->mday - 1u;
+    uint32_t doe  = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    int64_t  days = (int64_t)era * 146097 + (int64_t)doe - 719468;
+
+    return (uint32_t)(days * 86400 +
+                      (int64_t)t->hour   * 3600 +
+                      (int64_t)t->minute * 60 +
+                      (int64_t)t->second);
 }
 
 /* ---------- Build-time fallback ----------
@@ -315,6 +342,48 @@ static int rtc_ioctl(void *drv_data, void *file_priv,
             if (!arg) { return POSIX_ERR_INVAL; }
             struct rtc_time z;
             rtc_time_to_zephyr((const posix_rtc_time_t *)arg, &z);
+            int ret = rtc_set_time(dev, &z);
+            if (ret == -EINVAL) { return POSIX_ERR_INVAL; }
+            if (ret < 0)        { return POSIX_ERR_IO; }
+            return POSIX_OK;
+        }
+
+    case POSIX_RTC_IOCTL_GET_EPOCH:
+        {
+            if (!arg) { return POSIX_ERR_INVAL; }
+            struct rtc_time z;
+            int ret = rtc_get_time(dev, &z);
+            if (ret == -ENODATA) { return POSIX_ERR_AGAIN; }
+            if (ret < 0)         { return POSIX_ERR_IO; }
+            posix_rtc_time_t p;
+            rtc_time_from_zephyr(&z, &p);
+            uint32_t sec = civil_to_epoch(&p);
+            if (sec == 0u) { return POSIX_ERR_AGAIN; }
+            *(uint32_t *)arg = sec;
+            return POSIX_OK;
+        }
+
+    case POSIX_RTC_IOCTL_SET_EPOCH:
+        {
+            if (posix_port_in_isr()) { return POSIX_ERR_ISR; }
+            if (!arg) { return POSIX_ERR_INVAL; }
+            time_t when = (time_t)*(const uint32_t *)arg;
+            struct tm tm_buf;
+            if (gmtime_r(&when, &tm_buf) == NULL) { return POSIX_ERR_INVAL; }
+            posix_rtc_time_t p =
+            {
+                .year   = (uint16_t)(tm_buf.tm_year + 1900),
+                .month  = (uint8_t)(tm_buf.tm_mon + 1),
+                .mday   = (uint8_t)tm_buf.tm_mday,
+                .hour   = (uint8_t)tm_buf.tm_hour,
+                .minute = (uint8_t)tm_buf.tm_min,
+                .second = (uint8_t)tm_buf.tm_sec,
+                .wday   = (uint8_t)tm_buf.tm_wday,
+                .yday   = 0xFFFFu,
+                .nsec   = 0u,
+            };
+            struct rtc_time z;
+            rtc_time_to_zephyr(&p, &z);
             int ret = rtc_set_time(dev, &z);
             if (ret == -EINVAL) { return POSIX_ERR_INVAL; }
             if (ret < 0)        { return POSIX_ERR_IO; }
