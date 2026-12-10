@@ -65,10 +65,11 @@ static uint8_t scan_rsp_data[] =
 // stack has no room to append the local name; the name lives in scan_rsp_data.
 uint8_t adv_data[] =
 {
-    /* Flags: LE General Discoverable + BR/EDR not supported */
+    /* LE general discoverable + BR/EDR supported + simultaneous LE/BR. */
     0x02,
     GAP_ADTYPE_FLAGS,
-    GAP_ADTYPE_FLAGS_GENERAL | GAP_ADTYPE_FLAGS_BREDR_NOT_SUPPORTED,
+    GAP_ADTYPE_FLAGS_GENERAL | GAP_ADTYPE_FLAGS_SIMULTANEOUS_LE_BREDR_CONTROLLER |
+    GAP_ADTYPE_FLAGS_SIMULTANEOUS_LE_BREDR_HOST,
 
     /* Complete 128-bit UUID list: HMIS service */
     0x11,
@@ -102,6 +103,12 @@ void hmi_ble_gap_init(void)
     (void)log_module_trace_set(MODULE_BTM, LEVEL_INFO, false);
     (void)log_module_trace_set(MODULE_BTM, LEVEL_TRACE, false);
 
+    /* RFCOMM/PROFILE per-frame logs stall credit returns at ~100 KB/s. */
+    (void)log_module_trace_set(MODULE_RFCOMM, LEVEL_INFO, false);
+    (void)log_module_trace_set(MODULE_RFCOMM, LEVEL_TRACE, false);
+    (void)log_module_trace_set(MODULE_PROFILE, LEVEL_INFO, false);
+    (void)log_module_trace_set(MODULE_PROFILE, LEVEL_TRACE, false);
+
     /* Device name and device appearance */
     uint8_t  device_name[GAP_DEVICE_NAME_LEN] = HMI_ADV_NAME;
     uint16_t appearance = GAP_GATT_APPEARANCE_WRIST_WORN;
@@ -118,16 +125,35 @@ void hmi_ble_gap_init(void)
     uint16_t adv_int_min = DEFAULT_ADVERTISING_INTERVAL_MIN;
     uint16_t adv_int_max = DEFAULT_ADVERTISING_INTERVAL_MAX;
 
-    /* GAP Bond Manager parameters */
+    /* GAP Bond Manager parameters.
+     *
+     * GENERAL_BONDING | SC, exactly as the SDK's SPP demo sets it.
+     *
+     *  - GENERAL_BONDING instead of dedicated bonding: dedicated bonding asks the
+     *    stack for the dedicated-bonding procedure, which is not what a phone
+     *    expects when it opens an RFCOMM channel.
+     *  - SC_BR_FLAG ("secure connection for BR/EDR required") is what keeps the
+     *    classic link on Secure Connections. SC_FLAG alone was not enough: the
+     *    HCI capture still shows HCI_PIN_Code_Request, i.e. legacy pairing, and
+     *    Android turns that into the "enter PIN" dialog. hmi_br_gap_init() sets
+     *    the BR/EDR copy of these flags; this shared copy is written too because
+     *    the stack falls back to it when the BR/EDR-specific parameters are not
+     *    latched.
+     *
+     * The IO capability is the shared one here; GAP_PARAM_BOND_BR_IO_CAPABILITIES
+     * is set explicitly in hmi_br_gap_init so BR/EDR does not depend on a default.
+     */
     uint8_t  auth_pair_mode = GAP_PAIRING_MODE_PAIRABLE;
-    uint16_t auth_flags = GAP_AUTHEN_BIT_BONDING_FLAG;
+    uint16_t auth_flags = GAP_AUTHEN_BIT_GENERAL_BONDING_FLAG |
+                          GAP_AUTHEN_BIT_SC_FLAG |
+                          GAP_AUTHEN_BIT_SC_BR_FLAG;
     uint8_t  auth_io_cap = GAP_IO_CAP_NO_INPUT_NO_OUTPUT;
     uint8_t  auth_oob = false;
     uint8_t  auth_use_fix_passkey = false;
     uint32_t auth_fix_passkey = 0;
 
     uint8_t  auth_sec_req_enable = false;
-    uint16_t auth_sec_req_flags = GAP_AUTHEN_BIT_BONDING_FLAG;
+    uint16_t auth_sec_req_flags = GAP_AUTHEN_BIT_GENERAL_BONDING_FLAG | GAP_AUTHEN_BIT_SC_FLAG;
 
     /* Set device name and device appearance */
     le_set_gap_param(GAP_PARAM_DEVICE_NAME, GAP_DEVICE_NAME_LEN, device_name);

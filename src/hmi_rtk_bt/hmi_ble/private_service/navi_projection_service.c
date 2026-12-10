@@ -23,6 +23,7 @@
 #include "hmi_bt_log.h"
 #include "hmi_l2.h"
 #include "hmi_proto.h"
+#include "hmi_spp_carrier.h"
 #include "os_sync.h"
 #include "rtl876x.h"
 #include "stream_transport.h"
@@ -1353,20 +1354,26 @@ static void navi_file_handle_begin(const uint8_t *v, uint16_t len)
         chunk = NAVI_FILE_CHUNK_REQ_MAX;
     }
     {
-        /* Keep one L1 frame inside a single ATT write: the sender must not have
-         * to split a frame across writes. Budget = MTU-3 - L1(8) - L2(5) - seq(2). */
+        /* Chunk budget: ATT MTU on BLE, L1 payload limit on SPP. */
         uint16_t mtu = 23;
         uint8_t  conn_id = NAVI_INVALID_CONN_ID;
         uint16_t frame_max = 1;
 
-        if (s_conn_handle != NAVI_INVALID_CONN_HANDLE &&
-            le_get_conn_id_by_handle(s_conn_handle, &conn_id))
+        if (hmi_spp_carrier_ready())
         {
-            le_get_conn_param(GAP_PARAM_CONN_MTU_SIZE, &mtu, conn_id);
+            frame_max = NAVI_FILE_CHUNK_MAX;
         }
-        if (mtu > (3U + NAVI_L1_HEADER_LEN + NAVI_L2_HEADER_LEN + 2U))
+        else
         {
-            frame_max = (uint16_t)(mtu - 3U - NAVI_L1_HEADER_LEN - NAVI_L2_HEADER_LEN - 2U);
+            if (s_conn_handle != NAVI_INVALID_CONN_HANDLE &&
+                le_get_conn_id_by_handle(s_conn_handle, &conn_id))
+            {
+                le_get_conn_param(GAP_PARAM_CONN_MTU_SIZE, &mtu, conn_id);
+            }
+            if (mtu > (3U + NAVI_L1_HEADER_LEN + NAVI_L2_HEADER_LEN + 2U))
+            {
+                frame_max = (uint16_t)(mtu - 3U - NAVI_L1_HEADER_LEN - NAVI_L2_HEADER_LEN - 2U);
+            }
         }
         if (chunk > frame_max)
         {
@@ -1601,7 +1608,7 @@ static void navi_file_dispatch(uint8_t key, const uint8_t *v, uint16_t len)
 #define NAVI_STREAM_WIDTH   513u
 #define NAVI_STREAM_HEIGHT  463u
 
-#define NAVI_REQUEST_FPS    5u
+#define NAVI_REQUEST_FPS    10u
 
 #define NAVI_RECOMMEND_QUALITY 35u
 
@@ -1657,6 +1664,8 @@ static void navi_poll_timer_cb(uint8_t timer_evt, uint16_t param)
     (void)timer_evt;
     (void)param;
     navi_projection_process();
+    /* SPP credit watchdog on the existing 100 ms tick. */
+    hmi_spp_carrier_poll();
 }
 
 

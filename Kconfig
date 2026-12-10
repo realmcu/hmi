@@ -13,25 +13,24 @@ config RTK_BT_BREDR
 	  Enable Realtek Classic Bluetooth BR/EDR stack.
 	  Activates BTM, SYSM, and Remote subsystems.
 
-config RTK_BR_PROFILE_A2DP
-	bool "Enable A2DP profile (Sink + Source)"
+config RTK_BR_PROFILE_SPP
+	bool "Enable SPP profile (Serial Port, server role)"
 	depends on RTK_BT_BREDR
 	default n
+	help
+	  Register the Serial Port Profile server this project uses as the second
+	  HoneyProtocol carrier: the phone opens an RFCOMM channel and the L1 byte
+	  stream that normally rides GATT notify 0xFFC2 rides the socket instead.
 
-config RTK_BR_PROFILE_AVRCP
-	bool "Enable AVRCP profile (CT + TG)"
-	depends on RTK_BT_BREDR
-	default n
-
-config RTK_BR_PROFILE_HFP
-	bool "Enable HFP profile (HF + AG)"
-	depends on RTK_BT_BREDR
-	default n
-
-config RTK_BR_PROFILE_PAN
-	bool "Enable PAN profile (PANU + NAP)"
-	depends on RTK_BT_BREDR
-	default n
+config RTK_SPP_ERTM
+	bool "Negotiate ERTM on the SPP link"
+	depends on RTK_BR_PROFILE_SPP
+	default y
+	help
+	  Enhanced Retransmission Mode lets RFCOMM keep several frames in flight
+	  instead of stopping and waiting for each one. Without it the SPP link
+	  lands well below what BLE already delivers, which defeats the point of
+	  adding it. Turn this off only to diagnose a peer that rejects ERTM.
 
 config RTK_LOG_BACKEND
 	bool "Forward the Zephyr log to the Realtek log channel"

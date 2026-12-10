@@ -9,9 +9,10 @@
 #include "app_msg.h"
 #include "stdbool.h"
 
-/**
- * @brief  Create the BT task.
- */
+/** Call from main() before hmi_bt_task_init(). */
+void hmi_bt_early_init(void);
+
+/** Create the BT task: starts the stack and dispatches messages. */
 void hmi_bt_task_init(void);
 
 /**
@@ -21,6 +22,9 @@ void hmi_bt_task_init(void);
  * @return false  Failed to enqueue (queue full or send error).
  */
 bool hmi_send_msg_to_bt_task(T_IO_MSG *p_msg);
+
+/** BT task event queue, valid after the task starts. */
+void *hmi_bt_get_evt_queue(void);
 
 #endif
 

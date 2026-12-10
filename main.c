@@ -28,6 +28,8 @@ int main(void)
     gui_server_init();
     gui_set_keep_active_time(10000000);
 
+    /* Setup from main(); the BT task only starts the stack. */
+    hmi_bt_early_init();
     hmi_bt_task_init();
 
     return 0;

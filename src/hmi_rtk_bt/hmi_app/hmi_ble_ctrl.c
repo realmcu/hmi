@@ -20,6 +20,7 @@
 #include "hmi_ctrl_service.h"
 #include "hmi_l2.h"
 #include "hmi_proto.h"
+#include "hmi_link_mux.h"
 #include "navi_projection_service.h"
 #include "hmi_bt_log.h"
 
@@ -57,10 +58,7 @@ static volatile bool s_bt_send_waiting;
 static uint16_t hmi_conn_handle    = HMI_CONN_HANDLE_INVALID;
 static bool     hmi_event_cccd_enabled = false;
 
-/* HoneyProtocol L0 carrier: every outbound L1 frame leaves through the HMIS
- * notify characteristic (0xFFC2). The navi engine installs this via
- * navi_projection_set_carrier(), so the protocol stack never touches a
- * service of its own. */
+/* BLE L0 carrier: L1 frames leave through the HMIS notify characteristic. */
 static void hmi_l1_carrier_tx(const uint8_t *data, uint16_t len)
 {
     if (hmi_conn_handle == HMI_CONN_HANDLE_INVALID || !hmi_event_cccd_enabled)
@@ -107,11 +105,13 @@ static T_APP_RESULT app_hmi_callback(T_SERVER_ID service_id, void *p_data)
             {
                 hmi_event_cccd_enabled = true;
                 APP_PRINT_INFO0("app_hmi_callback: HMI_NOTIFY_EVENT_ENABLE");
+                hmi_link_mux_set_ready(HMI_LINK_BLE, true);
             }
             else
             {
                 hmi_event_cccd_enabled = false;
                 APP_PRINT_INFO0("app_hmi_callback: HMI_NOTIFY_EVENT_DISABLE");
+                hmi_link_mux_set_ready(HMI_LINK_BLE, false);
             }
             break;
 
@@ -120,11 +120,9 @@ static T_APP_RESULT app_hmi_callback(T_SERVER_ID service_id, void *p_data)
             break;
 
         case SERVICE_CALLBACK_TYPE_WRITE_CHAR_VALUE:
-            /* HoneyProtocol L1/L2 arrive as a raw byte stream on 0xFFC1. The
-             * engine reassembles L1 frames, so a write may hold a partial
-             * frame, a whole frame, or several frames back to back. */
-            proto_rx_feed(p_hmi_cb->msg_data.write.p_value,
-                          p_hmi_cb->msg_data.write.len);
+            hmi_link_mux_rx(HMI_LINK_BLE,
+                            p_hmi_cb->msg_data.write.p_value,
+                            p_hmi_cb->msg_data.write.len);
             break;
 
         default:
@@ -152,6 +150,7 @@ static void gap_hmi_msg(T_IO_MSG *p_gap_msg)
             case GAP_CONN_STATE_DISCONNECTED:
                 hmi_conn_handle    = HMI_CONN_HANDLE_INVALID;
                 hmi_event_cccd_enabled = false;
+                hmi_link_mux_set_ready(HMI_LINK_BLE, false);
                 APP_PRINT_INFO0("gap_hmi_msg: disconnected");
                 break;
 
@@ -294,11 +293,9 @@ void hmi_ble_ctrl_init(void)
     hmi_ctrl_service_add_service(app_hmi_callback, app_hmi_send_data_cb);
     hmi_le_msg_cback_register(gap_hmi_msg);
 
-    /* One L1/L2 stack for the firmware: hmi_proto owns the framing, hmi_l2
-     * routes commands, and each outbound frame leaves through the HMIS notify
-     * characteristic. No extra task or queue is involved. */
-    proto_init(hmi_l1_carrier_tx, hmi_l2_handle);
-    navi_projection_set_carrier(hmi_l1_carrier_tx);
+    hmi_link_mux_bind(HMI_LINK_BLE, hmi_l1_carrier_tx);
+    proto_init(hmi_link_mux_tx, hmi_l2_handle);
+    navi_projection_set_carrier(hmi_link_mux_tx);
 
     os_task_create(&s_hmi_send_task_handle, "hmisend", hmi_ble_send_task,
                    NULL, HMI_CTRL_TASK_STACK_SIZE, HMI_CTRL_TASK_PRIORITY);
