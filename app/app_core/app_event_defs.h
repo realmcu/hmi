@@ -104,7 +104,7 @@ enum
                                         *   [7:0]   action  (APP_HAPTIC_REQ_*)
                                         *   [15:8]  strength percent
                                         *   [31:16] duration_ms (pulse only) */
-    EVT_HEALTH_MEASURE_REQ   = 0x0B01, /* payload: uint8_t (APP_HEALTH_REQ_*) */
+    EVT_HEALTH_MEASURE_REQ   = 0x0B01, /* payload: uint8_t (EVT_HEALTH_REQ_*) */
     EVT_POWER_VOLTAGE_REQ    = 0x0B02, /* payload: none */
     EVT_POWER_VOLTAGE_RSP    = 0x0B03, /* payload: int16_t millivolts */
     EVT_VOICE_PROMPT_REQ     = 0x0B04, /* payload: uint16_t packed
@@ -143,7 +143,7 @@ enum
      * 18-byte pedometer record; the consumer keeps the cursor by asking for
      * the next record.
      */
-    EVT_HEALTH_DATA_REQ      = 0x1100, /* payload: uint8_t op (APP_HEALTH_OP_*) */
+    EVT_HEALTH_DATA_REQ      = 0x1100, /* payload: uint8_t op (EVT_HEALTH_OP_*) */
     EVT_HEALTH_DATA_RSP      = 0x1101, /* payload: uint8_t[26]
                                         *   [0]      op
                                         *   [1:2]    status, int16

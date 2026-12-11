@@ -5,7 +5,6 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
-#include "app_health_types.h"
 #include "flashdb_registry.h"
 
 #include "honey_protocol_task.h"
@@ -335,7 +334,7 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
     case 0x31u:
         if (kv->val_len == 1u && kv->val[0] != 0u)
         {
-            const uint8_t request = APP_HEALTH_REQ_HR_START;
+            const uint8_t request = EVT_HEALTH_REQ_HR_START;
             if (app_event_publish(EVT_HEALTH_MEASURE_REQ,
                                   &request, sizeof(request)) != 0)
             {
@@ -344,7 +343,7 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
         }
         else
         {
-            const uint8_t request = APP_HEALTH_REQ_HR_STOP;
+            const uint8_t request = EVT_HEALTH_REQ_HR_STOP;
             if (app_event_publish(EVT_HEALTH_MEASURE_REQ,
                                   &request, sizeof(request)) != 0)
             {
