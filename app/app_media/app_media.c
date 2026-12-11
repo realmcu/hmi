@@ -36,8 +36,14 @@ static void on_voice_prompt_request(app_event_id_t id, const void *payload,
 #include "voice_prompt.h"
 #include "bt_a2dp.h"
 #include "hal_gpio.h"
+#if __has_include("app_a2dp.h") && __has_include("app_avrcp.h")
 #include "app_a2dp.h"
 #include "app_avrcp.h"
+#define MEDIA_HAVE_BT 1
+#else
+/* app_bluetooth deleted: keep the audio hub, drop A2DP/AVRCP playback. */
+#define MEDIA_HAVE_BT 0
+#endif
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "trace.h"
@@ -159,6 +165,8 @@ static void release_track(void)
         track = NULL;
     }
 }
+
+#if MEDIA_HAVE_BT
 
 static bool sbc_format(T_AUDIO_FORMAT_INFO *format, const T_APP_BT_A2DP_CODEC_SBC *sbc)
 {
@@ -298,6 +306,8 @@ static void on_packet(uint8_t *addr, uint32_t clock, uint16_t seq, uint8_t frame
     }
 }
 
+#endif /* MEDIA_HAVE_BT */
+
 static void on_audio(T_AUDIO_EVENT event, void *buf, uint16_t len)
 {
     T_AUDIO_EVENT_PARAM *param = buf;
@@ -369,6 +379,8 @@ static bool media_dac_gain_get(T_AUDIO_CATEGORY category, uint32_t level,
     return true;
 }
 
+#if MEDIA_HAVE_BT
+
 static void on_volume(uint8_t *addr, uint8_t level)
 {
     (void)addr;
@@ -385,6 +397,8 @@ static void on_volume(uint8_t *addr, uint8_t level)
     }
     APP_PRINT_INFO2("media: speaker volume %d/15 (avrcp %d)", volume, level);
 }
+
+#endif /* MEDIA_HAVE_BT */
 
 void app_media_audio_ready(void)
 {
@@ -452,6 +466,8 @@ bool app_media_voice_prompt_play(uint8_t index, uint8_t language, bool relay)
                     (unsigned)vp_max, (int)ok);
     return ok;
 }
+
+#if MEDIA_HAVE_BT
 
 app_media_state_t app_media_state(void)
 {
@@ -527,6 +543,22 @@ const char *app_media_track_artist(void)
     return artist;
 }
 
+#else /* !MEDIA_HAVE_BT */
+
+app_media_state_t app_media_state(void) { return APP_MEDIA_STATE_IDLE; }
+bool app_media_connected(void) { return false; }
+int app_media_play(void) { return -1; }
+int app_media_pause(void) { return -1; }
+int app_media_next(void) { return -1; }
+int app_media_prev(void) { return -1; }
+int app_media_volume_set(uint8_t percent) { (void)percent; return -1; }
+uint8_t app_media_volume_get(void) { return 0u; }
+bool app_media_track_active(void) { return false; }
+const char *app_media_track_title(void) { return ""; }
+const char *app_media_track_artist(void) { return ""; }
+
+#endif /* MEDIA_HAVE_BT */
+
 static void on_audio_ready(app_event_id_t id, const void *payload,
                            size_t len, void *user)
 {
@@ -571,10 +603,12 @@ static int media_init(void)
         APP_PRINT_ERROR0("media: speaker amplifier GPIO init failed");
         return -1;
     }
+#if MEDIA_HAVE_BT
     app_bt_a2dp_set_sink_start_cb(on_sink_start);
     app_bt_a2dp_set_stream_stop_cb(on_stop);
     app_bt_a2dp_set_packet_cb(on_packet);
     app_bt_avrcp_set_volume_cb(on_volume);
+#endif
     return 0;
 }
 

@@ -53,9 +53,9 @@ static void (*hfp_sco_disconn_cb)(uint8_t *bd_addr);
 static void phone_publish(app_bt_phone_state_t previous, app_bt_phone_state_t current,
                           bool number_changed)
 {
-    uint8_t state = (uint8_t)current;
     if (previous != current)
     {
+        const uint8_t state = (uint8_t)current;
         (void)app_event_publish(EVT_PHONE_STATE_CHANGED, &state, sizeof(state));
         if (current == APP_BT_PHONE_INCOMING && previous != APP_BT_PHONE_INCOMING)
         {

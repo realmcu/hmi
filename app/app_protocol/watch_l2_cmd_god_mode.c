@@ -17,7 +17,6 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
-#include "app_god.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -95,13 +94,13 @@ static uint8_t result_status(uint8_t status)
 {
     switch (status)
     {
-    case APP_GOD_OK:            return WATCH_L2_GOD_MODE_RESULT_OK;
-    case APP_GOD_CRC_MISMATCH:  return WATCH_L2_GOD_MODE_RESULT_CRC_MISMATCH;
-    case APP_GOD_NO_SESSION:    return WATCH_L2_GOD_MODE_RESULT_NO_SESSION;
-    case APP_GOD_INVALID_IMAGE: return WATCH_L2_GOD_MODE_RESULT_INVALID_IMAGE;
-    case APP_GOD_NO_MEMORY:     return WATCH_L2_GOD_MODE_RESULT_NO_MEMORY;
-    case APP_GOD_WRITE_FAIL:    return WATCH_L2_GOD_MODE_RESULT_WRITE_FAIL;
-    case APP_GOD_VERIFY_FAIL:   return WATCH_L2_GOD_MODE_RESULT_VERIFY_FAIL;
+    case EVT_GOD_STATUS_OK:            return WATCH_L2_GOD_MODE_RESULT_OK;
+    case EVT_GOD_STATUS_CRC_MISMATCH:  return WATCH_L2_GOD_MODE_RESULT_CRC_MISMATCH;
+    case EVT_GOD_STATUS_NO_SESSION:    return WATCH_L2_GOD_MODE_RESULT_NO_SESSION;
+    case EVT_GOD_STATUS_INVALID_IMAGE: return WATCH_L2_GOD_MODE_RESULT_INVALID_IMAGE;
+    case EVT_GOD_STATUS_NO_MEMORY:     return WATCH_L2_GOD_MODE_RESULT_NO_MEMORY;
+    case EVT_GOD_STATUS_WRITE_FAIL:    return WATCH_L2_GOD_MODE_RESULT_WRITE_FAIL;
+    case EVT_GOD_STATUS_VERIFY_FAIL:   return WATCH_L2_GOD_MODE_RESULT_VERIFY_FAIL;
     default:                    return WATCH_L2_GOD_MODE_RESULT_INCOMPLETE;
     }
 }

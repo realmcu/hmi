@@ -256,7 +256,17 @@ static void app_bt_task_entry(void *p_param)
 
 #include "app_module.h"
 #include "app_ble_ctrl.h"       /* app_ble_ctrl_send / _receive */
+#if __has_include("watch_l2.h")
 #include "watch_l2.h"             /* watch_l2_handle */
+#else
+/* app_protocol deleted: keep the transport wiring, drop L2 dispatch. */
+static void watch_l2_stub_handle(const uint8_t *data, uint16_t len)
+{
+    (void)data;
+    (void)len;
+}
+#define watch_l2_handle watch_l2_stub_handle
+#endif
 #include "honey_protocol_task.h"  /* honey_protocol_task_init */
 
 static int app_bt_task_init(void)

@@ -29,7 +29,12 @@ static int rtc_set_epoch(uint32_t sec)
          ? 0 : -1;
 }
 
+#if __has_include("app_ota.h")
 #include "app_ota.h"
+#define SETTINGS_HAVE_OTA 1
+#else
+#define SETTINGS_HAVE_OTA 0
+#endif
 #include "patch_header_check.h"
 #include "ota_ext.h"
 
@@ -45,7 +50,9 @@ static uint64_t running_image_version(void)
     uint8_t buf[1 + IMG_VERSION_REC_LEN * IMG_VERSION_MAX_RECS] = {0};
     uint64_t version = 0;
 
+#if SETTINGS_HAVE_OTA
     app_ota_get_img_version(buf, 0);     /* 0: active bank */
+#endif
     uint8_t num = buf[0];
     if (num > IMG_VERSION_MAX_RECS)
     {

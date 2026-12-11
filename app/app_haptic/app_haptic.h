@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "app_module.h"
+#include "app_event_defs.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,9 +25,9 @@ typedef enum
 extern const app_module_t app_haptic_module;
 
 /* EVT_HAPTIC_REQUEST action values (payload byte [7:0]). */
-#define APP_HAPTIC_REQ_START     1u
-#define APP_HAPTIC_REQ_STOP      2u
-#define APP_HAPTIC_REQ_PULSE     3u
+#define APP_HAPTIC_REQ_START     EVT_HAPTIC_REQ_START
+#define APP_HAPTIC_REQ_STOP      EVT_HAPTIC_REQ_STOP
+#define APP_HAPTIC_REQ_PULSE     EVT_HAPTIC_REQ_PULSE
 
 int app_haptic_start(uint8_t strength);
 int app_haptic_stop(void);

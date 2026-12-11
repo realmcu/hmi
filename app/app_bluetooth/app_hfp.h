@@ -8,16 +8,17 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "app_event_defs.h"
 
 #define APP_BT_PHONE_IO_MSG_TYPE 0x7000u
 
 typedef enum
 {
-    APP_BT_PHONE_DISCONNECTED = 0,
-    APP_BT_PHONE_IDLE = 1,
-    APP_BT_PHONE_INCOMING = 2,
-    APP_BT_PHONE_DIALING = 3,
-    APP_BT_PHONE_ACTIVE = 4,
+    APP_BT_PHONE_DISCONNECTED = EVT_PHONE_STATE_DISCONNECTED,
+    APP_BT_PHONE_IDLE = EVT_PHONE_STATE_IDLE,
+    APP_BT_PHONE_INCOMING = EVT_PHONE_STATE_INCOMING,
+    APP_BT_PHONE_DIALING = EVT_PHONE_STATE_DIALING,
+    APP_BT_PHONE_ACTIVE = EVT_PHONE_STATE_ACTIVE,
 } app_bt_phone_state_t;
 
 bool app_bt_phone_dial(const char *number);

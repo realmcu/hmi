@@ -2,7 +2,6 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
-#include "app_record.h"
 #include "honey_protocol_log.h"
 #include "watch_l2.h"
 

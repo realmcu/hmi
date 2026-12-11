@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Realtek Semiconductor Corp.
 # SPDX-License-Identifier: Apache-2.0
 #
-# BLE OTA (DFU) module ported from samples/ota into eBadge_8773g.
+# BLE OTA (DFU), part of the app_bluetooth module (ported from samples/ota).
 # Compiled into the Zephyr `app` target (APP_TARGET_NAME is set by the top CMakeLists).
 
 cmake_minimum_required(VERSION 3.10)

@@ -31,8 +31,12 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_kws_flags.h"
-#include "app_phone.h"
+#if __has_include("app_media.h")
 #include "app_media.h"
+#define KWS_HAVE_MEDIA 1
+#else
+#define KWS_HAVE_MEDIA 0
+#endif
 #include "audio.h"
 #include "audio_track.h"
 #include "aimodel.h"
@@ -498,16 +502,18 @@ static void on_phone_state(app_event_id_t id, const void *payload, size_t len,
         return;
     }
 
-    switch ((app_phone_state_t)*(const uint8_t *)payload)
+    /* Payload values are defined in app_event_defs.h; this module needs no
+     * Bluetooth header to decode them. */
+    switch (*(const uint8_t *)payload)
     {
-    case APP_PHONE_STATE_INCOMING:
-    case APP_PHONE_STATE_OUTGOING:
-    case APP_PHONE_STATE_ACTIVE:
+    case EVT_PHONE_STATE_INCOMING:
+    case EVT_PHONE_STATE_DIALING:
+    case EVT_PHONE_STATE_ACTIVE:
         s_phone_active = true;
         app_kws_suspend();
         break;
-    case APP_PHONE_STATE_IDLE:
-    case APP_PHONE_STATE_DISCONNECTED:
+    case EVT_PHONE_STATE_IDLE:
+    case EVT_PHONE_STATE_DISCONNECTED:
         s_phone_active = false;
         app_kws_resume();
         break;
@@ -570,6 +576,7 @@ static int app_kws_init(void)
         APP_PRINT_ERROR0("kws: audio ready subscription failed");
         return -1;
     }
+#if KWS_HAVE_MEDIA
     if (app_media_subscribe_audio_event(app_kws_handle_audio_event) != 0)
     {
         APP_PRINT_ERROR0("kws: audio event subscription failed");
@@ -580,6 +587,7 @@ static int app_kws_init(void)
         APP_PRINT_ERROR0("kws: MIC owner registration failed");
         return -1;
     }
+#endif
 
     s_inited = true;
     APP_PRINT_INFO0("kws: module ready");

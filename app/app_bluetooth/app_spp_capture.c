@@ -10,7 +10,6 @@
 #include "audio_track.h"
 #include "app_event.h"
 #include "app_event_defs.h"
-#include "app_record.h"
 #include "patch_header_check.h"
 #include "img_ctrl_ext.h"
 #include "trace.h"
@@ -296,7 +295,7 @@ static void cap_capture_cmd(const uint8_t *p, uint16_t len, bool *enable)
 
         if (user_mic)
         {
-            uint8_t reason = APP_RECORD_STOP_COMPLETED;
+            uint8_t reason = EVT_RECORD_STOP_COMPLETED;
 
             (void)app_event_publish(EVT_RECORD_STOP_REQ, &reason, sizeof(reason));
         }

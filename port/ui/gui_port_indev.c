@@ -16,7 +16,12 @@
 #include <os_task.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
+#if __has_include("app_haptic.h")
 #include "app_haptic.h"
+#define INDEV_HAVE_HAPTIC 1
+#else
+#define INDEV_HAVE_HAPTIC 0
+#endif
 
 #define TOUCH_DEVICE_PATH           "/dev/touch0"
 #define KEY_GPIO_PATH               "/dev/gpio0/p23" /* P3_0 / GPIOA23 */
@@ -90,7 +95,9 @@ static void key_debounce_work_handler(struct k_work *work)
     if (pressed)
     {
         home_timestamp_ms_press = k_uptime_get_32();
+#if INDEV_HAVE_HAPTIC
         app_haptic_ui(APP_HAPTIC_UI_PAGE);
+#endif
         display_wake();
     }
     else

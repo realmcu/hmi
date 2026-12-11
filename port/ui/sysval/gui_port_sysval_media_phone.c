@@ -2,9 +2,66 @@
  * A2DP/AVRCP and HFP sysval adapters.
  */
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#if __has_include("app_media.h")
 #include "app_media.h"
+#else
+/* app_media deleted: adapters keep their keys, values read as unavailable. */
+typedef enum
+{
+    APP_MEDIA_STATE_IDLE = 0,
+    APP_MEDIA_STATE_PLAYING,
+    APP_MEDIA_STATE_PAUSED,
+} app_media_state_t;
+static bool app_media_connected(void) { return false; }
+static app_media_state_t app_media_state(void) { return APP_MEDIA_STATE_IDLE; }
+static uint8_t app_media_volume_get(void) { return 0u; }
+static int app_media_volume_set(uint8_t volume) { (void)volume; return -1; }
+static const char *app_media_track_title(void) { return ""; }
+static const char *app_media_track_artist(void) { return ""; }
+static int app_media_play(void) { return -1; }
+static int app_media_pause(void) { return -1; }
+static int app_media_next(void) { return -1; }
+static int app_media_prev(void) { return -1; }
+#endif
+
+#if __has_include("app_phone.h")
 #include "app_phone.h"
+#else
+/* app_phone deleted: keep the adapter keys, report no call. */
+typedef enum
+{
+    APP_PHONE_STATE_IDLE = 0,
+    APP_PHONE_STATE_INCOMING,
+    APP_PHONE_STATE_OUTGOING,
+    APP_PHONE_STATE_ACTIVE,
+    APP_PHONE_STATE_DISCONNECTED,
+} app_phone_state_t;
+static app_phone_state_t app_phone_state(void) { return APP_PHONE_STATE_DISCONNECTED; }
+static void app_phone_peer_number(char *out, size_t size)
+{
+    if (out != NULL && size != 0u) { out[0] = '\0'; }
+}
+static bool app_phone_get_muted(void) { return false; }
+static bool app_phone_get_watch_audio(void) { return false; }
+static int app_phone_set_muted(bool muted) { (void)muted; return -1; }
+static int app_phone_set_watch_audio(bool on_watch) { (void)on_watch; return -1; }
+static int app_phone_answer(void) { return -1; }
+static int app_phone_hangup(void) { return -1; }
+static int app_phone_dial(const char *number) { (void)number; return -1; }
+#endif
+
+#if __has_include("app_record.h")
 #include "app_record.h"
+#else
+/* app_record deleted: record commands report "not started". */
+static bool app_record_is_active(void) { return false; }
+static bool app_record_start(void) { return false; }
+static void app_record_stop(void) { }
+#endif
 
 #include "gui_components_init.h"
 #include "gui_port_sysval_common.h"

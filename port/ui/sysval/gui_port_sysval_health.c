@@ -2,7 +2,12 @@
  * Pedometer and health sysval adapters.
  */
 
+#if __has_include("app_health.h")
 #include "app_health.h"
+#define SYSVAL_HAVE_HEALTH 1
+#else
+#define SYSVAL_HAVE_HEALTH 0
+#endif
 #include "app_ui_sysval.h"
 
 #include "gui_components_init.h"
@@ -11,24 +16,36 @@
 
 static void get_today(gui_sysval_request_t *request)
 {
+#if SYSVAL_HAVE_HEALTH
     health_daily_rollup_t today;
     app_health_get_today(&today);
     gui_port_sysval_respond_int(request, (int32_t)today.steps);
+#else
+    gui_port_sysval_respond_error(request);
+#endif
 }
 
 static void get_distance(gui_sysval_request_t *request)
 {
+#if SYSVAL_HAVE_HEALTH
     health_daily_rollup_t today;
     app_health_get_today(&today);
     gui_port_sysval_respond_int(request, (int32_t)today.distance_m);
+#else
+    gui_port_sysval_respond_error(request);
+#endif
 }
 
 static void get_calories(gui_sysval_request_t *request)
 {
+#if SYSVAL_HAVE_HEALTH
     health_daily_rollup_t today;
     app_health_get_today(&today);
     gui_port_sysval_respond_int(request,
                                 (int32_t)((today.calories_dkcal + 5u) / 10u));
+#else
+    gui_port_sysval_respond_error(request);
+#endif
 }
 
 static void get_step_target(gui_sysval_request_t *request)
@@ -48,6 +65,7 @@ static void get_unavailable(gui_sysval_request_t *request)
 
 static void get_heart_rate(gui_sysval_request_t *request)
 {
+#if SYSVAL_HAVE_HEALTH
     uint8_t bpm = 0;
     if (app_health_get_heart_rate(&bpm, NULL))
     {
@@ -57,19 +75,27 @@ static void get_heart_rate(gui_sysval_request_t *request)
     {
         gui_port_sysval_respond_error(request);
     }
+#else
+    gui_port_sysval_respond_error(request);
+#endif
 }
 
 static void get_heart_rate_measuring(gui_sysval_request_t *request)
 {
+#if SYSVAL_HAVE_HEALTH
     bool measuring = false;
     (void)app_health_get_heart_rate(NULL, &measuring);
     gui_port_sysval_respond_bool(request, measuring);
+#else
+    gui_port_sysval_respond_bool(request, false);
+#endif
 }
 
 static void set_heart_rate_measuring(const gui_sysval_value_t *value,
                                      gui_sysval_request_t *request)
 {
     const bool measuring = value != NULL && value->data.b;
+#if SYSVAL_HAVE_HEALTH
     if (measuring)
     {
         app_health_start_heart_rate();
@@ -78,20 +104,26 @@ static void set_heart_rate_measuring(const gui_sysval_value_t *value,
     {
         app_health_stop_heart_rate();
     }
+#endif
     gui_port_sysval_respond_bool(request, measuring);
 }
 
 static void get_spo2_measuring(gui_sysval_request_t *request)
 {
+#if SYSVAL_HAVE_HEALTH
     bool measuring = false;
     (void)app_health_get_spo2_raw(NULL, NULL, &measuring);
     gui_port_sysval_respond_bool(request, measuring);
+#else
+    gui_port_sysval_respond_bool(request, false);
+#endif
 }
 
 static void set_spo2_measuring(const gui_sysval_value_t *value,
                                gui_sysval_request_t *request)
 {
     const bool measuring = value != NULL && value->data.b;
+#if SYSVAL_HAVE_HEALTH
     if (measuring)
     {
         app_health_start_spo2();
@@ -100,6 +132,7 @@ static void set_spo2_measuring(const gui_sysval_value_t *value,
     {
         app_health_stop_spo2();
     }
+#endif
     gui_port_sysval_respond_bool(request, measuring);
 }
 

@@ -29,6 +29,27 @@
 #include <stdint.h>
 #include <time.h>
 
+/* 18-byte pedometer record carried in EVT_HEALTH_DATA_RSP bytes [8:25].
+ * This is the L2 wire layout; it intentionally mirrors the health store
+ * layout instead of including the health module's types. */
+typedef struct
+{
+    uint32_t ts;
+    uint16_t steps;
+    uint16_t distance_m;
+    uint16_t calories_dkcal;
+    uint8_t  hr_avg;
+    uint8_t  bucket_min;
+    uint8_t  mode;
+    uint8_t  flags;
+    uint32_t reserved;
+} __attribute__((packed)) l2_health_record_t;
+
+_Static_assert(sizeof(l2_health_record_t) == 18u,
+               "L2 health record must stay 18 bytes");
+
+#define L2_HEALTH_FLAG_HAS_HR (1u << 0)
+
 static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
 
 /* Wall clock seconds from the POSIX RTC device; 0 when unreadable. */
@@ -101,7 +122,7 @@ static void put_u32(uint8_t *out, uint32_t value)
 }
 
 static uint16_t sport_encode_record(uint8_t *out,
-                                    const health_pedo_record_t *record)
+                                    const l2_health_record_t *record)
 {
     uint16_t pos = 0;
     put_u32(&out[pos], record->ts);
@@ -112,7 +133,7 @@ static uint16_t sport_encode_record(uint8_t *out,
     pos += 2u;
     put_u16(&out[pos], record->calories_dkcal);
     pos += 2u;
-    out[pos++] = (record->flags & HEALTH_RECORD_FLAG_HAS_HR)
+    out[pos++] = (record->flags & L2_HEALTH_FLAG_HAS_HR)
                      ? record->hr_avg
                      : 0u;
     out[pos++] = record->bucket_min;
@@ -272,7 +293,7 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
             HONEY_PROTOCOL_LOG("L2 HEALTH history read failed rc=%d", (int)status);
             s_sync_failed = true;
         }
-        else if (status == 0 || data_len != sizeof(health_pedo_record_t))
+        else if (status == 0 || data_len != sizeof(l2_health_record_t))
         {
             /* Nothing unread left. */
             if (!sport_flush_page())
@@ -284,7 +305,7 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
         }
         else
         {
-            health_pedo_record_t record;
+            l2_health_record_t record;
             memcpy(&record, &rsp[8], sizeof(record));
             s_page_pos += sport_encode_record(&s_page[s_page_pos], &record);
             s_page_count++;

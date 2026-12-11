@@ -9,12 +9,37 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
+#if __has_include("app_health.h")
 #include "app_health.h"
+#define SYSVAL_HAVE_HEALTH 1
+#else
+#define SYSVAL_HAVE_HEALTH 0
+#endif
 #include "app_log.h"
+#if __has_include("app_media.h")
 #include "app_media.h"
+#define SYSVAL_HAVE_MEDIA 1
+#else
+#define SYSVAL_HAVE_MEDIA 0
+#endif
+#if __has_include("app_phone.h")
 #include "app_phone.h"
+#define SYSVAL_HAVE_PHONE 1
+#else
+#define SYSVAL_HAVE_PHONE 0
+#endif
+#if __has_include("app_power.h")
 #include "app_power.h"
+#define SYSVAL_HAVE_POWER 1
+#else
+#define SYSVAL_HAVE_POWER 0
+#endif
+#if __has_include("app_ble_ctrl.h")
 #include "app_ble_ctrl.h"
+#define SYSVAL_HAVE_BLE 1
+#else
+#define SYSVAL_HAVE_BLE 0
+#endif
 #include "gui_sysval.h"
 #include "gui_sysval_keys.h"
 
@@ -47,6 +72,7 @@ static void publish_str(const char *key, const char *value)
 
 static const char *media_state_name(void)
 {
+#if SYSVAL_HAVE_MEDIA
     if (!app_media_connected())
     {
         return GUI_SYSVAL_MEDIA_STATE_UNAVAILABLE;
@@ -57,10 +83,14 @@ static const char *media_state_name(void)
     case APP_MEDIA_STATE_PAUSED:  return GUI_SYSVAL_MEDIA_STATE_PAUSED;
     default:                      return GUI_SYSVAL_MEDIA_STATE_STOPPED;
     }
+#else
+    return GUI_SYSVAL_MEDIA_STATE_UNAVAILABLE;
+#endif
 }
 
 static const char *phone_state_name(void)
 {
+#if SYSVAL_HAVE_PHONE
     switch (app_phone_state())
     {
     case APP_PHONE_STATE_INCOMING: return GUI_SYSVAL_PHONE_STATE_INCOMING;
@@ -69,49 +99,67 @@ static const char *phone_state_name(void)
     case APP_PHONE_STATE_IDLE:     return GUI_SYSVAL_PHONE_STATE_IDLE;
     default:                       return GUI_SYSVAL_PHONE_STATE_UNAVAILABLE;
     }
+#else
+    return GUI_SYSVAL_PHONE_STATE_UNAVAILABLE;
+#endif
 }
 
 static const char *phone_route_name(void)
 {
+#if SYSVAL_HAVE_PHONE
     if (app_phone_state() == APP_PHONE_STATE_DISCONNECTED)
     {
         return GUI_SYSVAL_PHONE_ROUTE_UNAVAILABLE;
     }
     return app_phone_get_watch_audio() ? GUI_SYSVAL_PHONE_ROUTE_DEVICE :
                                          GUI_SYSVAL_PHONE_ROUTE_PHONE;
+#else
+    return GUI_SYSVAL_PHONE_ROUTE_UNAVAILABLE;
+#endif
 }
 
 static void publish_media_state(void)
 {
+#if SYSVAL_HAVE_MEDIA
     publish_str(GUI_SYSVAL_KEY_MEDIA_MUSIC_STATE, media_state_name());
+#endif
 }
 
 static void publish_media_metadata(void)
 {
+#if SYSVAL_HAVE_MEDIA
     publish_str(GUI_SYSVAL_KEY_MEDIA_MUSIC_TITLE, app_media_track_title());
     publish_str(GUI_SYSVAL_KEY_MEDIA_MUSIC_ARTIST, app_media_track_artist());
+#endif
 }
 
 static void publish_phone_state(void)
 {
+#if SYSVAL_HAVE_PHONE
     publish_str(GUI_SYSVAL_KEY_PHONE_STATE, phone_state_name());
+#endif
 }
 
 static void publish_phone_number(void)
 {
+#if SYSVAL_HAVE_PHONE
     char number[GUI_SYSVAL_STR_MAX];
     app_phone_peer_number(number, sizeof(number));
     publish_str(GUI_SYSVAL_KEY_PHONE_NUMBER, number);
+#endif
 }
 
 static void publish_phone_flags(void)
 {
+#if SYSVAL_HAVE_PHONE
     publish_bool(GUI_SYSVAL_KEY_AUDIO_MUTED, app_phone_get_muted());
     publish_str(GUI_SYSVAL_KEY_PHONE_AUDIO_ROUTE, phone_route_name());
+#endif
 }
 
 static void publish_health_today(void)
 {
+#if SYSVAL_HAVE_HEALTH
     health_daily_rollup_t today;
     app_health_get_today(&today);
 
@@ -120,15 +168,18 @@ static void publish_health_today(void)
     publish_int(GUI_SYSVAL_KEY_HEALTH_PEDOMETER_DISTANCE,
                 (int32_t)today.distance_m);
     publish_int(GUI_SYSVAL_KEY_HEALTH_PEDOMETER_CALORIES, kcal);
+#endif
 }
 
 static void publish_health_hr(void)
 {
+#if SYSVAL_HAVE_HEALTH
     uint8_t bpm = 0;
     if (app_health_get_heart_rate(&bpm, NULL))
     {
         publish_int(GUI_SYSVAL_KEY_HEALTH_HEART_RATE, bpm);
     }
+#endif
 }
 
 static void on_power_level(app_event_id_t id, const void *payload,
@@ -214,7 +265,11 @@ static void on_phone_number(app_event_id_t id, const void *payload,
     (void)id; (void)payload; (void)len; (void)user;
     publish_phone_number();
     char number[GUI_SYSVAL_STR_MAX];
+#if SYSVAL_HAVE_PHONE
     app_phone_peer_number(number, sizeof(number));
+#else
+    number[0] = '\0';
+#endif
     printk("[sysval] number=%s\n", number);
 }
 
@@ -263,12 +318,22 @@ static void on_ble_disconnected(app_event_id_t id, const void *payload,
 
 bool app_ui_sysval_get_battery(uint8_t *percent)
 {
+#if SYSVAL_HAVE_POWER
     return app_power_get_battery(percent);
+#else
+    (void)percent;
+    return false;
+#endif
 }
 
 bool app_ui_sysval_get_charging(bool *charging)
 {
+#if SYSVAL_HAVE_POWER
     return app_power_get_charging(charging);
+#else
+    (void)charging;
+    return false;
+#endif
 }
 
 bool app_ui_sysval_get_connected(bool *connected)
@@ -288,6 +353,7 @@ void app_ui_sysval_publish_all(void)
     bool charging;
     bool connected;
 
+#if SYSVAL_HAVE_POWER
     if (app_power_get_battery(&battery))
     {
         publish_int(GUI_SYSVAL_KEY_POWER_BATTERY_LEVEL, battery);
@@ -296,6 +362,10 @@ void app_ui_sysval_publish_all(void)
     {
         publish_bool(GUI_SYSVAL_KEY_POWER_BATTERY_CHARGING, charging);
     }
+#else
+    (void)battery;
+    (void)charging;
+#endif
     if (app_ui_sysval_get_connected(&connected))
     {
         publish_bool(GUI_SYSVAL_KEY_CONNECTIVITY_BLUETOOTH_CONNECTED, connected);
@@ -303,7 +373,9 @@ void app_ui_sysval_publish_all(void)
     publish_health_today();
     publish_health_hr();
     publish_media_state();
+#if SYSVAL_HAVE_MEDIA
     publish_int(GUI_SYSVAL_KEY_MEDIA_MUSIC_VOLUME, app_media_volume_get());
+#endif
     publish_media_metadata();
     publish_phone_state();
     publish_phone_number();
@@ -330,9 +402,12 @@ static int app_ui_sysval_init(void)
         return -1;
     }
 
+#if SYSVAL_HAVE_BLE
     set_connected(app_ble_ctrl_is_connected());
+#endif
     uint8_t battery;
     bool charging;
+#if SYSVAL_HAVE_POWER
     if (app_power_get_battery(&battery))
     {
         publish_int(GUI_SYSVAL_KEY_POWER_BATTERY_LEVEL, battery);
@@ -341,6 +416,10 @@ static int app_ui_sysval_init(void)
     {
         publish_bool(GUI_SYSVAL_KEY_POWER_BATTERY_CHARGING, charging);
     }
+#else
+    (void)battery;
+    (void)charging;
+#endif
     app_ui_sysval_publish_all();
     APP_LOGI("sysval bridge ready");
     return 0;

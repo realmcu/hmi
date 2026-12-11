@@ -2,14 +2,29 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
+#if __has_include("app_media.h")
 #include "app_media.h"
+#define RECORD_HAVE_MEDIA 1
+#else
+#define RECORD_HAVE_MEDIA 0
+#endif
 #include "audio.h"
 #include "audio_track.h"
 #include "gui_api_os.h"
 #include "honey_protocol.h"
 #include "honey_protocol_log.h"
 #include "trace.h"
+#if __has_include("watch_l2_cmd_record.h")
 #include "watch_l2_cmd_record.h"
+#else
+/* app_protocol deleted: the wire format is fixed, keep sending it. */
+#define WATCH_L2_CMD_RECORD           0x14u
+#define WATCH_L2_RECORD_VERSION       0x00u
+#define WATCH_L2_RECORD_KEY_START     0x01u
+#define WATCH_L2_RECORD_KEY_DATA      0x02u
+#define WATCH_L2_RECORD_KEY_STOP      0x03u
+#define WATCH_L2_RECORD_CODEC_PCM     0x02u
+#endif
 
 #include <string.h>
 #include <zephyr/kernel.h>
@@ -39,6 +54,38 @@ static uint8_t s_stream_log_count;
 static volatile uint8_t s_pending_stop_reason;
 
 static void app_record_stop_internal(app_record_stop_reason_t reason);
+
+#if RECORD_HAVE_MEDIA
+static int record_media_subscribe(app_media_audio_event_cb_t cb)
+{
+    return app_media_subscribe_audio_event(cb);
+}
+
+static bool record_media_track_active(void)
+{
+    return app_media_track_active();
+}
+
+static void record_media_mic_acquire(void)
+{
+    app_media_mic_acquire();
+}
+
+static void record_media_mic_release(void)
+{
+    (void)app_media_mic_release();
+}
+#else
+static int record_media_subscribe(void (*cb)(uint32_t, void *, uint16_t))
+{
+    (void)cb;
+    return 0;
+}
+
+static bool record_media_track_active(void) { return false; }
+static void record_media_mic_acquire(void) { }
+static void record_media_mic_release(void) { }
+#endif
 
 static void put_u16(uint8_t *out, uint16_t value)
 {
@@ -233,7 +280,7 @@ int app_record_init(void)
         APP_PRINT_ERROR0("record: event subscription failed");
         return -1;
     }
-    if (app_media_subscribe_audio_event(app_record_handle_audio_event) != 0)
+    if (record_media_subscribe(app_record_handle_audio_event) != 0)
     {
         APP_PRINT_ERROR0("record: audio event subscription failed");
         return -1;
@@ -327,13 +374,13 @@ bool app_record_start(void)
     }
 
     /* The always-on KWS track owns the MIC; hand it over first. */
-    (void)app_media_mic_release();
+    record_media_mic_release();
 
     k_mutex_lock(&s_record_lock, K_FOREVER);
-    if (s_record_track != NULL || app_media_track_active())
+    if (s_record_track != NULL || record_media_track_active())
     {
         k_mutex_unlock(&s_record_lock);
-        app_media_mic_acquire();
+        record_media_mic_acquire();
         return false;
     }
 
@@ -356,7 +403,7 @@ bool app_record_start(void)
     if (s_record_read_buf == NULL)
     {
         k_mutex_unlock(&s_record_lock);
-        app_media_mic_acquire();
+        record_media_mic_acquire();
         return false;
     }
 
@@ -368,7 +415,7 @@ bool app_record_start(void)
         gui_free(s_record_read_buf);
         s_record_read_buf = NULL;
         k_mutex_unlock(&s_record_lock);
-        app_media_mic_acquire();
+        record_media_mic_acquire();
         return false;
     }
 
@@ -382,7 +429,7 @@ bool app_record_start(void)
         s_record_read_buf = NULL;
         k_mutex_unlock(&s_record_lock);
         audio_track_release(handle);
-        app_media_mic_acquire();
+        record_media_mic_acquire();
         return false;
     }
 
@@ -422,7 +469,7 @@ static void app_record_stop_internal(app_record_stop_reason_t reason)
         (void)record_notify_stopped((uint8_t)reason);
         const uint8_t stopped = (uint8_t)reason;
         (void)app_event_publish(EVT_RECORD_STOPPED, &stopped, sizeof(stopped));
-        app_media_mic_acquire();
+        record_media_mic_acquire();
     }
 }
 

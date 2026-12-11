@@ -5,9 +5,6 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
-#include "app_haptic.h"
-#include "app_power.h"
-#include "app_media.h"
 #include "app_health_types.h"
 #include "flashdb_registry.h"
 
@@ -290,11 +287,11 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
         {
             if (kv->val[0] != 0u)
             {
-                request_haptic(APP_HAPTIC_REQ_START, 60u, 0u);
+                request_haptic(EVT_HAPTIC_REQ_START, 60u, 0u);
             }
             else
             {
-                request_haptic(APP_HAPTIC_REQ_STOP, 0u, 0u);
+                request_haptic(EVT_HAPTIC_REQ_STOP, 0u, 0u);
             }
         }
         break;
@@ -475,7 +472,7 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
     case 0xF2u:
     case 0xF3u:
     case 0xF4u:
-        request_haptic(APP_HAPTIC_REQ_PULSE, 60u, 100u);
+        request_haptic(EVT_HAPTIC_REQ_PULSE, 60u, 100u);
         break;
 
     case 0xF5u:

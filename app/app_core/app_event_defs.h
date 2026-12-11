@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "app_event_values.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -72,7 +73,8 @@ enum
     EVT_MEDIA_VOLUME_CHANGED = 0x0602, /* payload: uint8_t percent */
 
     /* Phone (0x700~) */
-    EVT_PHONE_STATE_CHANGED  = 0x0700, /* payload: uint8_t (app_bt_phone_state_t) */
+    EVT_PHONE_STATE_CHANGED  = 0x0700, /* payload: uint8_t state value,
+                                        *   see EVT_PHONE_STATE_* below */
     EVT_PHONE_RING           = 0x0701, /* payload: none, emitted once per new incoming call */
     EVT_PHONE_NUMBER_CHANGED = 0x0702, /* payload: none, read via app_phone_peer_number() */
     EVT_PHONE_MUTED_CHANGED  = 0x0703, /* payload: bool */
@@ -152,7 +154,6 @@ enum
                                         *            [8:11] steps, [12:15] distance_m,
                                         *            [16:19] calories_dkcal */
 };
-
 
 #ifdef __cplusplus
 }

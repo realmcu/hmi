@@ -14,8 +14,14 @@
 #include "rtl876x_pinmux.h"
 #include "app_lower_init.h"
 #include "app_core.h"
+#if __has_include("app_ota_mode.h") && __has_include("app_bt_task.h")
 #include "app_ota_mode.h"
 #include "app_bt_task.h"
+#define MAIN_HAVE_BT 1
+#else
+/* app_bluetooth deleted: no dedicated OTA-mode boot path. */
+#define MAIN_HAVE_BT 0
+#endif
 
 /* Boot messages go to both the console and the trace stream. */
 #define BOOT_LOG(fmt, ...)                  \
@@ -28,7 +34,7 @@ int main(void)
 {
     app_system_lower_init();
 
-#if CONFIG_DFU_NORMAL_OTA
+#if CONFIG_DFU_NORMAL_OTA && MAIN_HAVE_BT
     if (app_ota_mode_requested())
     {
         BOOT_LOG("[OTA] enter dedicated normal OTA mode");
