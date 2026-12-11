@@ -16,10 +16,13 @@ void posix_port_init_all(void)
         return;
     }
 
+    posix_port_lock_init();
     posix_port_rtc_init();
     posix_port_adc_init();
     posix_port_spi_init();
     posix_port_i2c_init();
+    posix_port_gpio_init();
+    posix_port_uart_init();
 
     s_ports_ready = true;
 }
