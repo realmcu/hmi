@@ -26,6 +26,22 @@ extern "C" {
 #define NAVI_MAX_JPEG_SIZE                 (128U * 1024U)
 #define NAVI_GUI_JPEG_HEADER_SIZE          16U
 
+/* Projection area (pixels) of the two views this board owns. The windowed
+ * numbers are the designer widget's own geometry (513x463), so the phone encodes
+ * exactly the area it is shown in and the picture fills the widget 1:1. The
+ * phone applies no rounding of its own; the device-side match below tolerates a
+ * couple of pixels in case any layer in the capture chain rounds anyway.
+ * The full-screen numbers are the panel resolution (JD9165BA 1024x600). */
+#define NAVI_PROJECTION_WINDOW_W           513U
+#define NAVI_PROJECTION_WINDOW_H           463U
+#define NAVI_PROJECTION_FULLSCREEN_W       1024U
+#define NAVI_PROJECTION_FULLSCREEN_H       600U
+
+/* A frame whose geometry differs from the reported area by more than this is
+ * refused: it was encoded for the other view. Small slack covers a rounding
+ * step anywhere in the chain, not a view switch (those differ by hundreds). */
+#define NAVI_PROJECTION_AREA_TOLERANCE_PX  2
+
 #define NAVI_QR_URL_MAX_LEN                256U
 #define NAVI_QR_URL_BASE                   \
     "https://github.com/realmcu/HoneyBox/releases/latest/download/HoneyBox.apk"
@@ -86,6 +102,23 @@ void navi_projection_gui_detached(void);
  */
 void navi_projection_set_transport(void *transport);
 
+/**
+ * @brief Tell the device's projection layer which area the UI renders into.
+ *
+ * This is what the 0x05 / 0x0B answer (0x2B, TLV 0x01) reports, so the phone
+ * learns the new area the next time it asks -- before a session and
+ * periodically while one runs. Frames are accepted only while their geometry
+ * equals this area (a frame encoded for the other view would be drawn at the
+ * wrong size, and the too-large direction ran off the panel), so a switch also
+ * drains the frames of the previous geometry that are still queued. No stream
+ * is restarted and no XFER_ABORT is sent: the phone simply re-encodes.
+ *
+ * Must run on the GUI task (the consumer side of the stream transport); the
+ * UI-side glue calls it from a GUI timer that follows the current view.
+ * Passing the currently reported area is a no-op.
+ */
+void navi_projection_set_area(uint16_t width, uint16_t height);
+
 /** Register the GUI-task callback fired once when streaming becomes active. */
 void navi_projection_set_stream_active_cb(navi_gui_stream_active_cb_t active_cb);
 
@@ -95,6 +128,16 @@ void navi_projection_process(void);
 void navi_projection_on_address_ready(const uint8_t address[6]);
 
 navi_state_t navi_projection_get_state(void);
+
+/**
+ * @brief True while frames are actually flowing.
+ *
+ * Requires a committed frame within the last NAVI_STREAM_STALL_MS (the phone
+ * keeps resending an unchanged picture every ~5 s), so a session that is merely
+ * open -- phone connected, nothing encoded yet -- reads as not live. The UI uses
+ * this to decide whether a key press may switch to the full-screen view.
+ */
+bool navi_projection_stream_live(void);
 T_SERVER_ID navi_projection_get_service_id(void);
 
 /** Validate an 8-bit baseline JPEG and require SOF dimensions to match OPEN. */

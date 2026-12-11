@@ -96,3 +96,98 @@ on `img_map` (`482,105,513x463`) with the same width/height ratio
   the live map replaces the placeholder.
 * Disconnect the phone: the session resets, the placeholder map and the QR
   state return.
+
+## Projection area switch: window ⇄ full screen
+
+The phone encodes the navigation picture for one area at a time, and the two
+views this board owns have different sizes *and* aspect ratios:
+
+| view | area | aspect |
+| ---- | ---- | ------ |
+| `carplay_view` (`map_streaming`) | 513 × 463 | 1.108 |
+| `full_screen` | 1024 × 600 | 1.707 |
+
+Mirroring one canvas into both would crop or letterbox, so a resolution change
+is a real one: the device reports the new area and the phone rebuilds its
+capture surface. The session is never restarted and no `XFER_ABORT` is sent.
+
+Entry: **Menu short press** on the carplay page, and only while frames are
+actually flowing (`navi_projection_stream_live()`: a committed frame within the
+last 8 s). Menu long press keeps arming the QR page while idle, so the two uses
+never overlap. Exit: Back or Menu short press inside the full-screen view (both
+bound in the HMI designer).
+
+**No protocol change is involved.** `0x05` is the shared data command and `0x10`
+is the shared file-transfer command; both keep their wire format. The area is
+already part of the `0x0B` / `0x2B` device-info answer (added for projection),
+and it is the host's job to re-read it — exactly as `0x05` already notes
+("重连后应重新查询").
+
+Mechanics:
+
+1. The `full_screen` view, its `hg_streaming` widget (`full_map_stream`, codec
+   `jpeg`, 1024×600 at 0,0, `transporter="gui_stream_transport_get()"`) and its
+   Back/Menu key bindings all come from the **designer export**
+   (`ui_design/ui/DashboardMain.hml`), so re-generating the UI keeps them. An
+   `hg_image` would not work: `gui_stream` owns the image it renders into.
+2. The carplay view's Menu short press is a designer `callFunction` binding to
+   `carplay_proj_menu_cb`, implemented in `ui_design/src/user/
+   DashboardMain_user.c` (strong override of the generated weak stub). It calls
+   `app_projection_view_toggle()`, which refuses to leave the windowed view
+   unless `navi_projection_stream_live()` says frames are flowing.
+3. `port/ui/app_projection_view.c` adds what the designer cannot express, from a
+   200 ms GUI timer on the root, and therefore survives a re-export:
+   - it maps the current view name to the projection area and calls
+     `navi_projection_set_area()` (windowed 513×463 / full screen 1024×600), so
+     the `0x2B` answer the phone polls is always the truth;
+   - on entry it re-asserts focus and adds a key handler as a safety net (the
+     designer binding already does both; callbacks are deduplicated per event);
+   - it leaves the full-screen view when the session ends.
+4. Session end is detected three ways and all of them return to the carplay
+   view: `XFER_ABORT` from the phone (user stops the navigation), link loss, and
+   a **frame stall** — no committed frame for `NAVI_STREAM_STALL_MS` (8 s, vs the
+   phone's 5 s keepalive) means the navigation stopped without telling us, and
+   `navi_projection_process()` resets the session.
+5. `navi_device_info()` derives the per-area `QUALITY` / `FPS_REQ` hints from
+   that area (windowed: q35 / 10 fps, full screen: q25 / 5 fps).
+6. `navi_file_handle_end()` accepts a frame only when its SOF geometry equals the
+   area the UI is rendering into. Frames in flight while the phone re-encodes are
+   refused (`END_RSP status=2 err=2`), never committed, so a switch can no longer
+   paint a window-sized picture into the full-screen view -- or, far worse, a
+   full-screen one into the windowed view, where it ran off the panel and hung
+   the board. As defence in depth, `gui_stream` now also drops any decoded frame
+   larger than the widget instead of blitting it outside the framebuffer.
+7. Phone side (`android/mapfeature`): `NaviFrameSender` re-reads `0x0B` every
+   800 ms while casting (`force` probe, one short attempt); a changed area fires
+   `onGeometryChanged`, `NaviCaptureService` rebuilds ImageReader +
+   VirtualDisplay at the new size in place (`ACTION_RESIZE`), re-lays out the
+   AMapNaviView, and frames whose size no longer matches the target are dropped.
+
+Trade-off: the switch is detected by polling, so for up to one poll interval
+(~0.8 s) after the key press the phone still sends frames of the previous
+geometry. The device refuses those, so the panel shows the previous picture (or
+black in the freshly created full-screen view) rather than a wrong-sized one.
+That buys zero protocol surface -- if a push is ever wanted, it belongs in a
+projection-owned command, not in `0x05` / `0x10`.
+
+Suggested per-area encoding (the device reports exactly these values):
+
+| area | quality | fps |
+| ---- | ------- | --- |
+| 513 × 463 | 25 | 10 |
+| 1024 × 600 | 25 | 5 |
+
+Verify on hardware:
+
+* Start the windowed projection. Press Menu **before** the first frame arrives:
+  nothing happens (no picture to show yet). Once frames flow, Menu short press
+  enters the full-screen view; within one poll interval (~0.8 s) the phone
+  re-reads the area, rebuilds its capture surface and the 1024×600 picture
+  appears.
+* Back or Menu short press inside the full-screen view returns to the windowed
+  area.
+* Stop the navigation from the phone (XFER_ABORT), kill the app, or just let the
+  stream stop: the device must fall back to the carplay view (QR / placeholder
+  state restored) within a couple of seconds — immediately for an abort, after
+  8 s of silence for a killed app — never leave a frozen picture.
+

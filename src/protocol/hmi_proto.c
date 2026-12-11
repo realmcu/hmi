@@ -34,7 +34,6 @@ static proto_tx_fn_t   s_tx;
 static proto_l2_sink_t s_sink;
 
 static uint16_t s_l1_tx_seq;
-
 /* Reassembly state. One frame in flight; the sink consumes it synchronously. */
 static uint8_t  s_rx_buf[PROTO_L1_MAX_FRAME];
 static uint16_t s_rx_len;

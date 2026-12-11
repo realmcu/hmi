@@ -66,13 +66,70 @@ extern uint32_t sys_timestamp_get(void);
 #define NAVI_MAX_PACKET                    244U
 #define NAVI_MAX_GAPS                      16U
 #define NAVI_MIN_PACKET                    (NAVI_L2_HEADER_LEN + 3U + 6U * NAVI_MAX_GAPS)
-#define NAVI_MAX_DECODED_PIXELS            300000UL   /* 513x463 stream area + headroom */
+/* Pixel budget of one decoded frame. Raised from 300000 (windowed 513x463 plus
+ * headroom) to the full-screen 1024x600 view: 614400 + margin. This is the gate
+ * that decides whether the decoder may allocate, so it must cover the largest
+ * area the UI can report. */
+#define NAVI_MAX_DECODED_PIXELS            640000UL
+/* Above this area the link is expected to carry bigger frames, so the device
+ * asks for a lower rate and a lower JPEG quality (see navi_device_info()). */
+#define NAVI_WINDOW_MAX_PIXELS             300000UL
+
+/* Encoder hints per area. Both are single values, not ranges: the phone applies
+ * what is reported by 0x2B (TLV 0x03 / 0x06) instead of deriving its own. */
+#define NAVI_REQUEST_FPS                   20u
+#define NAVI_REQUEST_FPS_FULL              10u   /* 2.6x the pixels of the window */
+#define NAVI_RECOMMEND_QUALITY             18u
+#define NAVI_RECOMMEND_QUALITY_FULL        18u
+
+/* Largest compressed frame the GUI stream pool can hold. Keep in sync with
+ * APP_STREAM_MAX_FRAME in DashboardMain_user.c; the live value is read from the
+ * transport whenever it exists, this is only the pre-init fallback. */
+#define NAVI_STREAM_FRAME_MAX              (64u * 1024u)
+
+static uint8_t navi_area_quality(uint16_t width, uint16_t height)
+{
+    return (((uint32_t)width * (uint32_t)height) > NAVI_WINDOW_MAX_PIXELS)
+           ? (uint8_t)NAVI_RECOMMEND_QUALITY_FULL
+           : (uint8_t)NAVI_RECOMMEND_QUALITY;
+}
+
+static uint8_t navi_area_fps(uint16_t width, uint16_t height)
+{
+    return (((uint32_t)width * (uint32_t)height) > NAVI_WINDOW_MAX_PIXELS)
+           ? (uint8_t)NAVI_REQUEST_FPS_FULL
+           : (uint8_t)NAVI_REQUEST_FPS;
+}
+
+/* True when a frame's geometry belongs to the area currently on screen. The
+ * phone sends exactly what 0x2B reported; the slack only absorbs a rounding
+ * step (odd/even) in the capture chain. */
+static bool navi_area_matches(uint16_t w, uint16_t h, uint16_t area_w, uint16_t area_h)
+{
+    int16_t dw = (int16_t)((int32_t)w - (int32_t)area_w);
+    int16_t dh = (int16_t)((int32_t)h - (int32_t)area_h);
+
+    if (dw < 0)
+    {
+        dw = (int16_t) - dw;
+    }
+    if (dh < 0)
+    {
+        dh = (int16_t) - dh;
+    }
+    return (dw <= (int16_t)NAVI_PROJECTION_AREA_TOLERANCE_PX) &&
+           (dh <= (int16_t)NAVI_PROJECTION_AREA_TOLERANCE_PX);
+}
 #define NAVI_MAX_FRAME_PACKETS             \
     (1U + (NAVI_MAX_JPEG_SIZE - (NAVI_MIN_PACKET - NAVI_FRAME_FIRST_HEADER_LEN) + \
            (NAVI_MIN_PACKET - NAVI_FRAME_HEADER_LEN) - 1U) / \
      (NAVI_MIN_PACKET - NAVI_FRAME_HEADER_LEN))
 #define NAVI_SESSION_TIMEOUT_MS            10000UL
 #define NAVI_POLL_PERIOD_MS                100UL
+/* Frames must keep arriving while a session is live: the phone resends an
+ * unchanged picture every 5 s (KEEPALIVE_MS on the app side), so a longer gap
+ * means navigation stopped (or the app died) without an XFER_ABORT. */
+#define NAVI_STREAM_STALL_MS               8000UL
 #define NAVI_TX_FIFO_DEPTH                 8U
 #define NAVI_TX_MAX_LEN                    (NAVI_L1_HEADER_LEN + NAVI_L1_MAX_PAYLOAD)
 #define NAVI_RECENT_SEQ_COUNT              3U
@@ -180,8 +237,17 @@ static uint8_t s_recent_seq_count;
 static uint8_t s_recent_seq_next;
 
 static bool     s_link_info_logged;
-static uint16_t s_navi_file_frame_w;     /* geometry of the accepted stream */
+static uint16_t s_navi_file_frame_w;     /* geometry of the last committed frame */
 static uint16_t s_navi_file_frame_h;
+/* Time of the last committed frame. 0 = nothing committed in this session; the
+ * projection views use it to tell "stream has started" from "session open". */
+static uint32_t s_last_commit_ms;
+
+/* Area the projection is currently rendered into. Written from the GUI task
+ * (view switch_in/switch_out) and read from the BT task that answers 0x0B, so
+ * the two halves are volatile and only ever written as whole u16 values. */
+static volatile uint16_t s_area_w = NAVI_PROJECTION_WINDOW_W;
+static volatile uint16_t s_area_h = NAVI_PROJECTION_WINDOW_H;
 
 static navi_tx_item_t s_tx_fifo[NAVI_TX_FIFO_DEPTH];
 static uint8_t s_tx_head;
@@ -214,6 +280,15 @@ static navi_carrier_tx_t s_carrier_tx;
 static uint32_t navi_time_ms(void)
 {
     return sys_timestamp_get();
+}
+
+bool navi_projection_stream_live(void)
+{
+    if (s_state != NAVI_STATE_ACTIVE || s_last_commit_ms == 0U)
+    {
+        return false;
+    }
+    return ((navi_time_ms() - s_last_commit_ms) < NAVI_STREAM_STALL_MS);
 }
 
 static bool navi_address_is_valid(const uint8_t address[6])
@@ -812,6 +887,7 @@ static void navi_reset_session(bool link_lost)
     s_credit = 0;
     s_credit_limit = 0;
     s_last_data_ms = 0;
+    s_last_commit_ms = 0;
     s_recent_seq_count = 0;
     s_recent_seq_next = 0;
     s_session_epoch++;
@@ -1303,6 +1379,7 @@ static void navi_file_abort(uint8_t reason)
         s_state = NAVI_STATE_IDLE;
         s_navi_file_frame_w = 0;
         s_navi_file_frame_h = 0;
+        s_last_commit_ms = 0;
         navi_queue_gui_reset();
     }
 }
@@ -1518,18 +1595,25 @@ static void navi_file_handle_end(const uint8_t *v, uint16_t len)
         const uint8_t *jpeg = (const uint8_t *)s_navi_file_desc.addr;
 
         /* validate_jpeg() compares the SOF geometry with what it is handed, so
-         * the pixel budget has to be stated here explicitly. */
+         * the pixel budget has to be stated here explicitly.
+         *
+         * The geometry must match the area the UI is currently rendering into:
+         * a frame encoded for the other projection view would be drawn at the
+         * wrong size (a window-sized picture inside the full-screen view, or --
+         * worse -- a full-screen one inside the windowed view, where it runs off
+         * the panel). Frames in flight while the phone re-encodes are simply
+         * refused; the phone re-reads the area (0x0B) and sends the right size. */
         bool dims_ok   = navi_file_jpeg_dims(jpeg, s_navi_file_total, &w, &h);
-        ok = navi_file_jpeg_dims(jpeg, s_navi_file_total, &w, &h) &&
+        bool area_ok   = dims_ok && navi_area_matches(w, h, s_area_w, s_area_h);
+        ok = dims_ok &&
+             area_ok &&
              ((uint32_t)w * (uint32_t)h <= NAVI_MAX_DECODED_PIXELS) &&
-             ((s_navi_file_frame_w == 0U ||
-               (w == s_navi_file_frame_w && h == s_navi_file_frame_h))) &&
              navi_projection_validate_jpeg(jpeg, s_navi_file_total, w, h) &&
              navi_projection_jpeg_fits_heap(jpeg, s_navi_file_total);
         if (!ok)
         {
-            NAVI_FILE_LOG_WARN5("navi_file: END rejected geometry=%ux%u (stream=%ux%u budget %u px)",
-                                w, h, s_navi_file_frame_w, s_navi_file_frame_h,
+            NAVI_FILE_LOG_WARN5("navi_file: END rejected geometry=%ux%u (area %ux%u budget %u px)",
+                                w, h, s_area_w, s_area_h,
                                 (unsigned)NAVI_MAX_DECODED_PIXELS);
             rsp[1] = NAVI_FILE_ERR_DECODE_FAIL;
         }
@@ -1548,13 +1632,15 @@ static void navi_file_handle_end(const uint8_t *v, uint16_t len)
             memset(&s_navi_file_desc, 0, sizeof(s_navi_file_desc));
             s_navi_file_frame_w = w;
             s_navi_file_frame_h = h;
+            s_last_commit_ms = navi_time_ms();
             /* Reveal the map only once a frame is on screen: revealing on the
              * first DATA left a black map when the frame was later rejected. */
             s_stream_started = true;
             navi_queue_stream_active();
             rsp[0] = NAVI_FILE_END_OK;
             rsp[1] = NAVI_FILE_ERR_NONE;
-            NAVI_FILE_LOG_DEBUG2("navi_file: frame committed %ux%u", w, h);
+            NAVI_FILE_LOG_DEBUG2("navi_file: frame committed %ux%u",
+                                 s_navi_file_frame_w, s_navi_file_frame_h);
         }
         else
         {
@@ -1603,31 +1689,21 @@ static void navi_file_dispatch(uint8_t key, const uint8_t *v, uint16_t len)
 /* L2 entry point registered with hmi_l2_init(). The router has already parsed
  * the 5-byte header; this function only acts on the commands the projection
  * owns: 0x10 file transfer and 0x11 session control. */
-/** Stream area of the designer widget (DashboardMain_ui.c: gui_stream_create at
- *  376,84 with 410 x 370). This is what the phone should encode for. */
-#define NAVI_STREAM_WIDTH   513u
-#define NAVI_STREAM_HEIGHT  463u
-
-#define NAVI_REQUEST_FPS    10u
-
-#define NAVI_RECOMMEND_QUALITY 35u
-
-/* Largest compressed frame the GUI stream pool can hold. Keep in sync with
- * APP_STREAM_MAX_FRAME in DashboardMain_user.c; the live value is read from the
- * transport whenever it exists, this is only the pre-init fallback. */
-#define NAVI_STREAM_FRAME_MAX (128u * 1024u)
 
 static bool navi_device_info(hmi_l2_device_info_t *out)
 {
+    uint16_t width  = s_area_w;
+    uint16_t height = s_area_h;
+
     if (out == NULL)
     {
         return false;
     }
-    out->stream_width   = NAVI_STREAM_WIDTH;
-    out->stream_height  = NAVI_STREAM_HEIGHT;
+    out->stream_width   = width;
+    out->stream_height  = height;
     /* This is the compressed JPEG size that has to fit one transport buffer, not
      * the decoded picture. NAVI_MAX_JPEG_SIZE (128 KB) is only the hard ceiling;
-     * the pool on this board is 5 x 40 KB, so report that instead. */
+     * the pool on this board is 5 x 128 KB, so report that instead. */
     out->jpeg_max_bytes = NAVI_STREAM_FRAME_MAX;
     if (s_transport != NULL)
     {
@@ -1637,11 +1713,11 @@ static bool navi_device_info(hmi_l2_device_info_t *out)
             out->jpeg_max_bytes = frame;
         }
     }
-    out->quality        = NAVI_RECOMMEND_QUALITY;
+    out->quality        = navi_area_quality(width, height);
     out->features       = HMI_L2_FEAT_PROJECTION | HMI_L2_FEAT_QR_PAIRING |
                           HMI_L2_FEAT_DEVICE_CHECK;
     out->chunk_max      = HMI_L2_XFER_CHUNK_MAX;
-    out->requested_fps  = NAVI_REQUEST_FPS;
+    out->requested_fps  = navi_area_fps(width, height);
     return true;
 }
 
@@ -1691,6 +1767,19 @@ void navi_projection_process(void)
         NAVI_FILE_LOG_WARN0("navi_file: session timeout, aborting");
         navi_file_abort(NAVI_FILE_ABORT_TIMEOUT);
     }
+
+    /* Nothing committed for longer than the app's 5 s keepalive: the phone
+     * stopped the navigation (or died) without an XFER_ABORT. End the session
+     * here so the UI can leave the full-screen view instead of freezing on the
+     * last picture. */
+    if (s_state == NAVI_STATE_ACTIVE && s_last_commit_ms != 0U &&
+        (now_ms - s_last_commit_ms) >= NAVI_STREAM_STALL_MS)
+    {
+        APP_PRINT_WARN0("navi: frame stream stalled, ending the projection session");
+        navi_reset_session(false);
+        return;
+    }
+
     if (s_state != NAVI_STATE_ACTIVE)
     {
         return;
@@ -1780,6 +1869,46 @@ void navi_projection_set_stream_active_cb(navi_gui_stream_active_cb_t active_cb)
 void navi_projection_set_transport(void *transport)
 {
     s_transport = (stp_transport_t *)transport;
+}
+
+/* Drop frames that were committed for the previous geometry. Consumer-side
+ * only, so it must run on the GUI task -- which is where the view switch_in /
+ * switch_out that call navi_projection_set_area() run. */
+static void navi_drain_transport(void)
+{
+    stp_frame_t stale;
+
+    if (s_transport == NULL)
+    {
+        return;
+    }
+    while (stp_acquire_oldest(s_transport, 0, &stale))
+    {
+        (void)stp_release(s_transport, &stale);
+    }
+}
+
+void navi_projection_set_area(uint16_t width, uint16_t height)
+{
+    if (width == 0U || height == 0U)
+    {
+        return;
+    }
+    if (width == s_area_w && height == s_area_h)
+    {
+        return;
+    }
+
+    s_area_w = width;
+    s_area_h = height;
+
+    /* No protocol message here: 0x0B / 0x2B is a query the phone makes before
+     * (and periodically during) a session, and it already reports the current
+     * area. Frames of the previous geometry still queued for rendering are
+     * dropped so the new view never shows one at the old size. */
+    navi_drain_transport();
+
+    APP_PRINT_INFO2("Navi area -> %ux%u", (unsigned)width, (unsigned)height);
 }
 
 void navi_projection_gui_attached(void)
