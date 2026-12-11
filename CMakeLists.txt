@@ -144,13 +144,24 @@ endif()
 if(TARGET posix_device)
     add_library(posix_port_rtc STATIC
         ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_rtc.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_adc.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_spi.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_i2c.c
         ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_rtc.c
+        ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_adc.c
+        ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_spi.c
+        ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_i2c.c
+        ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_gpio.c
+        ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_pinmux.c
+        ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_rcc.c
     )
     target_include_directories(posix_port_rtc PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/port/posix
         ${CMAKE_CURRENT_SOURCE_DIR}/app/app_compat
     )
-    target_link_libraries(posix_port_rtc PUBLIC posix_device wristband_platform)
+    target_link_libraries(posix_port_rtc PUBLIC posix_device wristband_platform
+                          ${WRISTBAND_SDK_ROOT}/bin/adc.a)
     target_compile_options(posix_port_rtc PRIVATE ${WRISTBAND_COMPILE_OPTIONS})
 endif()
 

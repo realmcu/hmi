@@ -256,7 +256,7 @@ static const posix_driver_ops_t rtc_ops =
 static char s_rtc_priv;
 static bool s_registered;
 
-void posix_port_init_all(void)
+void posix_port_rtc_init(void)
 {
     if (s_registered)
     {

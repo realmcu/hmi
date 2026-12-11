@@ -18,6 +18,8 @@
 #include "app_ble_ctrl.h"
 #include "app_ble_ctrl_service.h"
 #include "app_bt_task.h"
+#include "posix.h"
+#include "posix_port.h"
 
 static void app_ble_ctrl_kick_tx(void)
 {
@@ -85,6 +87,8 @@ static void app_ble_ctrl_on_write(uint8_t conn_id, uint8_t *data, uint16_t len)
 
 void app_ble_ctrl_init(void)
 {
+    posix_port_init_all();
+
     if (s_rx_sem == NULL)
     {
         os_sem_create(&s_rx_sem, 0, 1);
