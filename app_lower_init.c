@@ -154,7 +154,7 @@ void app_system_lower_init(void)
     sys_hall_auto_sleep_in_idle(false);
 
     uint32_t cpu_freq;
-    int32_t ret = pm_cpu_freq_set(200, &cpu_freq);
+    int32_t ret = pm_cpu_freq_set(260, &cpu_freq);
     if (ret != 0)
     {
         DBG_DIRECT("cpu freq config CLK_100MHZ fail ret %x real freq %dMHz", ret, cpu_freq);
@@ -197,13 +197,13 @@ void app_system_lower_init(void)
                                        uint32_t *actual_mhz);
 
     uint32_t spic1_freq = 0;
-    if (fmc_psram_clock_switch(FMC_SPIC_ID_1, 280, &spic1_freq))
+    if (fmc_psram_clock_switch(FMC_SPIC_ID_1, 300, &spic1_freq))
     {
-        DBG_DIRECT("WB OPI psram switch to 280MHz success!");
+        DBG_DIRECT("WB OPI psram switch to 300MHz success!");
     }
     else
     {
-        DBG_DIRECT("WB OPI psram switch to 280MHz fail!");
+        DBG_DIRECT("WB OPI psram switch to 300MHz fail!");
     }
 
     if (fmc_psram_winbond_opi_init(FMC_SPIC_ID_3))
@@ -216,13 +216,13 @@ void app_system_lower_init(void)
     }
 
     uint32_t spic3_freq = 0;
-    if (fmc_psram_clock_switch(FMC_SPIC_ID_3, 280, &spic1_freq))
+    if (fmc_psram_clock_switch(FMC_SPIC_ID_3, 300, &spic3_freq))
     {
-        DBG_DIRECT("APM OPI psram switch to %d MHz success! actual %d", 280, spic3_freq);
+        DBG_DIRECT("APM OPI psram switch to %d MHz success! actual %d", 300, spic3_freq);
     }
     else
     {
-        DBG_DIRECT("APM OPI psram switch to %dMHz fail! actual %d", 280, spic3_freq);
+        DBG_DIRECT("APM OPI psram switch to %dMHz fail! actual %d", 300, spic3_freq);
     }
 
     return;
