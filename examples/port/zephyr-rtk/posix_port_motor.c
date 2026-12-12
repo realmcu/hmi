@@ -1,10 +1,22 @@
 /*
  * POSIX motor port for the MOY.M81023.01 vibration motor.
  *
- * MOT_EN is P1_0 and drives the gate of a P-channel high-side switch. The
- * signal is active low: LOW means motor on, HIGH means motor off. P1_0 does
- * not have a verified hardware-PWM mapping on this SoC, so intensity uses a
- * small software PWM clocked by a HAL timer, like the panel backlight.
+ * The enable pin is not decided in this file. It comes from the board's
+ * devicetree as `motor-gpios` in the /zephyr,user node, so a product that
+ * routes the motor enable differently (or not at all) is an overlay edit,
+ * not a #ifdef here. Polarity is the devicetree GPIO_ACTIVE_HIGH/LOW flag:
+ * motor_pad_write(true) means "spin" on every board.
+ *
+ * This file used to hardcode P1_0, active low, and that was not cosmetic:
+ * motor_init() runs unconditionally from posix_port_init_all(), which sits
+ * in the boot-late path, so on a board where P1_0 is a rail enable it cut
+ * the touch controller's supply a few seconds into boot -- with no
+ * application power API ever having been called, and invisible to the
+ * Zephyr GPIO driver because the write went through the HAL pad registers
+ * rather than this port.
+ *
+ * No motor enable pin has a verified hardware-PWM mapping on this SoC, so
+ * intensity uses a small software PWM clocked by a HAL timer.
  */
 
 #include "posix.h"
@@ -15,12 +27,20 @@
 #include <stdint.h>
 
 #include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/printk.h>
 
 #include "hw_tim.h"
-#include "rtl876x_pinmux.h"
 
-#define MOTOR_PIN                 P1_0
+/* Board pins that no peripheral owns live in /zephyr,user -- the standard
+ * Zephyr place for application pins, and what the board overlay already uses
+ * for charger-status-gpios. A product without a motor simply omits the
+ * property and this port registers nothing. */
+#define MOTOR_NODE                DT_NODELABEL(zephyr_user)
+#define MOTOR_HAS_PIN             DT_NODE_HAS_PROP(MOTOR_NODE, motor_gpios)
+
 #define MOTOR_PWM_STEPS           16u
 #define MOTOR_PWM_HZ              1000u
 #define MOTOR_PWM_STEP_US         (1000000u / (MOTOR_PWM_HZ * MOTOR_PWM_STEPS))
@@ -42,10 +62,21 @@ static uint8_t s_strength;
 static bool s_pwm_ready;
 static bool s_initialized;
 
-static inline void motor_pad_write(PAD_OUTPUT_VAL level)
+#if MOTOR_HAS_PIN
+static const struct gpio_dt_spec s_motor_gpio = GPIO_DT_SPEC_GET(MOTOR_NODE, motor_gpios);
+
+/* Logical level: true = spin. dt-spec polarity decides which pad level that
+ * is, so nothing here needs to know the board's switch topology. */
+static inline void motor_pad_write(bool on)
 {
-    Pad_OutputControlValue(MOTOR_PIN, level);
+    (void)gpio_pin_set_dt(&s_motor_gpio, on);
 }
+#else
+static inline void motor_pad_write(bool on)
+{
+    (void)on;
+}
+#endif
 
 static void motor_pwm_tick(T_HW_TIMER_HANDLE handle)
 {
@@ -56,7 +87,7 @@ static void motor_pwm_tick(T_HW_TIMER_HANDLE handle)
         step = 0u;
     }
     s_step = step;
-    motor_pad_write(step < s_duty ? PAD_OUT_LOW : PAD_OUT_HIGH);
+    motor_pad_write(step < s_duty);
 }
 
 static bool motor_timer_start(void)
@@ -95,7 +126,7 @@ static void motor_apply_locked(uint8_t strength)
         s_duty = 0u;
         motor_timer_stop();
         s_step = 0u;
-        motor_pad_write(PAD_OUT_HIGH);
+        motor_pad_write(false);
         return;
     }
 
@@ -110,14 +141,14 @@ static void motor_apply_locked(uint8_t strength)
     }
     s_duty = (uint8_t)duty;
     s_step = 0u;
-    motor_pad_write(PAD_OUT_LOW);
+    motor_pad_write(true);
 
     if (!motor_timer_start())
     {
         /* Without a timer the safe fallback is full-on for the requested
          * interval, bounded by the pulse duration below. */
         s_duty = MOTOR_PWM_STEPS;
-        motor_pad_write(PAD_OUT_LOW);
+        motor_pad_write(true);
     }
 }
 
@@ -250,19 +281,40 @@ static const posix_driver_ops_t s_motor_ops =
 
 static int motor_init(void)
 {
+#if !MOTOR_HAS_PIN
+    /* No motor enable pin on this board. Register nothing and claim no pad:
+     * an "unused" motor pin is somebody else's rail enable on some boards,
+     * and posix_port_init_all() runs before the application power path gets
+     * a say. */
+    return 0;
+#else
+    int ret;
+
     if (k_mutex_init(&s_lock) != 0)
     {
         return POSIX_ERR_NOMEM;
     }
     k_work_init_delayable(&s_stop_work, motor_stop_work);
 
-    Pinmux_Deinit(MOTOR_PIN);
-    Pad_Config(MOTOR_PIN, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_NONE,
-               PAD_OUT_ENABLE, PAD_OUT_HIGH);
-    (void)Pad_HighSpeedMuxSel(MOTOR_PIN, FROM_AON_DOMAIN);
-    motor_pad_write(PAD_OUT_HIGH);
+    if (!gpio_is_ready_dt(&s_motor_gpio))
+    {
+        printk("[motor] gpio port %s not ready\n", s_motor_gpio.port->name);
+        return POSIX_ERR_NODEV;
+    }
+
+    /* INACTIVE, not OUTPUT_LOW: dt-spec polarity decides the pad level, so
+     * this is "motor off" whatever the switch topology. Doing it here also
+     * overrides whatever a previous boot or a warm reset left behind. */
+    ret = gpio_pin_configure_dt(&s_motor_gpio, GPIO_OUTPUT_INACTIVE);
+    if (ret != 0)
+    {
+        printk("[motor] gpio config failed (%d)\n", ret);
+        return POSIX_ERR_NODEV;
+    }
+    motor_pad_write(false);
     s_initialized = true;
 
     return posix_device_register("/dev/motor0", &s_motor_ops, NULL);
+#endif /* MOTOR_HAS_PIN */
 }
 POSIX_INIT_DEVICE_EXPORT(motor_init);
