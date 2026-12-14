@@ -123,6 +123,7 @@ static void wait_memcpy_use_dma_done(void)
     }
 }
 
+uint8_t *base_fb = psram0_fb1;
 
 
 void port_gui_lcd_update(struct gui_dispdev *dc)
@@ -130,7 +131,7 @@ void port_gui_lcd_update(struct gui_dispdev *dc)
     uint32_t total_section_cnt = (rtk_lcd_hal_get_height() / LCD_SECTION_HEIGHT + ((
             rtk_lcd_hal_get_height() % LCD_SECTION_HEIGHT) ? 1 : 0));
 
-    uint8_t *target = psram0_fb1 +
+    uint8_t *target = base_fb +
                       (uint32_t)dc->section_count * dc->fb_height * dc->fb_width * 2;
 
     if (dc->section_count == 0)
@@ -143,16 +144,21 @@ void port_gui_lcd_update(struct gui_dispdev *dc)
         wait_memcpy_use_dma_done();
         memcpy_use_dma(target, dc->frame_buf, dc->fb_width * last_height * 2);
         wait_memcpy_use_dma_done();        
-        
-        rtk_lcd_hal_set_TE_type(LCDC_TE_TYPE_SW_TE);
-        rtk_lcd_hal_set_window(0, 0, dc->screen_width, dc->screen_height);
-        rtk_lcd_hal_start_transfer(psram0_fb1, dc->screen_width * dc->screen_height);
-        rtk_lcd_hal_transfer_done();
     }
     else
     {
         wait_memcpy_use_dma_done();
         memcpy_use_dma(target, dc->frame_buf, dc->fb_width * dc->fb_height * 2);
+    }
+
+    if (dc->section_count == total_section_cnt - 1)
+    {   
+        rtk_lcd_hal_transfer_done();
+        rtk_lcd_hal_set_TE_type(LCDC_TE_TYPE_SW_TE);
+        rtk_lcd_hal_set_window(0, 0, dc->screen_width, dc->screen_height);
+        rtk_lcd_hal_start_transfer(base_fb, dc->screen_width * dc->screen_height);
+
+        base_fb = (base_fb == psram0_fb1) ? psram0_fb2 : psram0_fb1;
     }
 
 }
