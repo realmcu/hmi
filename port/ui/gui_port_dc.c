@@ -144,10 +144,10 @@ void port_gui_lcd_update(struct gui_dispdev *dc)
         memcpy_use_dma(target, dc->frame_buf, dc->fb_width * last_height * 2);
         wait_memcpy_use_dma_done();        
         
-        rtk_lcd_hal_transfer_done();
         rtk_lcd_hal_set_TE_type(LCDC_TE_TYPE_SW_TE);
         rtk_lcd_hal_set_window(0, 0, dc->screen_width, dc->screen_height);
         rtk_lcd_hal_start_transfer(psram0_fb1, dc->screen_width * dc->screen_height);
+        rtk_lcd_hal_transfer_done();
     }
     else
     {
