@@ -45,13 +45,16 @@
 static uint8_t psram0_fb1[DRV_LCD_WIDTH * DRV_LCD_HIGHT * 2]
     __attribute__((section(LINKER_DT_NODE_REGION_NAME(DT_NODELABEL(psram0_free))),aligned(4)));
 
+static uint8_t psram0_fb2[DRV_LCD_WIDTH * DRV_LCD_HIGHT * 2]
+    __attribute__((section(LINKER_DT_NODE_REGION_NAME(DT_NODELABEL(psram0_free))),aligned(4)));
+
 /* LCD staging copies go through the Zephyr dma0 driver. Channels 2/3 belong
  * to the uart3 log port, so keep the allocator away from them. */
 static const struct device *const lcd_dma_dev = DEVICE_DT_GET(DT_NODELABEL(dma0));
 static int lcd_dma_chan = -1;
 static bool lcd_dma_ready;
 
-static void rect_copy_by_dma_init(void)
+static void memcpy_use_dma_init(void)
 {
     static uint32_t ch_mask = ~(BIT(2) | BIT(3));
 
@@ -103,7 +106,7 @@ static void memcpy_use_dma(uint8_t *target, uint8_t *source, uint32_t len /* byt
     }
 }
 
-static void wait_rect_copy_by_dma_done(void)
+static void wait_memcpy_use_dma_done(void)
 {
     struct dma_status status;
 
@@ -122,32 +125,24 @@ static void wait_rect_copy_by_dma_done(void)
 
 
 
-
-
 void port_gui_lcd_update(struct gui_dispdev *dc)
 {
     uint32_t total_section_cnt = (rtk_lcd_hal_get_height() / LCD_SECTION_HEIGHT + ((
             rtk_lcd_hal_get_height() % LCD_SECTION_HEIGHT) ? 1 : 0));
-    uint32_t band_y = (uint32_t)dc->section_count * dc->fb_height;
-    uint32_t band_h = dc->fb_height;
-    uint8_t *target;
 
-    if (band_y + band_h > dc->screen_height)
-    {
-        band_h = dc->screen_height - band_y;
-    }
-
-    target = psram0_fb1 + band_y * dc->fb_width * 2;
+    uint8_t *target = psram0_fb1 +
+                      (uint32_t)dc->section_count * dc->fb_height * dc->fb_width * 2;
 
     if (dc->section_count == 0)
     {
-        memcpy_use_dma(target, dc->frame_buf, dc->fb_width * band_h * 2);
+        memcpy_use_dma(target, dc->frame_buf, dc->fb_width * dc->fb_height * 2);
     }
     else if (dc->section_count == total_section_cnt - 1)
     {
-        wait_rect_copy_by_dma_done();
-        memcpy_use_dma(target, dc->frame_buf, dc->fb_width * band_h * 2);
-        wait_rect_copy_by_dma_done();        
+        uint32_t last_height = dc->screen_height - dc->section_count * dc->fb_height;
+        wait_memcpy_use_dma_done();
+        memcpy_use_dma(target, dc->frame_buf, dc->fb_width * last_height * 2);
+        wait_memcpy_use_dma_done();        
         
         rtk_lcd_hal_set_TE_type(LCDC_TE_TYPE_SW_TE);
         rtk_lcd_hal_set_window(0, 0, dc->screen_width, dc->screen_height);
@@ -156,8 +151,8 @@ void port_gui_lcd_update(struct gui_dispdev *dc)
     }
     else
     {
-        wait_rect_copy_by_dma_done();
-        memcpy_use_dma(target, dc->frame_buf, dc->fb_width * band_h * 2);
+        wait_memcpy_use_dma_done();
+        memcpy_use_dma(target, dc->frame_buf, dc->fb_width * dc->fb_height * 2);
     }
 
 }
@@ -220,7 +215,7 @@ DSP_RAM_BSS_SECTION static uint8_t __attribute__((aligned(4))) __attribute__((
 void gui_port_dc_init(void)
 {
     // rtk_lcd_hal_init();
-    rect_copy_by_dma_init();
+    memcpy_use_dma_init();
     dc.frame_buf = NULL;
     dc.fb_height = LCD_SECTION_HEIGHT;
     dc.fb_width = rtk_lcd_hal_get_width();
