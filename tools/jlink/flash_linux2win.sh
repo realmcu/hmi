@@ -4,14 +4,14 @@
 # SSH (same role as the watch project's flash-linux2win-app.sh).
 #
 # Usage:
-#   ./tools/flash-linux2win.sh
-#   FW=/path/app.bin ADDR=0x0082C000 ./tools/flash-linux2win.sh
-#   WIN_HOST=other-pc ./tools/flash-linux2win.sh
-#   DRY=1 ./tools/flash-linux2win.sh
+#   ./tools/jlink/flash_linux2win.sh
+#   FW=/path/app.bin ADDR=0x0082C000 ./tools/jlink/flash_linux2win.sh
+#   WIN_HOST=other-pc ./tools/jlink/flash_linux2win.sh
+#   DRY=1 ./tools/jlink/flash_linux2win.sh
 #
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FW="${FW:-$ROOT_DIR/build/bin/app.bin}"
 ADDR="${ADDR:-0x0082C000}"
 WIN_HOST="${WIN_HOST:-main-win-pc}"
@@ -37,13 +37,13 @@ echo "[flash] addr = $ADDR"
 
 if [ "$DRY" = "1" ]; then
     echo "[flash][dry-run] scp $FW -> ${WIN_HOST}:${SCP_BIN}"
-    echo "[flash][dry-run] scp tools/flash.cmd -> ${WIN_HOST}:${SCP_CMD}"
+    echo "[flash][dry-run] scp tools/jlink/flash_local.cmd -> ${WIN_HOST}:${SCP_CMD}"
     echo "[flash][dry-run] call $REMOTE_CMD (FW=$REMOTE_BIN ADDR=$ADDR)"
     exit 0
 fi
 
 scp -O -q "$FW" "${WIN_HOST}:${SCP_BIN}"
-scp -O -q "$ROOT_DIR/tools/flash.cmd" "${WIN_HOST}:${SCP_CMD}"
+scp -O -q "$ROOT_DIR/tools/jlink/flash_local.cmd" "${WIN_HOST}:${SCP_CMD}"
 
 set +e
 ssh "$WIN_HOST" "set \"FW=$REMOTE_BIN\" && set \"ADDR=$ADDR\" && call \"$REMOTE_CMD\""

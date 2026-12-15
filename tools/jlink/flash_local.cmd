@@ -1,12 +1,12 @@
 @echo off
 rem Flash build\bin\app.bin through J-Link (SWD + RTL876x_SPI_FLASH.FLM).
 rem
-rem   tools\flash.cmd
-rem   tools\flash.cmd C:\path\app.bin 0x0082C000
-rem   set FW=... & set ADDR=... & tools\flash.cmd
+rem   tools\jlink\flash_local.cmd
+rem   tools\jlink\flash_local.cmd C:\path\app.bin 0x0082C000
+rem   set FW=... & set ADDR=... & tools\jlink\flash_local.cmd
 setlocal EnableExtensions
 
-set "ROOT=%~dp0.."
+set "ROOT=%~dp0..\.."
 if "%FW%"=="" set "FW=%~1"
 if "%FW%"=="" set "FW=%ROOT%\build\bin\app.bin"
 if "%ADDR%"=="" set "ADDR=%~2"

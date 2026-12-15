@@ -103,6 +103,13 @@ extern "C" {
 
 #define LOG_BAUD_RATE LOG_BAUD_RATE_115200
 
+/* LOG output: the wristband wires the chip UART TX (P3_0) to COM8 RX, so the
+ * log is emitted on the same port that is used for UART download instead of
+ * the chip default P0_3.  LOG_CHANNEL picks the UART instance that owns the
+ * pin (LOG_CHANNEL_UART0 -> UART0_TX on P3_0, see SDK data_uart sample). */
+#define LOG_PIN     P3_0
+#define LOG_CHANNEL LOG_CHANNEL_UART0
+
 #ifdef __cplusplus
 }
 #endif

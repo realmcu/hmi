@@ -5,13 +5,13 @@
 # (see tools/jlink/install_devices.cmd) and read access to the probe (udev rule).
 #
 # Usage:
-#   ./tools/flash-local.sh
-#   FW=/path/app.bin ADDR=0x0082C000 ./tools/flash-local.sh
-#   DRY=1 ./tools/flash-local.sh
+#   ./tools/jlink/flash_local.sh
+#   FW=/path/app.bin ADDR=0x0082C000 ./tools/jlink/flash_local.sh
+#   DRY=1 ./tools/jlink/flash_local.sh
 #
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FW="${FW:-$ROOT_DIR/build/bin/app.bin}"
 ADDR="${ADDR:-0x0082C000}"
 if [ -z "${JLINK_CMD:-}" ]; then

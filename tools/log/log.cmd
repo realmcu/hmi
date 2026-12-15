@@ -1,12 +1,12 @@
 @echo off
 rem Capture and decode the RTL8762D log with DebugAnalyzer.
 rem
-rem   tools\log.cmd
-rem   set PORT=COM10 & set BAUD=115200 & set DURATION=15 & tools\log.cmd
-rem   set NORESET=1 & tools\log.cmd
+rem   tools\log\log.cmd
+rem   set PORT=COM10 & set BAUD=115200 & set DURATION=15 & tools\log\log.cmd
+rem   set NORESET=1 & tools\log\log.cmd
 setlocal EnableExtensions
 
-set "ROOT=%~dp0.."
+set "ROOT=%~dp0..\.."
 if "%PORT%"=="" set "PORT=COM10"
 if "%BAUD%"=="" set "BAUD=115200"
 if "%DURATION%"=="" set "DURATION=10"
@@ -21,7 +21,7 @@ if not exist "%TRACE%" (
 
 set "AN="
 if not "%ANALYZER%"=="" set "AN=%ANALYZER%"
-if not defined AN if exist "%ROOT%\tools\log-tool\DebugAnalyzer.exe" set "AN=%ROOT%\tools\log-tool\DebugAnalyzer.exe"
+if not defined AN if exist "%ROOT%\tools\log\log-tool\DebugAnalyzer.exe" set "AN=%ROOT%\tools\log\log-tool\DebugAnalyzer.exe"
 if not defined AN if exist "%USERPROFILE%\.wristband-log\tool\DebugAnalyzer.exe" set "AN=%USERPROFILE%\.wristband-log\tool\DebugAnalyzer.exe"
 if not defined AN (
     echo [log] DebugAnalyzer.exe not found; set ANALYZER

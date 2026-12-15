@@ -2,14 +2,14 @@
 #
 # Capture the RTL8762D log.
 #
-#   ./tools/log.sh                     # auto host, 10 s, then reset for boot log
-#   ./tools/log.sh main-win-pc         # force the Windows workstation
-#   ./tools/log.sh local               # board on this machine (raw capture)
-#   PORT=COM10 BAUD=115200 DURATION=20 ./tools/log.sh
+#   ./tools/log/log.sh                     # auto host, 10 s, then reset for boot log
+#   ./tools/log/log.sh main-win-pc         # force the Windows workstation
+#   ./tools/log/log.sh local               # board on this machine (raw capture)
+#   PORT=COM10 BAUD=115200 DURATION=20 ./tools/log/log.sh
 #
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WIN_HOST="${WIN_HOST:-main-win-pc}"
 # SECONDS is a bash builtin counter, so the duration needs its own name.
 DURATION="${DURATION:-10}"
@@ -33,7 +33,7 @@ if [ "$HOST" = "local" ]; then
     OUT="$ROOT_DIR/build/log_$(date +%Y%m%d_%H%M%S).bin"
     mkdir -p "$ROOT_DIR/build"
     echo "[log] raw capture from $DEV -> $OUT"
-    echo "[log] the stream is binary-framed; decode it with tools/log.cmd on Windows"
+    echo "[log] the stream is binary-framed; decode it with tools/log/log.cmd on Windows"
     stty -F "$DEV" "$BAUD" raw -echo -echoe -echok 2>/dev/null || true
     timeout "$DURATION" cat "$DEV" > "$OUT" || true
     ls -l "$OUT"
@@ -61,10 +61,10 @@ WIN_TOOL_DIR="${WIN_PROFILE}\\.wristband-log\\tool"
 if ! ssh -o BatchMode=yes "$WIN_HOST" "if exist \"$WIN_TOOL_DIR\\DebugAnalyzer.exe\" (exit 0) else (exit 1)"; then
     echo "[log] provisioning DebugAnalyzer to $WIN_TOOL_DIR"
     ssh -o BatchMode=yes "$WIN_HOST" "if not exist \"$WIN_TOOL_DIR\" mkdir \"$WIN_TOOL_DIR\""
-    scp -O -q -r "$ROOT_DIR/tools/log-tool/"* "$WIN_HOST:${WIN_TOOL_DIR//\\//}/"
+    scp -O -q -r "$ROOT_DIR/tools/log/log-tool/"* "$WIN_HOST:${WIN_TOOL_DIR//\\//}/"
 fi
 
-scp -O -q "$ROOT_DIR/tools/log.cmd" "${WIN_HOST}:${SCP_CMD}"
+scp -O -q "$ROOT_DIR/tools/log/log.cmd" "${WIN_HOST}:${SCP_CMD}"
 scp -O -q "$TRACE" "${WIN_HOST}:${SCP_TRACE}"
 
 # -t keeps an interactive terminal so Ctrl+C stops the capture early.

@@ -2,24 +2,24 @@
 #
 # Capture and decode the RTL8762D log on this Linux machine.
 #
-#   ./tools/log-local.sh                       # /dev/ttyACM0 @ 115200, 10 s, reset first
-#   PORT=/dev/ttyUSB0 ./tools/log-local.sh     # FT232 instead of the J-Link CDC UART
-#   DURATION=20 ./tools/log-local.sh
-#   NORESET=1 ./tools/log-local.sh             # board already running
+#   ./tools/log/log-local.sh                       # /dev/ttyACM0 @ 115200, 10 s, reset first
+#   PORT=/dev/ttyUSB0 ./tools/log/log-local.sh     # FT232 instead of the J-Link CDC UART
+#   DURATION=20 ./tools/log/log-local.sh
+#   NORESET=1 ./tools/log/log-local.sh             # board already running
 #
-# The decoder is the Linux ConsoleDebugAnalyzer (tools/log-tool/console) with
+# The decoder is the Linux ConsoleDebugAnalyzer (tools/log/log-tool/console) with
 # build/bin/app.trace, so the firmware must come from the same build.
 #
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PORT="${PORT:-/dev/ttyACM0}"
 BAUD="${BAUD:-115200}"
 DURATION="${DURATION:-10}"
 PART="${PART:-RTL87X2D}"
 NORESET="${NORESET:-0}"
 
-TOOL_DIR="$ROOT_DIR/tools/log-tool/console"
+TOOL_DIR="$ROOT_DIR/tools/log/log-tool/console"
 TOOL="$TOOL_DIR/ConsoleDebugAnalyzer.out"
 TRACE="$ROOT_DIR/build/bin/app.trace"
 OUT_DIR="$ROOT_DIR/build/log"

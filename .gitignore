@@ -1,3 +1,4 @@
 build/
-tools/log-tool/DebugAnalyzer.log
-tools/log-tool/DataFile/
+tools/log/log-tool/DebugAnalyzer.log
+tools/log/log-tool/DataFile/
+__pycache__/

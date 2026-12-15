@@ -2,6 +2,29 @@
 
 ![RTL8762D EVB 板卡](rtl8762d_evb_board.jpg)
 
+## 实机手环串口
+
+真机手环通过两条 CH343 串口接到电脑（现在接在 `display-01`，之前接过 `main-win-pc`），
+设备号会随 USB 枚举变化，按序列号区分：`5B69211063`（控制）、`5B69211066`（下载 + LOG）。
+
+| 端口 | 用途 | 说明 |
+| --- | --- | --- |
+| `/dev/ttyACM1`（原 COM8） | UART 下载口 + LOG | 芯片 UART0（TX=P3_0）接到该口 RX；本仓库固件把 LOG 也输出到这里，115200 8N1 |
+| `/dev/ttyACM0`（原 COM9） | 控制线 | RTS → 芯片 LOG/P0_3（拉低=进 ISP）；TXD → 芯片 RESET（发 break 拉低=复位） |
+
+实机原厂固件的 LOG 在控制口 RX（2,000,000 8N1）；烧入本仓库固件后 LOG 改到 UART0 TX
+（`otp_config.h` 的 `LOG_PIN=P3_0`，115200 8N1）。没有 J-Link，也没有下载拨码开关。
+
+本机上（Linux）看 LOG / 烧录用 `tools/mpcli/flash_local.sh`（默认 `STRAP=rts`、`RESET_LINE=tx`）：
+
+```bash
+./tools/mpcli/flash_local.sh log      # 复位并抓启动日志
+./tools/mpcli/flash_local.sh flash    # 进 ISP，下载，再复位抓日志
+```
+
+接回 Windows（`main-win-pc`）时用 `tools/mpcli/flash_linux2win.sh` 或 `flash_local.cmd`，
+端口不同可用 `LOG_PORT` / `CTRL_PORT` 覆盖，接线不同可用 `STRAP` / `RESET_LINE` 覆盖。
+
 ## 控件说明
 
 | 控件 | 作用 |
