@@ -31,12 +31,6 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_kws_flags.h"
-#if __has_include("app_media.h")
-#include "app_media.h"
-#define KWS_HAVE_MEDIA 1
-#else
-#define KWS_HAVE_MEDIA 0
-#endif
 #include "audio.h"
 #include "audio_track.h"
 #include "aimodel.h"
@@ -86,7 +80,7 @@ static bool s_audio_ready;
 static bool s_active;
 static bool s_engine_ready;
 static volatile bool s_phone_active;
-static bool s_mic_released;
+static bool s_record_active;
 
 static uint8_t s_read_buf[KWS_READ_BYTES];
 static int16_t s_stage[KWS_SAMPLES_PER_TICK];
@@ -365,7 +359,7 @@ void app_kws_resume(void)
     (void)os_mutex_take(s_lock, 0xFFFFFFFFu);
 
     if (!s_audio_ready || !s_engine_ready || s_active || s_phone_active ||
-        s_mic_released)
+        s_record_active)
     {
         (void)os_mutex_give(s_lock);
         return;
@@ -397,7 +391,7 @@ void app_kws_resume(void)
     (void)os_mutex_give(s_lock);
 }
 
-void app_kws_handle_audio_event(uint32_t event, void *param_ptr, uint16_t len)
+static void kws_audio_cback(T_AUDIO_EVENT event, void *param_ptr, uint16_t len)
 {
     T_AUDIO_EVENT_PARAM *param = param_ptr;
     if (param == NULL || s_track == NULL)
@@ -522,20 +516,26 @@ static void on_phone_state(app_event_id_t id, const void *payload, size_t len,
     }
 }
 
-/* app_media owns the MIC handover so capture users do not call KWS directly. */
-static bool kws_mic_hook(bool release)
+/* The audio manager preempts this track when another stream takes the MIC;
+ * the recording session publishes EVT_RECORD_STARTED/STOPPED around its own
+ * lifetime, which is the real ordering to follow. */
+static void on_record_state(app_event_id_t id, const void *payload,
+                            size_t len, void *user)
 {
-    if (release)
+    (void)payload;
+    (void)len;
+    (void)user;
+
+    if (id == EVT_RECORD_STARTED)
     {
-        s_mic_released = true;
+        s_record_active = true;
         app_kws_suspend();
     }
     else
     {
-        s_mic_released = false;
+        s_record_active = false;
         app_kws_resume();
     }
-    return true;
 }
 
 static void on_audio_ready(app_event_id_t id, const void *payload,
@@ -576,18 +576,12 @@ static int app_kws_init(void)
         APP_PRINT_ERROR0("kws: audio ready subscription failed");
         return -1;
     }
-#if KWS_HAVE_MEDIA
-    if (app_media_subscribe_audio_event(app_kws_handle_audio_event) != 0)
+    if (app_event_subscribe(EVT_RECORD_STARTED, on_record_state, NULL) != 0 ||
+        app_event_subscribe(EVT_RECORD_STOPPED, on_record_state, NULL) != 0)
     {
-        APP_PRINT_ERROR0("kws: audio event subscription failed");
+        APP_PRINT_ERROR0("kws: record state subscription failed");
         return -1;
     }
-    if (app_media_mic_owner_register(kws_mic_hook) != 0)
-    {
-        APP_PRINT_ERROR0("kws: MIC owner registration failed");
-        return -1;
-    }
-#endif
 
     s_inited = true;
     APP_PRINT_INFO0("kws: module ready");
@@ -611,6 +605,14 @@ void app_kws_audio_ready(void)
     s_engine_ready = true;
     s_audio_ready = true;
     (void)os_mutex_give(s_lock);
+
+    if (!audio_mgr_cback_register(kws_audio_cback))
+    {
+        s_engine_ready = false;
+        s_audio_ready = false;
+        APP_PRINT_ERROR0("kws: audio callback registration failed");
+        return;
+    }
 
 #if APP_KWS_USE_SAMPLE_PCM
     APP_PRINT_INFO0("kws: TEST mode: feeding embedded hi_realtek PCM");

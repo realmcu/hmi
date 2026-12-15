@@ -50,7 +50,6 @@ static void on_voice_prompt_request(app_event_id_t id, const void *payload,
 
 #define MEDIA_LATENCY_MS 120
 #define SPEAKER_AMP_PIN P1_1
-#define MEDIA_AUDIO_SUBS_MAX 4
 
 static T_AUDIO_PLUGIN_HANDLE plugin;
 static uint8_t timer_module;
@@ -62,53 +61,7 @@ static bool started;
 static uint8_t volume = 8;
 static unsigned packets;
 static unsigned dropped;
-static app_media_audio_event_cb_t s_audio_subs[MEDIA_AUDIO_SUBS_MAX];
-static app_media_mic_owner_hook_t s_mic_owner;
 static bool s_record_active;
-
-int app_media_subscribe_audio_event(app_media_audio_event_cb_t cb)
-{
-    if (cb == NULL)
-    {
-        return -1;
-    }
-    for (size_t i = 0; i < MEDIA_AUDIO_SUBS_MAX; ++i)
-    {
-        if (s_audio_subs[i] == cb)
-        {
-            return 0;
-        }
-        if (s_audio_subs[i] == NULL)
-        {
-            s_audio_subs[i] = cb;
-            return 0;
-        }
-    }
-    return -1;
-}
-
-int app_media_mic_owner_register(app_media_mic_owner_hook_t hook)
-{
-    if (hook == NULL || s_mic_owner != NULL)
-    {
-        return -1;
-    }
-    s_mic_owner = hook;
-    return 0;
-}
-
-bool app_media_mic_release(void)
-{
-    return (s_mic_owner == NULL) ? true : s_mic_owner(true);
-}
-
-void app_media_mic_acquire(void)
-{
-    if (s_mic_owner != NULL)
-    {
-        (void)s_mic_owner(false);
-    }
-}
 
 static void amp_timer(uint8_t event, uint16_t param)
 {
@@ -314,13 +267,6 @@ static void on_audio(T_AUDIO_EVENT event, void *buf, uint16_t len)
     if (param == NULL)
     {
         return;
-    }
-    for (size_t i = 0; i < MEDIA_AUDIO_SUBS_MAX; ++i)
-    {
-        if (s_audio_subs[i] != NULL)
-        {
-            s_audio_subs[i]((uint32_t)event, param, len);
-        }
     }
     if (event == AUDIO_EVENT_VOICE_PROMPT_STARTED &&
         len >= sizeof(T_AUDIO_EVENT_PARAM_VOICE_PROMPT_STARTED))

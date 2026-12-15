@@ -54,37 +54,15 @@ static uint8_t s_stream_log_count;
 static volatile uint8_t s_pending_stop_reason;
 
 static void app_record_stop_internal(app_record_stop_reason_t reason);
+static void record_audio_cback(T_AUDIO_EVENT event, void *param_ptr, uint16_t len);
 
 #if RECORD_HAVE_MEDIA
-static int record_media_subscribe(app_media_audio_event_cb_t cb)
-{
-    return app_media_subscribe_audio_event(cb);
-}
-
 static bool record_media_track_active(void)
 {
     return app_media_track_active();
 }
-
-static void record_media_mic_acquire(void)
-{
-    app_media_mic_acquire();
-}
-
-static void record_media_mic_release(void)
-{
-    (void)app_media_mic_release();
-}
 #else
-static int record_media_subscribe(void (*cb)(uint32_t, void *, uint16_t))
-{
-    (void)cb;
-    return 0;
-}
-
 static bool record_media_track_active(void) { return false; }
-static void record_media_mic_acquire(void) { }
-static void record_media_mic_release(void) { }
 #endif
 
 static void put_u16(uint8_t *out, uint16_t value)
@@ -280,11 +258,6 @@ int app_record_init(void)
         APP_PRINT_ERROR0("record: event subscription failed");
         return -1;
     }
-    if (record_media_subscribe(app_record_handle_audio_event) != 0)
-    {
-        APP_PRINT_ERROR0("record: audio event subscription failed");
-        return -1;
-    }
     s_record_initialized = true;
     APP_PRINT_INFO0("record: events registered");
     return 0;
@@ -297,11 +270,16 @@ void app_record_audio_ready(void)
         APP_PRINT_ERROR0("record: audio ready before event registration");
         return;
     }
+    if (!audio_mgr_cback_register(record_audio_cback))
+    {
+        APP_PRINT_ERROR0("record: audio callback registration failed");
+        return;
+    }
     s_audio_ready = true;
     APP_PRINT_INFO0("record: audio ready");
 }
 
-void app_record_handle_audio_event(uint32_t event, void *param_ptr, uint16_t len)
+static void record_audio_cback(T_AUDIO_EVENT event, void *param_ptr, uint16_t len)
 {
     T_AUDIO_EVENT_PARAM *param = param_ptr;
     if (s_record_track == NULL || param == NULL)
@@ -373,14 +351,10 @@ bool app_record_start(void)
         return false;
     }
 
-    /* The always-on KWS track owns the MIC; hand it over first. */
-    record_media_mic_release();
-
     k_mutex_lock(&s_record_lock, K_FOREVER);
     if (s_record_track != NULL || record_media_track_active())
     {
         k_mutex_unlock(&s_record_lock);
-        record_media_mic_acquire();
         return false;
     }
 
@@ -403,7 +377,6 @@ bool app_record_start(void)
     if (s_record_read_buf == NULL)
     {
         k_mutex_unlock(&s_record_lock);
-        record_media_mic_acquire();
         return false;
     }
 
@@ -415,7 +388,6 @@ bool app_record_start(void)
         gui_free(s_record_read_buf);
         s_record_read_buf = NULL;
         k_mutex_unlock(&s_record_lock);
-        record_media_mic_acquire();
         return false;
     }
 
@@ -429,7 +401,6 @@ bool app_record_start(void)
         s_record_read_buf = NULL;
         k_mutex_unlock(&s_record_lock);
         audio_track_release(handle);
-        record_media_mic_acquire();
         return false;
     }
 
@@ -469,7 +440,6 @@ static void app_record_stop_internal(app_record_stop_reason_t reason)
         (void)record_notify_stopped((uint8_t)reason);
         const uint8_t stopped = (uint8_t)reason;
         (void)app_event_publish(EVT_RECORD_STOPPED, &stopped, sizeof(stopped));
-        record_media_mic_acquire();
     }
 }
 

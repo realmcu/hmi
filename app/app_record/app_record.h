@@ -30,9 +30,6 @@ int app_record_init(void);
 /* Marks the audio subsystem ready; called after audio_mgr_init succeeds. */
 void app_record_audio_ready(void);
 
-/* Forward all audio manager events here. Non-recording events are ignored. */
-void app_record_handle_audio_event(uint32_t event, void *param, uint16_t len);
-
 bool app_record_start(void);
 void app_record_stop(void);
 bool app_record_is_active(void);

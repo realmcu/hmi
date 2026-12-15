@@ -14,10 +14,8 @@ extern const app_module_t app_kws_module;
 /* Brought up once audio_mgr_init() succeeds; starts the MIC track. */
 void app_kws_audio_ready(void);
 
-/* Audio manager events; non-KWS events are ignored. */
-void app_kws_handle_audio_event(uint32_t event, void *param, uint16_t len);
-
-/* Release / re-acquire the MIC track when another consumer needs it. */
+/* Pause / resume the MIC track. Called when a call or a recording owns the
+ * MIC, and when that consumer finishes. */
 void app_kws_suspend(void);
 void app_kws_resume(void);
 
