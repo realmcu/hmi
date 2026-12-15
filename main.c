@@ -8,6 +8,7 @@
 #include "os_sched.h"
 #include "otp.h"
 #include "otp_config.h"
+#include "version.h"
 
 #include "app_core.h"
 
@@ -32,7 +33,7 @@ int main(void)
 {
     log_uart_retarget();
 
-    DBG_DIRECT("wristband: boot");
+    DBG_DIRECT("wristband: boot fw %s", VERSION_BUILD_STR);
 
     int boot_rc = app_core_boot();
     g_boot_rc = (unsigned int)boot_rc;

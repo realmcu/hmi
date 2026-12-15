@@ -7,6 +7,7 @@
 target_sources(wristband_app PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/app_bt_task.c
     ${CMAKE_CURRENT_SOURCE_DIR}/app_ble_ctrl.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/app_ota.c
     ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/app_ble_gap_cb.c
     ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/app_ble_gap_init.c
     ${CMAKE_CURRENT_SOURCE_DIR}/app_ble/app_ble_gap_msg.c

@@ -17,6 +17,13 @@
 #include "app_ble_gap_msg.h"
 #include "app_ble_ctrl.h"
 #include "app_bt_task.h"
+#include "app_ota.h"
+#include "dfu_application.h"
+#include "dfu_flash.h"
+#include "dfu_service.h"
+
+/* Defined in the SDK's dfu_application.c, but not exported by its header. */
+extern void dfu_peripheral_handle_gap_msg(T_IO_MSG *p_gap_msg);
 
 #define APP_BLE_ADV_RESTART_DELAY_MS    400u
 
@@ -96,6 +103,12 @@ static void app_bt_handle_conn_state(const T_GAP_CONN_STATE_CHANGE *state)
     {
         app_ble_ctrl_set_connection(state->conn_id, false);
         s_adv_state = GAP_ADV_STATE_IDLE;
+        if (app_ota_take_switch_request())
+        {
+            /* The phone asked for the dedicated OTA mode; reset with the AON
+             * flag set so the SDK's dfu_main() advertises the DFU service. */
+            dfu_switch_to_ota_mode();
+        }
         app_ble_gap_start_adv();
     }
     else if (state->new_state == GAP_CONN_STATE_CONNECTED)
@@ -109,6 +122,12 @@ void app_bt_handle_bt_io_msg(T_IO_MSG io_msg)
     if ((io_msg.type == IO_MSG_TYPE_OTHERS) && (io_msg.subtype == APP_BT_MSG_HMI_TX))
     {
         app_ble_ctrl_tx_pump();
+        return;
+    }
+
+    if (io_msg.type == IO_MSG_TYPE_DFU_VALID_FW)
+    {
+        dfu_service_handle_valid_fw((uint8_t)io_msg.u.param);
         return;
     }
 
@@ -131,6 +150,13 @@ void app_bt_handle_bt_io_msg(T_IO_MSG io_msg)
         {
             T_GAP_CONN_STATE_CHANGE state;
             memcpy(&state, &io_msg.u.param, sizeof(state));
+            /* The SDK DFU state machine owns the reboot/bank-switch step once
+             * an OTA procedure has started.  In normal operation the handler
+             * is skipped so an ordinary disconnect only resumes advertising. */
+            if (is_ota_procedure)
+            {
+                dfu_peripheral_handle_gap_msg(&io_msg);
+            }
             app_bt_handle_conn_state(&state);
         }
         break;

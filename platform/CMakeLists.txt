@@ -8,6 +8,7 @@ add_library(wristband_platform STATIC
     ${WRISTBAND_SDK_ROOT}/src/dfu/dfu_task.c
     ${WRISTBAND_SDK_ROOT}/src/platform/dfu_flash.c
     ${WRISTBAND_SDK_ROOT}/src/ble/profile/server/dfu_service.c
+    ${WRISTBAND_SDK_ROOT}/src/ble/profile/server/ota_service.c
 )
 
 target_include_directories(wristband_platform PUBLIC

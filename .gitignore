@@ -1,4 +1,5 @@
 build/
+ota_test/
 tools/log/log-tool/DebugAnalyzer.log
 tools/log/log-tool/DataFile/
 __pycache__/
