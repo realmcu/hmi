@@ -25,6 +25,9 @@
 
 extern const struct fal_flash_dev rtk_onchip_flash;
 
+/* FAL_PRINTF backend, see fal_log_rtk.c (SDK trace port instead of printf). */
+int fal_rtk_printf(const char *fmt, ...);
+
 #define FAL_FLASH_DEV_TABLE \
     {                       \
         &rtk_onchip_flash,  \

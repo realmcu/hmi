@@ -2,6 +2,7 @@
 #define _APP_OTA_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "app_msg.h"
 #include "profile_server.h"
@@ -16,6 +17,10 @@ bool app_ota_init(void);
 /* True once the OTA-service FFD1=1 command asked for the dedicated OTA mode. */
 bool app_ota_switch_requested(void);
 bool app_ota_take_switch_request(void);
+
+/* True once the in-app (silent) DFU procedure asked to activate the image.
+ * The link is already dropped; the caller resets into the new image. */
+bool app_ota_take_active_reset_request(uint8_t *mode);
 
 /* Profile callback installed through dfu_add_service(). */
 T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data);

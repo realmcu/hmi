@@ -1,17 +1,19 @@
 /*
  * app_ota.c
  *
- * Normal OTA/DFU service of the RTL8762D SDK, registered next to the HMI
- * service instead of starting a second Bluetooth stack. The SDK DFU service
- * owns the flash writes; this file only provides the application callback and
- * routes the two things the DFU task would normally do back into the BT task:
- * restarting the transfer timers and validating the received image.
+ * OTA/DFU services of the RTL8762D SDK, registered next to the HMI service
+ * instead of starting a second Bluetooth stack. Both upgrade modes share the
+ * same firmware:
+ *   - normal OTA: the phone writes FFD1=1 on the OTA service, the link drops
+ *     and the SDK re-enters the dedicated OTA mode (dfu_main);
+ *   - silent OTA: the phone stays connected and runs the DFU procedure
+ *     against the DFU service exposed by this application, so the app keeps
+ *     running until the received image is activated.
  */
 #include <stdint.h>
 
 #include <gap_conn_le.h>
 #include <gap_le.h>
-#include <os_timer.h>
 #include <trace.h>
 
 #include "app_bt_task.h"
@@ -28,36 +30,11 @@
 
 APP_LOG_MODULE_REGISTER(app_ota);
 
-/* Defined in the SDK's dfu_main.c; there it is called by the dedicated OTA
- * boot path.  The application path calls it when the first image starts so the
- * normal application is not left with the watchdog disabled. */
-extern void dfu_init(void);
-
 static T_SERVER_ID s_ota_service_id = 0xFF;
 static T_SERVER_ID s_ota_info_service_id = 0xFF;
-static bool s_ota_prepared;
 static volatile bool s_switch_to_ota;
-
-static void app_ota_prepare_transfer(void)
-{
-    if (!s_ota_prepared)
-    {
-        dfu_init();
-        s_ota_prepared = true;
-    }
-
-    uint32_t total_period = timeout_value_total *
-                            ((g_dfu_para.ctrl_header.payload_len + IMG_HEADER_SIZE) / 102400 + 1);
-    uint32_t transfer_period = timeout_value_image_transfer *
-                               ((g_dfu_para.ctrl_header.payload_len + IMG_HEADER_SIZE) / 102400 + 1);
-
-    os_timer_restart(&total_timer_handle, total_period);
-    os_timer_restart(&image_transfer_timer_handle, transfer_period);
-    APP_LOGI("OTA start: image 0x%04x, payload %lu, total timeout %lu ms",
-             (unsigned)g_dfu_para.ctrl_header.image_id,
-             (unsigned long)g_dfu_para.ctrl_header.payload_len,
-             (unsigned long)total_period);
-}
+static volatile bool s_active_reset;
+static volatile uint8_t s_active_reset_mode;
 
 T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data)
 {
@@ -110,21 +87,38 @@ T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data)
         {
         case DFU_WRITE_ATTR_EXIT:
             if (p_dfu->msg_data.write.write_attrib_index == INDEX_DFU_CONTROL_POINT_CHAR_VALUE &&
-                p_dfu->msg_data.write.length > 0 &&
-                p_dfu->msg_data.write.p_value[0] == DFU_OPCODE_VALID_FW)
+                p_dfu->msg_data.write.length > 0)
             {
-                T_IO_MSG msg = {0};
-                msg.type = IO_MSG_TYPE_DFU_VALID_FW;
-                msg.u.param = p_dfu->conn_id;
-                if (!app_bt_send_msg_to_bt_task(&msg))
+                const uint8_t control_point_opcode = p_dfu->msg_data.write.p_value[0];
+                if (control_point_opcode == DFU_OPCODE_VALID_FW)
                 {
-                    APP_LOGE("OTA valid-fw message queue failed");
+                    T_IO_MSG msg = {0};
+                    msg.type = IO_MSG_TYPE_DFU_VALID_FW;
+                    msg.u.param = p_dfu->conn_id;
+                    if (!app_bt_send_msg_to_bt_task(&msg))
+                    {
+                        APP_LOGE("OTA valid-fw message queue failed");
+                    }
+                }
+                else if (control_point_opcode == DFU_OPCODE_ACTIVE_IMAGE_RESET)
+                {
+                    /* The DFU service already marked the received image ready
+                     * and unlocked the flash.  Drop the link first, then reset
+                     * into the new image from the GAP disconnect path. */
+                    s_active_reset_mode = (p_dfu->msg_data.write.length >= 2)
+                                          ? p_dfu->msg_data.write.p_value[1] : 0u;
+                    s_active_reset = true;
+                    APP_LOGI("OTA active image reset (mode %u)",
+                             (unsigned)s_active_reset_mode);
+                    le_disconnect(0);
                 }
             }
             break;
 
         case DFU_WRITE_START:
-            app_ota_prepare_transfer();
+            APP_LOGI("OTA start: image 0x%04x, payload %lu",
+                     (unsigned)g_dfu_para.ctrl_header.image_id,
+                     (unsigned long)g_dfu_para.ctrl_header.payload_len);
             break;
 
         case DFU_WRITE_END:
@@ -152,13 +146,6 @@ T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data)
 
 bool app_ota_init(void)
 {
-    /* Create the SDK's transfer timers, but keep the wait-for-connection and
-     * total timers stopped: this application is not in dedicated OTA mode, so
-     * the 60 s connection timer must not reset a normally running watch. */
-    dfu_timer_init();
-    os_timer_stop(&total_timer_handle);
-    os_timer_stop(&wait4_conn_timer_handle);
-
     s_ota_service_id = dfu_add_service((void *)app_ota_profile_callback);
     if (s_ota_service_id == 0xFF)
     {
@@ -188,6 +175,20 @@ bool app_ota_take_switch_request(void)
     bool requested = s_switch_to_ota;
     s_switch_to_ota = false;
     return requested;
+}
+
+bool app_ota_take_active_reset_request(uint8_t *mode)
+{
+    if (!s_active_reset)
+    {
+        return false;
+    }
+    s_active_reset = false;
+    if (mode != NULL)
+    {
+        *mode = s_active_reset_mode;
+    }
+    return true;
 }
 
 /*

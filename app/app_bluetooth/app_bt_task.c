@@ -82,7 +82,15 @@ bool app_bt_send_msg_to_bt_task(T_IO_MSG *p_msg)
     {
         return false;
     }
-    return os_msg_send(io_queue_handle, p_msg, 0u);
+    if (!os_msg_send(io_queue_handle, p_msg, 0u))
+    {
+        return false;
+    }
+
+    /* The BT task blocks on evt_queue_handle and only drains the IO queue
+     * after an EVENT_IO_TO_APP wake-up, so post one as well. */
+    uint8_t event = EVENT_IO_TO_APP;
+    return os_msg_send(evt_queue_handle, &event, 0u);
 }
 
 bool app_bt_notify_hmi_tx(void)
@@ -92,13 +100,7 @@ bool app_bt_notify_hmi_tx(void)
     msg.subtype = APP_BT_MSG_HMI_TX;
     msg.u.param = 0u;
 
-    if (!app_bt_send_msg_to_bt_task(&msg))
-    {
-        return false;
-    }
-
-    uint8_t event = EVENT_IO_TO_APP;
-    return os_msg_send(evt_queue_handle, &event, 0u);
+    return app_bt_send_msg_to_bt_task(&msg);
 }
 
 static int app_bt_task_init(void)

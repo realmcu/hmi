@@ -107,6 +107,7 @@ if(EXISTS "${WRISTBAND_FLASHDB_DIR}/src/fdb.c")
         ${WRISTBAND_FLASHDB_DIR}/port/fal/src/fal_flash.c
         ${WRISTBAND_FLASHDB_DIR}/port/fal/src/fal_partition.c
         ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb/fal_flash_rtk_port.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb/fal_log_rtk.c
         ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb/flashdb_registry.c
     )
     target_include_directories(flashdb PUBLIC
@@ -119,6 +120,7 @@ if(EXISTS "${WRISTBAND_FLASHDB_DIR}/src/fdb.c")
         ${WRISTBAND_SDK_ROOT}/inc/app
         ${WRISTBAND_SDK_ROOT}/src/dfu
     )
+    target_compile_definitions(flashdb PRIVATE FAL_PRINTF=fal_rtk_printf)
     target_compile_options(flashdb PRIVATE ${WRISTBAND_COMPILE_OPTIONS})
 else()
     message(STATUS "FlashDB: not found in ${WRISTBAND_FLASHDB_DIR}")

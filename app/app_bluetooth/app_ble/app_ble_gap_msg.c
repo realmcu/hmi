@@ -103,11 +103,31 @@ static void app_bt_handle_conn_state(const T_GAP_CONN_STATE_CHANGE *state)
     {
         app_ble_ctrl_set_connection(state->conn_id, false);
         s_adv_state = GAP_ADV_STATE_IDLE;
+
+        uint8_t reset_mode = 0u;
+        if (app_ota_take_active_reset_request(&reset_mode))
+        {
+            /* Silent OTA completed: the image in the temp bank is marked
+             * ready.  Reset so the bootloader copies it into the active bank
+             * (mode 1 asks for the dedicated OTA mode instead, used when the
+             * temp bank could not hold every image at once). */
+            if (reset_mode != 0u)
+            {
+                dfu_switch_to_ota_mode();
+            }
+            else
+            {
+                dfu_fw_reboot(true);
+            }
+            return;
+        }
+
         if (app_ota_take_switch_request())
         {
             /* The phone asked for the dedicated OTA mode; reset with the AON
              * flag set so the SDK's dfu_main() advertises the DFU service. */
             dfu_switch_to_ota_mode();
+            return;
         }
         app_ble_gap_start_adv();
     }
@@ -150,14 +170,19 @@ void app_bt_handle_bt_io_msg(T_IO_MSG io_msg)
         {
             T_GAP_CONN_STATE_CHANGE state;
             memcpy(&state, &io_msg.u.param, sizeof(state));
-            /* The SDK DFU state machine owns the reboot/bank-switch step once
-             * an OTA procedure has started.  In normal operation the handler
-             * is skipped so an ordinary disconnect only resumes advertising. */
+            app_bt_handle_conn_state(&state);
+        }
+        break;
+
+    case GAP_MSG_LE_CONN_PARAM_UPDATE:
+        {
+            /* During silent OTA the DFU service asks for new connection
+             * parameters and waits for the SDK to report the result back to
+             * the phone. */
             if (is_ota_procedure)
             {
                 dfu_peripheral_handle_gap_msg(&io_msg);
             }
-            app_bt_handle_conn_state(&state);
         }
         break;
 
