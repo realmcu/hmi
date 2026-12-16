@@ -4,11 +4,11 @@
  * This is a placeholder driver, intended to provide a copy-and-adapt
  * skeleton for "adding the Nth gsensor" in the future. By default it is [not compiled] — Kconfig
  *   CONFIG_POSIX_PORT_GSENSOR_BMA253=y
- * to be compiled in. Reference implementation: posix_port_sc7a20.c.
+ * to be compiled in. Reference implementation: sc7a20.c.
  *
  * ---- Structure is exactly symmetric with sc7a20 ----
  *   POSIX_INIT_DEVICE_EXPORT registers /dev/bma253 —— the chip model path
- *   mounted as /dev/gsensor0 via the board selection in posix_port_gsensor.c
+ *   mounted as /dev/gsensor0 via the board selection in board_gsensor.c
  *
  * ---- Hardware facts (summary of the Bosch BMA253 datasheet) ----
  *   I2C address: SDO to GND -> 0x18; SDO to VDDIO -> 0x19 (coincidentally the same as SC7A20)
@@ -24,7 +24,7 @@
  *   [ ] Confirm the I2C bus is i2c0 or i2c1 (gsensors are all on i2c0 in the current project)
  *   [ ] Finish implementing the TODO sections below; fill the range/ODR conversion tables from the datasheet
  *   [ ] Enable CONFIG_POSIX_PORT_GSENSOR_BMA253 in Kconfig
- *   [ ] Enable CONFIG_BOARD_GSENSOR_BMA253 in Kconfig (so posix_port_gsensor.c mounts it)
+ *   [ ] Enable CONFIG_BOARD_GSENSOR_BMA253 in Kconfig (so board_gsensor.c mounts it)
  *   [ ] Run `posix_gsensor poll /dev/bma253` for a direct check before switching the alias
  * ================================================================ */
 
@@ -136,7 +136,7 @@ static bma253_drv_t s_bma253_0 =
 /* ---------- auto-registration ----------
  *
  * The registered path is the chip model /dev/bma253. The application layer sees
- * /dev/gsensor0 via the board selection in posix_port_gsensor.c and is unaware of model changes.
+ * /dev/gsensor0 via the board selection in board_gsensor.c and is unaware of model changes.
  */
 static int bma253_init(void)
 {

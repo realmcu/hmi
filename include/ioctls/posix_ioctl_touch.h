@@ -46,7 +46,7 @@ typedef struct
 /* ================================================================
  * Touch binding API —— makes "apps only open /dev/touch0" possible
  *
- * Chip drivers .c (e.g. posix_port_cst816d.c / posix_port_chsc6417.c) register
+ * Chip drivers .c (e.g. devices/cst816d.c / devices/chsc6417.c) register
  * /dev/cst816d and /dev/chsc6417 themselves via POSIX_INIT_DEVICE_EXPORT -- these
  * paths are always visible, convenient for debugging and direct access.
  *

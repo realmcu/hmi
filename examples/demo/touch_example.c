@@ -2,7 +2,7 @@
  * Touch usage example
  *
  * The app only opens /dev/touch0 and does not care which chip is underneath -- the board-level
- * posix_port_touch.c already performed the binding at startup.
+ * devices/board_touch.c already performed the binding at startup.
  *
  * posix_read(/dev/touch0) semantics (facing the posix touch abstraction, chip-independent):
  *   ret > 0, point_count > 0             → touch frame, data.points[0] valid

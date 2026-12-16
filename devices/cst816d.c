@@ -1,7 +1,7 @@
 /* ================================================================
  * Touch driver POSIX port —— CST816D (Hynitron)
  *
- * Coexists with posix_port_chsc6417.c; both files are compiled in by the CMake glob,
+ * Coexists with chsc6417.c; both files are compiled in by the CMake glob,
  * registering /dev/chsc6417 and /dev/cst816d respectively, so the upper layer opens whichever it needs.
  *
  * Reference implementations:

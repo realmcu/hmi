@@ -1,7 +1,7 @@
 /* ================================================================
  * Gsensor layer: current board selection (decides which chip /dev/gsensor0 maps to)
  *
- * Exactly symmetric with posix_port_touch.c; does two things:
+ * Exactly symmetric with board_touch.c; does two things:
  *
  *  1. Provides posix_gsensor_bind / unbind —— typed thin wrappers forwarding to
  *     the framework's generic posix_device_bind_alias (see core/posix_device.c).
@@ -10,10 +10,10 @@
  *     /dev/gsensor0. Upper-layer apps only open /dev/gsensor0 and do not care which chip is beneath;
  *     for debugging you can still open the chip model path directly (currently /dev/sc7a20).
  *
- * The chip's own driver is posix_port_sc7a20.c in the same directory, registering /dev/sc7a20.
+ * The chip's own driver is sc7a20.c in the same directory, registering /dev/sc7a20.
  *
  * Changing boards/chips only touches this file's #if branches (or adds a Kconfig option). To add a model later:
- *   1) Add e.g. posix_port_bma253.c; POSIX_INIT_DEVICE_EXPORT registers
+ *   1) Add e.g. bma253.c; POSIX_INIT_DEVICE_EXPORT registers
  *      /dev/bma253
  *   2) Add an #elif branch in this file
  * Existing chip driver .c files and the posix framework stay untouched.

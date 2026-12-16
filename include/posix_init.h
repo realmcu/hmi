@@ -38,7 +38,8 @@
  *  - The '$' in section names is a plain MSVC/IAR-style char; GNU ld does not
  *    sort by 0/1/2 automatically, so init0/init1/init1_5/init2 must be listed
  *    explicitly as above; wildcard KEEP(*(.posix$init*)) loses priority (order not guaranteed).
- *  - Reference implementation: examples/port/posix_init_zephyr.ld.
+ *  - Reference implementation: posix_init_zephyr.ld in the integrating project's port
+ *    (e.g. applications/port/posix/posix_init_zephyr.ld).
  * ================================================================ */
 
 #include <stdint.h>

@@ -17,9 +17,9 @@
  *   posix_gsensor_config_t.use_irq = 0  -> polling: posix_read non-blocking
  *   posix_gsensor_config_t.use_irq = 1  -> interrupt: DRDY rising edge wakes posix_read
  *
- * !!! Current implementation status (this project links custom-rtos port) !!!
+ * !!! Current implementation status (this project links the port_template port) !!!
  *   posix_port_i2c.c      - RTL876x native I2C API implementation (actual SC7A20)
- *   posix_port_sc7a20.c   - full logic (SC7A20 complete registers + IRQ blocking read)
+ *   devices/sc7a20.c      - full logic (SC7A20 complete registers + IRQ blocking read)
  *   posix_port_gpio.c     - still a stub. So with use_irq=1, SET_IRQ returns OK,
  *                           but DRDY interrupt never fires, posix_read always times out.
  *                           To use IRQ mode, implement GPIO port first (Zephyr GPIO

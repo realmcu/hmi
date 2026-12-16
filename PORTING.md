@@ -88,14 +88,14 @@ Estimated minimum porting effort:
 
 **Total: about 490 lines of C code.**
 
-See `examples/port/custom-rtos/posix_port_*.c` for concrete implementation templates.
+See `examples/port_template/posix_port_*.c` for concrete implementation templates.
 
 ### Step 3: Driver registration (automatic)
 
 Each driver registers itself automatically via `POSIX_INIT_DEVICE_EXPORT`; no manual call is needed in the port layer:
 
 ```c
-// end of examples/port/custom-rtos/posix_port_uart.c
+// end of examples/port_template/posix_port_uart.c
 static int uart_init(void)
 {
     return posix_device_register_group("/dev/uart%d", 2, &g_uart_ops, privs);
@@ -237,7 +237,7 @@ Yes. `posix_device_register("/dev/uart0", ...)` is just a string and does not af
    POSIX_INIT_DEVICE_EXPORT(lcd_init);
 ```
 
-📝 Reference template: any driver file under `examples/port/custom-rtos/` (e.g. `posix_port_uart.c`)
+📝 Reference template: any driver file under `examples/port_template/` (e.g. `posix_port_uart.c`)
 No line of the core framework changes, no line of the port init changes, and the linker collects it automatically.
 
 ### Q: What if I later switch to real Linux?

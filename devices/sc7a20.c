@@ -1,5 +1,5 @@
 /* ================================================================
- * G-sensor POSIX port (custom-rtos template)
+ * G-sensor POSIX port (port_template)
  *
  * Reference chip: SC7A20 / SC7A20H (register-compatible with LIS2DH/LIS3DH)
  *
@@ -455,7 +455,7 @@ static gsensor_drv_t s_gsensor0 =
 /* ---------- auto-registration ----------
  *
  * The registered path is the chip model /dev/sc7a20, convenient for direct debugging; what the app sees as the
- * "current board gsensor" is mounted as /dev/gsensor0 by posix_port_gsensor.c via posix_gsensor_bind().
+ * "current board gsensor" is mounted as /dev/gsensor0 by board_gsensor.c via posix_gsensor_bind().
  * Future BMA/LIS3DH drivers each register their own model path, and the
  * board selection just switches to one of them.
  */

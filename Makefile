@@ -17,7 +17,7 @@ SIZE     := $(CROSS_COMPILE)size
 # ---------- Directories ----------
 ROOT_DIR    := .
 CORE_DIR    := $(ROOT_DIR)/core
-PORT_DIR    := $(ROOT_DIR)/port/custom-rtos
+PORT_DIR    := $(ROOT_DIR)/examples/port_template
 EXAMPLES_DIR := $(ROOT_DIR)/examples
 
 # ---------- Compile options ----------

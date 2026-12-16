@@ -55,6 +55,7 @@ posix-io-abstraction/
 │   ├── posix_device.h                    ← Core interface + driver ops
 │   ├── posix_ioctl.h                     ← ioctl encoding macros
 │   ├── posix_init.h                      ← Auto-registration macro mechanism
+│   ├── posix_port.h                      ← OS primitives contract (lock / in_isr / delay / cycle)
 │   └── ioctls/
 │       ├── posix_ioctl_uart.h            ← UART config structs + cmd
 │       ├── posix_ioctl_spi.h
@@ -68,40 +69,27 @@ posix-io-abstraction/
 ├── core/
 │   ├── posix_device.c                    ← Core implementation (do not modify)
 │   └── posix_init.c                      ← auto_init traversal implementation
+├── devices/                              ← External chip drivers + board selection
+│   ├── sc7a20.c                          ← SC7A20 G-sensor driver (/dev/sc7a20)
+│   ├── bma253.c                          ← BMA253 G-sensor driver (/dev/bma253)
+│   ├── cst816d.c                         ← CST816D touch driver (/dev/cst816d)
+│   ├── chsc6417.c                        ← CHSC6417 touch driver (/dev/chsc6417)
+│   ├── hrm_vc30x.c                       ← VC30x HRM driver (/dev/hrm0)
+│   ├── board_touch.c                     ← Board selection: /dev/touch0 -> chip
+│   └── board_gsensor.c                   ← Board selection: /dev/gsensor0 -> chip
 └── examples/
     ├── demo/                             ← Application-layer usage examples
-    │   ├── 01_uart_example.c             ← UART send/receive + interrupt callback
-    │   ├── 02_gpio_example.c             ← GPIO pin-level fd
-    │   ├── 03_spi_example.c              ← SPI full-duplex transfer
-    │   ├── 04_pwm_example.c              ← PWM servo control
-    │   ├── 05_adc_example.c              ← ADC single/continuous sampling
-    │   ├── 06_sdio_example.c             ← SDIO block read/write
-    │   ├── 07_lcd_example.c              ← LCD screen refresh
-    │   ├── 08_touch_example.c            ← Touch point reading
-    │   ├── 09_gsensor_example.c          ← G-sensor three-axis acceleration
-    └── port/                             ← Platform port implementations
-        ├── posix_init_zephyr.ld          ← Zephyr linker script reference
-        ├── custom-rtos/                  ← Porting template (new RTOSes should follow this directory)
-        │   ├── posix_port.h
-        │   ├── posix_port_init.c         ← Lock + ISR detection
-        │   ├── posix_port_uart.c
-        │   ├── posix_port_gpio.c
-        │   ├── posix_port_spi.c
-        │   ├── posix_port_pwm.c
-        │   ├── posix_port_adc.c
-        │   ├── posix_port_sdio.c
-        │   ├── posix_port_lcd.c
-        │   ├── posix_port_touch.c
-        │   └── posix_port_gsensor.c
-        └── zephyr-rtk/                   ← RTK8773G + Zephyr implementation
-            ├── posix_port.h
-            ├── posix_port_init.c
-            ├── posix_port_uart.c
-            ├── posix_port_gpio.c
-            ├── posix_port_spi.c
-            ├── posix_port_lcd.c
-            ├── posix_port_touch.c
-            └── posix_port_gsensor.c
+    │   ├── adc_example.c
+    │   ├── gpio_example.c
+    │   ├── gsensor_example.c
+    │   ├── i2c_example.c
+    │   ├── lcd_example.c
+    │   ├── pwm_example.c
+    │   ├── rtc_example.c
+    │   ├── spi_example.c
+    │   ├── touch_example.c
+    │   └── uart_example.c
+    └── port_template/                    ← Porting template (on-chip peripherals + OS)
 ```
 
 ## Quick Start
@@ -112,7 +100,8 @@ posix-io-abstraction/
 # Makefile example
 INCDIRS += posix-io-abstraction/include
 SRCDIRS += posix-io-abstraction/core
-SRCDIRS += posix-io-abstraction/port/custom-rtos    # replace with your platform directory
+SRCDIRS += posix-io-abstraction/devices
+SRCDIRS += posix-io-abstraction/examples/port_template    # replace with your platform port
 ```
 
 ### 2. Port it to your RTOS (about 360 lines of C code)
@@ -176,7 +165,7 @@ Adding any new device type takes only 4 steps:
 The core framework (include/*, core/*) and the port layer need no changes at all.
 ```
 
-📝 Reference template: any driver file under `examples/port/custom-rtos/` (e.g. `posix_port_uart.c`)
+📝 Reference template: any driver file under `examples/port_template/` (e.g. `posix_port_uart.c`)
 
 ## Thread Safety
 

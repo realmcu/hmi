@@ -1,7 +1,7 @@
 /* ================================================================
  * Touch driver POSIX port —— CHSC6417 (Chipsemi)
  *
- * Coexists with posix_port_cst816d.c; both files are compiled in by the CMake glob,
+ * Coexists with cst816d.c; both files are compiled in by the CMake glob,
  * registering /dev/chsc6417 and /dev/cst816d respectively, so the upper layer opens whichever it needs.
  *
  * All hardware access goes through upstream posix framework devices:
