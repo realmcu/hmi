@@ -121,3 +121,5 @@ const app_module_t app_bluetooth_module =
     .name = "bluetooth",
     .init = app_bt_task_init,
 };
+
+APP_MODULE_REGISTER(app_bluetooth_module, 110);

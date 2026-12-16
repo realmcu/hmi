@@ -1,6 +1,8 @@
 #ifndef __APP_MODULE_H__
 #define __APP_MODULE_H__
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -9,11 +11,11 @@ extern "C" {
  * @brief   App layer module contract.
  *
  * Every app-layer sub-module (health / ble / media / ...) defines one
- * @c const @c app_module_t and lists it in @c app_modules.c . During
- * bring-up @c app_core walks the list once and calls @c init on every
- * module in list order. That's it — modules do all their setup in
- * @c init , including subscribing to events and (rarely) launching any
- * private worker task.
+ * @c const @c app_module_t and registers it with @c APP_MODULE_REGISTER().
+ * The linker collects every registration into the @c app_module_reg
+ * iterable section; @c app_core walks it once, orders the modules by
+ * priority and calls each @c init . There is no central module list, so
+ * removing a module directory removes its registration automatically.
  *
  * Threading model
  * ---------------
@@ -47,6 +49,26 @@ typedef struct app_module
     const char *name;              /* short identifier, e.g. "health" */
     int (*init)(void);
 } app_module_t;
+
+/* Registration record placed in the .app_modules.init section. */
+typedef struct app_module_reg
+{
+    const app_module_t *module;
+    uint8_t prio;                  /* bring-up order, ascending */
+} app_module_reg_t;
+
+/**
+ * @brief  Register a module for bring-up.
+ *
+ * @param mod       module descriptor symbol, e.g. @c app_health_module
+ * @param priority  bring-up order, lower runs first
+ */
+#define APP_MODULE_REGISTER(mod, priority)                                      \
+    const app_module_reg_t __app_module_reg_##mod                               \
+        __attribute__((used, aligned(4), section(".app_modules.init"))) =       \
+    {                                                                           \
+        &(mod), (priority)                                                      \
+    }
 
 #ifdef __cplusplus
 }

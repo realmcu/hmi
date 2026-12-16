@@ -82,6 +82,15 @@ SECTIONS
         *(.ARM.exidx)
     }AT > APP_FLASH
 
+    APP_MODULES_INIT :
+    {
+        . = ALIGN(4);
+        _app_module_reg_list_start = .;
+        KEEP(*(.app_modules.init))
+        _app_module_reg_list_end = .;
+        . = ALIGN(4);
+    }AT > APP_FLASH
+
     RAM_VECTOR_TABLE 0x00200000: 
     {
         __ram_vector_table_start__ = .;

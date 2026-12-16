@@ -227,7 +227,12 @@ set(SDK_BIN "${WRISTBAND_SDK_ROOT}/bin")
 
 target_link_libraries(app PRIVATE
     wristband_platform
+    # APP_MODULE_REGISTER() records live in libwristband_app.a. Pull the
+    # whole archive so unreferenced module objects keep their registration
+    # records, matching the watch project's single-target app build.
+    -Wl,--whole-archive
     wristband_app
+    -Wl,--no-whole-archive
     wristband_main
     # Pulled after the libraries so the first section of FLASH_TEXT still comes
     # from system_rtl876x.c (user_boot_fw_selection), as in the official images.
