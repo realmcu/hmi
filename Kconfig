@@ -49,12 +49,17 @@ config RTK_LOG_BACKEND
 	  back to the default console path.
 
 config DASHBOARD_DEBUG_OVERLAY
-	bool "Show the FPS / RAM debug badge on the dashboard"
+	bool "Show the FPS / CPU / RAM debug badge on the dashboard"
 	default n
+	select THREAD_RUNTIME_STATS
+	select THREAD_MONITOR
+	select THREAD_STACK_INFO
+	select INIT_STACKS
 	help
 	  Overlay a translucent grey badge at the top centre of the screen showing
-	  FPS, widget count, RAM and low RAM, in the same spirit as the watch demo
-	  (example/application/screen_410_502: fps_create()).
+	  FPS, CPU usage, widget count, RAM and low RAM, in the same spirit as the
+	  watch demo (example/application/screen_410_502: fps_create()).
+	  Also prints per-thread CPU and stack usage every 5 s.
 
 	  The badge is implemented in port/ui/app_debug_overlay.c, outside
 	  ui_design/, so re-exporting the project from the HoneyGUI Designer
@@ -62,6 +67,13 @@ config DASHBOARD_DEBUG_OVERLAY
 
 	  It is a development aid and therefore off by default; prj.conf turns it
 	  on. To hide it again, set CONFIG_DASHBOARD_DEBUG_OVERLAY=n there.
+
+config DASHBOARD_GUI_FPS_LIMIT
+	bool "Cap the GUI refresh rate at 30 fps"
+	default y
+	help
+	  Pace the LCD hand-over to every second EDPI line interrupt (60.06 Hz / 2).
+	  Set to n to run at the render rate instead.
 
 endmenu
 

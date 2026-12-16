@@ -66,6 +66,16 @@ endif()
 target_link_libraries(app PRIVATE guiLib)
 target_include_directories(guiLib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
+# Prebuilt HAL archives copied into dashboard/lib; linked when present.
+# libhal_utils_nandboot.a is used without the memset rename from the HAL module,
+# so it is only valid for flash boot, not NAND boot.
+set(DASHBOARD_PREBUILT_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib)
+foreach(_dash_lib libhal_utils.a libhal_utils_nandboot.a)
+    if(EXISTS ${DASHBOARD_PREBUILT_LIB_DIR}/${_dash_lib})
+        target_link_libraries(app PRIVATE ${DASHBOARD_PREBUILT_LIB_DIR}/${_dash_lib})
+    endif()
+endforeach()
+
 zephyr_compile_options(
     -Wno-unused-variable
     -Wno-maybe-uninitialized

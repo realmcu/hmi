@@ -5,7 +5,7 @@
  */
 
 /*
- * FPS / widget count / RAM debug badge over the dashboard.
+ * FPS / CPU usage / widget count / RAM debug badge over the dashboard.
  *
  * Same idea as the watch demo (example/application/screen_410_502/
  * app_main_watch.c: fps_create()), ported to the 1024x600 dashboard: a
@@ -40,6 +40,8 @@
 #include "gui_fb.h"                  /* gui_fb_fps() */
 #include "gui_components_init.h"     /* GUI_APP_INIT_EXPORT() */
 #include "app_debug_overlay.h"
+#include "trace.h"
+#include <zephyr/kernel.h>
 
 #if defined(CONFIG_DASHBOARD_DEBUG_OVERLAY)
 
@@ -51,12 +53,13 @@
  * Two lines keep it inside the band above the dashboard's own top-centre
  * information (text_loc_temp starts at y=40 in win_common), so nothing of the
  * design is hidden. The watch demo used four 24 px lines because its screen was
- * only 410 px wide; here the same four values fit in two 16 px lines.
+ * only 410 px wide; here the same values fit in two 16 px lines. The badge is
+ * widened to 300 px so CPU:% fits on the first line.
  *
  * To get the demo's one-value-per-line look instead, set OVERLAY_LINE_COUNT to
  * 4 and split the snprintf() calls in overlay_update_cb() the same way
  * app_main_watch.c does. */
-#define OVERLAY_WIDTH       250
+#define OVERLAY_WIDTH       300
 #define OVERLAY_TOP         0
 #define OVERLAY_RADIUS      10
 #define OVERLAY_FONT_SIZE   16
@@ -137,16 +140,221 @@ static void overlay_set_line(overlay_line_t *line, const char *text)
     gui_text_content_set(line->text, line->buffer, (uint16_t)len);
 }
 
+/* CPU usage since the previous call, in percent. */
+static unsigned int overlay_cpu_usage(void)
+{
+    static uint64_t prev_busy;
+    static uint64_t prev_exec;
+    k_thread_runtime_stats_t stats;
+
+    if (k_thread_runtime_stats_all_get(&stats) != 0 ||
+        stats.execution_cycles < prev_exec)
+    {
+        return 0u;
+    }
+
+    uint64_t busy = stats.total_cycles - prev_busy;
+    uint64_t exec = stats.execution_cycles - prev_exec;
+
+    prev_busy = stats.total_cycles;
+    prev_exec = stats.execution_cycles;
+
+    if (exec == 0u || busy > exec)
+    {
+        return 0u;
+    }
+    return (unsigned int)((busy * 100u) / exec);
+}
+
+/*============================================================================*
+ *  Per-thread CPU and stack usage, printed every OVERLAY_REPORT_MS
+ *============================================================================*/
+#define OVERLAY_REPORT_MS   5000u
+#define OVERLAY_THREAD_MAX  32u
+
+typedef struct
+{
+    const struct k_thread *thread;
+    uint64_t cycles;
+    bool seen;
+} overlay_thread_prev_t;
+
+typedef struct
+{
+    const char *name;
+    uint32_t cpu_pct;
+    uint32_t stack_used;
+    uint32_t stack_size;
+    uint32_t stack_pct;
+} overlay_thread_info_t;
+
+typedef struct
+{
+    uint64_t window_cycles;
+    uint32_t count;
+    overlay_thread_info_t thread[OVERLAY_THREAD_MAX];
+} overlay_thread_report_t;
+
+static overlay_thread_prev_t s_thread_prev[OVERLAY_THREAD_MAX];
+static overlay_thread_report_t s_thread_report;
+static uint64_t s_thread_all_prev;
+static bool s_thread_all_valid;
+
+static void overlay_thread_usage_cb(const struct k_thread *thread, void *user_data)
+{
+    overlay_thread_report_t *report = user_data;
+    k_thread_runtime_stats_t stats;
+    uint32_t slot = OVERLAY_THREAD_MAX;
+
+    if (k_thread_runtime_stats_get((k_tid_t)thread, &stats) != 0)
+    {
+        return;
+    }
+
+    for (uint32_t i = 0; i < OVERLAY_THREAD_MAX; i++)
+    {
+        if (s_thread_prev[i].thread == thread)
+        {
+            slot = i;
+            break;
+        }
+    }
+
+    if (slot == OVERLAY_THREAD_MAX)
+    {
+        /* New thread: start its window here. */
+        for (uint32_t i = 0; i < OVERLAY_THREAD_MAX; i++)
+        {
+            if (s_thread_prev[i].thread == NULL)
+            {
+                s_thread_prev[i].thread = thread;
+                s_thread_prev[i].cycles = stats.execution_cycles;
+                s_thread_prev[i].seen = true;
+                return;
+            }
+        }
+        return;                    /* table full: thread not reported */
+    }
+
+    s_thread_prev[slot].seen = true;
+
+    if (stats.execution_cycles < s_thread_prev[slot].cycles)
+    {
+        /* Counter reset: start a new window. */
+        s_thread_prev[slot].cycles = stats.execution_cycles;
+        return;
+    }
+
+    uint64_t delta = stats.execution_cycles - s_thread_prev[slot].cycles;
+    s_thread_prev[slot].cycles = stats.execution_cycles;
+
+    if ((report->count < OVERLAY_THREAD_MAX) && (report->window_cycles != 0u))
+    {
+        overlay_thread_info_t *info = &report->thread[report->count];
+        const char *name = k_thread_name_get((k_tid_t)thread);
+        size_t unused = 0u;
+        size_t size = thread->stack_info.size;
+
+        info->name = (name != NULL) ? name : "?";
+        info->cpu_pct = (uint32_t)((delta * 100u) / report->window_cycles);
+
+        info->stack_size = (uint32_t)size;
+        info->stack_used = (uint32_t)size;
+        if (k_thread_stack_space_get(thread, &unused) == 0 && unused <= size)
+        {
+            info->stack_used = (uint32_t)(size - unused);
+        }
+        info->stack_pct = (size != 0u)
+                          ? (uint32_t)((info->stack_used * 100u) / size) : 0u;
+        report->count++;
+    }
+}
+
+/* Drop slots whose thread no longer exists. */
+static void overlay_thread_prune(void)
+{
+    for (uint32_t i = 0; i < OVERLAY_THREAD_MAX; i++)
+    {
+        if ((s_thread_prev[i].thread != NULL) && !s_thread_prev[i].seen)
+        {
+            s_thread_prev[i].thread = NULL;
+            s_thread_prev[i].cycles = 0u;
+        }
+    }
+}
+
+static void overlay_thread_usage_report(void)
+{
+    k_thread_runtime_stats_t all;
+
+    if (k_thread_runtime_stats_all_get(&all) != 0)
+    {
+        return;
+    }
+
+    s_thread_report.count = 0;
+
+    if (!s_thread_all_valid)
+    {
+        /* Seed baselines. */
+        s_thread_all_valid = true;
+        s_thread_all_prev = all.execution_cycles;
+        s_thread_report.window_cycles = 0u;
+        k_thread_foreach_unlocked(overlay_thread_usage_cb, &s_thread_report);
+        overlay_thread_prune();
+        return;
+    }
+
+    s_thread_report.window_cycles = all.execution_cycles - s_thread_all_prev;
+    s_thread_all_prev = all.execution_cycles;
+
+    if (s_thread_report.window_cycles == 0u)
+    {
+        return;
+    }
+
+    for (uint32_t i = 0; i < OVERLAY_THREAD_MAX; i++)
+    {
+        s_thread_prev[i].seen = false;
+    }
+    k_thread_foreach_unlocked(overlay_thread_usage_cb, &s_thread_report);
+    overlay_thread_prune();
+
+    APP_PRINT_INFO1("[cpu] ============ per-thread usage, last %u ms ============",
+                    (uint32_t)(s_thread_report.window_cycles * 1000u /
+                               CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC));
+
+    for (uint32_t i = 0; i < s_thread_report.count; i++)
+    {
+        const overlay_thread_info_t *info = &s_thread_report.thread[i];
+
+        APP_PRINT_INFO5("[cpu] %s: %u%% cpu, stack %u/%u (%u%%)",
+                        TRACE_STRING((char *)info->name),
+                        (unsigned int)info->cpu_pct,
+                        (unsigned int)info->stack_used,
+                        (unsigned int)info->stack_size,
+                        (unsigned int)info->stack_pct);
+    }
+}
+
 static void overlay_update_cb(void *p)
 {
     static uint8_t tick;
+    static uint8_t report_tick;
     char buf[OVERLAY_LINE_MAX];
 
     GUI_UNUSED(p);
 
-    snprintf(buf, sizeof(buf), "FPS:%d  WIDGETS:%u",
-             (int)gui_fb_fps(), (unsigned)gui_get_obj_count());
+    snprintf(buf, sizeof(buf), "FPS:%d  CPU:%u%%  WIDGETS:%u",
+             (int)gui_fb_fps(), (unsigned)overlay_cpu_usage(),
+             (unsigned)gui_get_obj_count());
     overlay_set_line(&s_lines[0], buf);
+
+    if (++report_tick >= (OVERLAY_REPORT_MS / OVERLAY_UPDATE_MS))
+    {
+        report_tick = 0;
+        overlay_thread_usage_report();
+    }
 
     if ((tick++ % OVERLAY_MEM_DIV) == 0u)
     {
@@ -164,7 +372,7 @@ void app_debug_overlay_show(void)
 {
     static const char *const placeholder[OVERLAY_LINE_COUNT] =
     {
-        "FPS:--  WIDGETS:--",
+        "FPS:--  CPU:--%  WIDGETS:--",
         "RAM:--KB  lowRAM:--KB",
     };
     gui_obj_t *root;
@@ -216,7 +424,9 @@ void app_debug_overlay_show(void)
     gui_obj_create_timer(GUI_BASE(s_overlay), OVERLAY_UPDATE_MS, true, overlay_update_cb);
 
     overlay_update_cb(NULL);
-    gui_log("[debug_overlay] FPS/RAM badge created at (%d, %d), %dx%d\n",
+    overlay_thread_usage_report();
+
+    gui_log("[debug_overlay] FPS/CPU/RAM badge created at (%d, %d), %dx%d\n",
             x, OVERLAY_TOP, OVERLAY_WIDTH, OVERLAY_HEIGHT);
 }
 
