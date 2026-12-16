@@ -18,7 +18,6 @@
 #include "ota_service.h"
 #include "app_timer.h"
 #include "app_ota.h"
-#include "app_ota_mode.h"
 #include "fmc_api.h"
 #include "gap_conn_le.h"
 #include "app_ble_gap.h"
@@ -353,13 +352,6 @@ static uint8_t app_ota_start_dfu_handle(uint8_t *p_data)
         return results;
     }
 
-#if CONFIG_DFU_NORMAL_OTA
-    if (!app_ota_mode_is_active())
-    {
-        return DFU_ARV_FAIL_OPERATION;
-    }
-#endif
-
     if (app_ota_enc_setting())
     {
         aes256_decrypt_16byte(p_data);
@@ -428,8 +420,9 @@ static uint8_t app_ota_start_dfu_handle(uint8_t *p_data)
     }
 
     /* RTL87x3G uses the task-safe region unlock rather than writing the global
-     * BP level directly. Single-bank normal OTA first lands in OTA_TMP, so both
-     * the active bank and TMP must be writable before the first CRC command. */
+     * BP level directly. Single-bank OTA (normal or silent) first lands in
+     * OTA_TMP, so both the active bank and TMP must be writable before the
+     * first CRC command. */
     if (!fmc_flash_nor_unlock_block_protect(
             flash_partition_addr_get(PARTITION_FLASH_OTA_BANK_0)) ||
         !fmc_flash_nor_unlock_block_protect(
@@ -1691,6 +1684,9 @@ void app_ota_get_device_info_by_ble(BLE_DEVICE_INFO *p_deviceinfo)
     p_deviceinfo->mode.aes_en = app_ota_enc_setting();
     p_deviceinfo->mode.aes_mode = 1;
     p_deviceinfo->mode.support_multiimage = 1;
+    /* Both modes are built in: phone writes FFD1=1 for normal OTA, or uses
+     * the DFU service directly on the normal connection for silent OTA. */
+    p_deviceinfo->mode.normal_ota = 1;
     p_deviceinfo->mode.report_image_num = 0;
     p_deviceinfo->type.compression_mode = 0;
     p_deviceinfo->status.b2b_status = app_ota_check_ota_mode();
