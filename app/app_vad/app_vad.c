@@ -312,3 +312,5 @@ const app_module_t app_vad_module =
     .name = "vad",
     .init = app_vad_init,
 };
+
+APP_MODULE_REGISTER(app_vad_module, 80);

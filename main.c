@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/uart.h>
@@ -14,14 +15,9 @@
 #include "rtl876x_pinmux.h"
 #include "app_lower_init.h"
 #include "app_core.h"
-#if __has_include("app_ota_mode.h") && __has_include("app_bt_task.h")
-#include "app_ota_mode.h"
-#include "app_bt_task.h"
-#define MAIN_HAVE_BT 1
-#else
-/* app_bluetooth deleted: no dedicated OTA-mode boot path. */
-#define MAIN_HAVE_BT 0
-#endif
+
+/* Implemented by app_bluetooth/app_ota when that module is in the build. */
+extern bool app_boot_enter_ota(void) __attribute__((weak));
 
 /* Boot messages go to both the console and the trace stream. */
 #define BOOT_LOG(fmt, ...)                  \
@@ -34,19 +30,10 @@ int main(void)
 {
     app_system_lower_init();
 
-#if CONFIG_DFU_NORMAL_OTA && MAIN_HAVE_BT
-    if (app_ota_mode_requested())
+    if (app_boot_enter_ota != NULL && app_boot_enter_ota())
     {
-        BOOT_LOG("[OTA] enter dedicated normal OTA mode");
-        app_ota_mode_clear_request();
-        app_ota_mode_set_active(true);
-        if (app_bt_task_start_ota_mode())
-        {
-            return 0;
-        }
-        BOOT_LOG("[OTA] failed to start OTA task");
+        return 0;
     }
-#endif
 
     BOOT_LOG("Hello World! %s", CONFIG_BOARD_TARGET);
     BOOT_LOG("[APP] build: %s %s", __DATE__, __TIME__);

@@ -635,3 +635,5 @@ const app_module_t app_kws_module =
     .name = "kws",
     .init = app_kws_init,
 };
+
+APP_MODULE_REGISTER(app_kws_module, 70);

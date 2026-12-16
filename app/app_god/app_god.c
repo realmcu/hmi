@@ -350,3 +350,5 @@ const app_module_t app_god_module =
     .name = "god",
     .init = app_god_init,
 };
+
+APP_MODULE_REGISTER(app_god_module, 40);

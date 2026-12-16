@@ -1,9 +1,13 @@
 #include "app_ota_mode.h"
 
 #include "app_ota.h"
+#include "app_bt_task.h"
 #include "gap_conn_le.h"
 #include "indirect_access.h"
 #include "wdg.h"
+
+#include <stdio.h>
+#include "trace.h"
 
 #define BTAON_FAST_REBOOT_SW_INFO0 0x2
 
@@ -78,4 +82,26 @@ void app_ota_mode_switch_and_reset(void)
     flag.ota_mode = 1;
     write_fastboot_flag(flag);
     chip_reset(RESET_ALL_EXCEPT_AON);
+}
+
+bool app_boot_enter_ota(void)
+{
+#if defined(CONFIG_DFU_NORMAL_OTA) && CONFIG_DFU_NORMAL_OTA
+    if (!app_ota_mode_requested())
+    {
+        return false;
+    }
+
+    printf("[OTA] enter dedicated normal OTA mode\n");
+    DBG_DIRECT("[OTA] enter dedicated normal OTA mode");
+    app_ota_mode_clear_request();
+    app_ota_mode_set_active(true);
+    if (app_bt_task_start_ota_mode())
+    {
+        return true;
+    }
+    printf("[OTA] failed to start OTA task\n");
+    DBG_DIRECT("[OTA] failed to start OTA task");
+#endif
+    return false;
 }

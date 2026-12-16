@@ -252,3 +252,5 @@ const app_module_t app_power_module =
     .name  = "power",
     .init  = power_init,
 };
+
+APP_MODULE_REGISTER(app_power_module, 20);

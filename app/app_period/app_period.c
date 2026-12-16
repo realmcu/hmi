@@ -125,3 +125,5 @@ static int period_init(void)
 }
 
 const app_module_t app_period_module = { .name = "period", .init = period_init };
+
+APP_MODULE_REGISTER(app_period_module, 10);

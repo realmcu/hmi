@@ -430,3 +430,5 @@ const app_module_t app_ui_sysval_module =
     .name = "ui_sysval",
     .init = app_ui_sysval_init,
 };
+
+APP_MODULE_REGISTER(app_ui_sysval_module, 150);

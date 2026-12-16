@@ -165,3 +165,5 @@ const app_module_t app_haptic_module =
     .name = "haptic",
     .init = haptic_init,
 };
+
+APP_MODULE_REGISTER(app_haptic_module, 90);

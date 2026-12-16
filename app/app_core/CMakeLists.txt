@@ -30,6 +30,9 @@ if(1) #set to 1 to enable or variable to for depnedency
         target_include_directories(${APP_TARGET_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     endif()
 
+    # APP_MODULE_REGISTER() records live in the app_module_reg iterable section.
+    zephyr_linker_sources(SECTIONS ${CMAKE_CURRENT_SOURCE_DIR}/app_module_init.ld)
+
     # Process subdirectories regardless
     file(GLOB SUBDIRS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/*)
 

@@ -14,3 +14,5 @@ const app_module_t app_notify_module =
     .name  = "notify",
     .init  = notify_init,
 };
+
+APP_MODULE_REGISTER(app_notify_module, 160);

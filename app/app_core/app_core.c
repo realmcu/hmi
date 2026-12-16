@@ -27,12 +27,60 @@
 
 APP_LOG_MODULE_REGISTER(app_core);
 
-/* Provided by app_modules.c */
-extern const app_module_t *const app_module_list[];
-extern const size_t              app_module_count;
+/* Room for every module registered with APP_MODULE_REGISTER(). */
+#define APP_MODULE_MAX  32u
 
 /* Handle for the single app-layer task. Kept for future stop/inspection. */
 static void *s_app_task_handle;
+
+/**
+ * @brief  Gather the self-registered modules, order by priority and init.
+ *
+ * APP_MODULE_REGISTER() drops a record per module into the app_module_reg
+ * iterable section; a deleted module directory simply contributes no record.
+ */
+static void app_modules_init_all(void)
+{
+    const app_module_t *order[APP_MODULE_MAX];
+    uint8_t prio[APP_MODULE_MAX];
+    size_t n = 0u;
+
+    STRUCT_SECTION_FOREACH(app_module_reg, reg)
+    {
+        if (reg->module == NULL || n >= APP_MODULE_MAX)
+        {
+            continue;
+        }
+        size_t i = n;
+        while (i > 0u && prio[i - 1u] > reg->prio)
+        {
+            order[i] = order[i - 1u];
+            prio[i] = prio[i - 1u];
+            i--;
+        }
+        order[i] = reg->module;
+        prio[i] = reg->prio;
+        n++;
+    }
+
+    for (size_t i = 0u; i < n; ++i)
+    {
+        const app_module_t *m = order[i];
+        if (m == NULL || m->name == NULL)
+        {
+            continue;
+        }
+        APP_LOGI("init %s", TRACE_STRING(m->name));
+        if (m->init != NULL)
+        {
+            int rc = m->init();
+            if (rc != 0)
+            {
+                APP_LOGE("init %s failed rc=%d", TRACE_STRING(m->name), rc);
+            }
+        }
+    }
+}
 
 /**
  * @brief  app_task entry — trampoline into the event dispatch loop.
@@ -60,23 +108,7 @@ int app_core_init(void)
         return -1;
     }
 
-    for (size_t i = 0; i < app_module_count; ++i)
-    {
-        const app_module_t *m = app_module_list[i];
-        if (m == NULL || m->name == NULL)
-        {
-            continue;
-        }
-        APP_LOGI("init %s", TRACE_STRING(m->name));
-        if (m->init != NULL)
-        {
-            int rc = m->init();
-            if (rc != 0)
-            {
-                APP_LOGE("init %s failed rc=%d", TRACE_STRING(m->name), rc);
-            }
-        }
-    }
+    app_modules_init_all();
 
     bool ok = os_task_create(&s_app_task_handle,
                              APP_TASK_NAME,

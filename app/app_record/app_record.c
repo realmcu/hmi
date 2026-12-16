@@ -453,3 +453,5 @@ const app_module_t app_record_module =
     .name = "record",
     .init = app_record_init,
 };
+
+APP_MODULE_REGISTER(app_record_module, 60);

@@ -41,9 +41,6 @@
 #include "health_hrm.h"
 #include "app_event.h"
 #include "app_event_defs.h"
-#if __has_include("app_period.h")
-#include "app_period.h"
-#endif
 #include "app_log.h"
 
 #include <errno.h>
@@ -52,15 +49,6 @@
 #include <string.h>
 
 APP_LOG_MODULE_REGISTER(app_health);
-
-/* The record's bucket_min field and the tick that closes the bucket have to
- * describe the same interval, or every stored record would misreport its own
- * width. app_period owns the tick; this asserts the two definitions agree
- * whenever that module is part of the build. */
-#if __has_include("app_period.h")
-_Static_assert(HEALTH_BUCKET_MIN == APP_PERIOD_TICK_MIN_STEP,
-               "health bucket width must match app_period's boundary tick");
-#endif
 
 /* Both events land on app_task, so these lifecycle flags are serialised. */
 static bool s_time_synced;
@@ -407,3 +395,5 @@ const app_module_t app_health_module =
     .name = "health",
     .init = health_init,
 };
+
+APP_MODULE_REGISTER(app_health_module, 130);

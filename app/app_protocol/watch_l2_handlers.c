@@ -56,3 +56,5 @@ const app_module_t app_watch_l2_module =
     .name  = "watch_l2",
     .init  = watch_l2_handlers_register,
 };
+
+APP_MODULE_REGISTER(app_watch_l2_module, 120);

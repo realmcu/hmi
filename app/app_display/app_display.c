@@ -104,3 +104,5 @@ const app_module_t app_display_module =
     .name = "display",
     .init = app_display_init,
 };
+
+APP_MODULE_REGISTER(app_display_module, 140);
