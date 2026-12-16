@@ -8,6 +8,6 @@
 SECTION_PROLOGUE(app_module_reg_area,,SUBALIGN(4))
 {
     _app_module_reg_list_start = .;
-    KEEP(*(SORT_BY_NAME(._app_module_reg.static.*)));
+    KEEP(*(.app_modules.init))
     _app_module_reg_list_end = .;
 } GROUP_LINK_IN(ROMABLE_REGION)

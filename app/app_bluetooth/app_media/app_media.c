@@ -26,7 +26,6 @@ static void on_voice_prompt_request(app_event_id_t id, const void *payload,
 
 #include <stddef.h>
 #include <string.h>
-#include <zephyr/kernel.h>
 #include "app_timer.h"
 #include "audio.h"
 #include "audio_plugin.h"

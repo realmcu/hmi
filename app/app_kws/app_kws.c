@@ -21,9 +21,6 @@
 
 #include <string.h>
 
-#include <zephyr/devicetree.h>
-#include <zephyr/linker/devicetree_regions.h>
-
 #include <os_msg.h>
 #include <os_sync.h>
 #include <os_task.h>
@@ -59,12 +56,9 @@
 #define KWS_FRONTEND_OUTPUT_SCALE 0.0390625f
 #define KWS_WAKE_COOLDOWN_MS     2000u
 
-#if DT_NODE_EXISTS(DT_NODELABEL(psram0_kws))
-#define KWS_PSRAM_SECTION \
-    __attribute__((section(LINKER_DT_NODE_REGION_NAME(DT_NODELABEL(psram0_kws)))))
-#else
-#error "psram0_kws memory region missing from the board devicetree"
-#endif
+/* The board linker script places PSRAM0_KWS in the PSRAM block reserved for
+ * the KWS arena (board overlay psram0_kws). */
+#define KWS_PSRAM_SECTION __attribute__((section("PSRAM0_KWS")))
 
 static uint8_t s_model_context[256] KWS_PSRAM_SECTION
     __attribute__((aligned(AIMODEL_ARENA_ALIGNMENT)));

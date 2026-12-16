@@ -3,7 +3,7 @@
 #include <os_task.h>
 #include <os_msg.h>
 #include <os_sync.h>
-#include <zephyr/kernel.h>
+#include <os_sched.h>
 #include "app_ble_ctrl.h"
 #include "trace.h"
 #include "honey_protocol_log.h"
@@ -206,7 +206,7 @@ static void app_ble_send_task(void *p_param)
         le_get_conn_param(GAP_PARAM_CONN_MTU_SIZE, &mtu, conn_id);
         uint16_t chunk = mtu - 3;
         uint16_t chunk_count = (msg.len + chunk - 1u) / chunk;
-        uint32_t send_start = k_uptime_get_32();
+        uint32_t send_start = (uint32_t)os_sys_time_get();
 
         int      result = 0;
         uint16_t offset = 0;
@@ -233,13 +233,13 @@ static void app_ble_send_task(void *p_param)
                 }
                 else
                 {
-                    if ((uint32_t)(k_uptime_get_32() - credit_wait_start) >=
+                    if ((uint32_t)((uint32_t)os_sys_time_get() - credit_wait_start) >=
                         APP_BLE_CTRL_SEND_TIMEOUT_MS)
                     {
                         result = -2;
                         break;
                     }
-                    k_msleep(1);
+                    os_delay(1);
                     le_get_gap_param(GAP_PARAM_LE_REMAIN_CREDITS, &credits);
                 }
                 if (s_bt_send_failed)
@@ -296,7 +296,7 @@ static void app_ble_send_task(void *p_param)
             HONEY_PROTOCOL_LOG("BT TX len=%u mtu=%u chunks=%u elapsed=%ums result=%d",
                                (unsigned)msg.len, (unsigned)mtu,
                                (unsigned)chunk_count,
-                               (unsigned)(k_uptime_get_32() - send_start),
+                               (unsigned)((uint32_t)os_sys_time_get() - send_start),
                                result);
         }
         os_sem_give(msg.p_done_sem);

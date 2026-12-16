@@ -14,7 +14,7 @@
 #include <errno.h>
 #include <stddef.h>
 
-#include <zephyr/kernel.h>
+#include <os_sched.h>
 
 #include "posix.h"
 #include "posix_port.h"
@@ -24,6 +24,7 @@ APP_LOG_MODULE_REGISTER(app_haptic);
 
 #define HAPTIC_DEVICE_PATH       "/dev/motor0"
 #define HAPTIC_UI_FLOOR_MS       25u
+#define HAPTIC_ARRAY_LEN(a)      (sizeof(a) / sizeof((a)[0]))
 
 typedef struct
 {
@@ -42,7 +43,7 @@ static const haptic_ui_profile_t s_ui_profiles[] =
 };
 
 static posix_fd_t s_fd = POSIX_FD_NULL;
-static uint32_t s_last_ui_ms[ARRAY_SIZE(s_ui_profiles)];
+static uint32_t s_last_ui_ms[HAPTIC_ARRAY_LEN(s_ui_profiles)];
 static bool s_ready;
 
 static void on_haptic_request(app_event_id_t id, const void *payload,
@@ -145,12 +146,12 @@ int app_haptic_pulse(uint16_t duration_ms, uint8_t strength)
 
 void app_haptic_ui(app_haptic_ui_t kind)
 {
-    if ((unsigned)kind >= ARRAY_SIZE(s_ui_profiles))
+    if ((unsigned)kind >= HAPTIC_ARRAY_LEN(s_ui_profiles))
     {
         return;
     }
     const haptic_ui_profile_t *profile = &s_ui_profiles[kind];
-    uint32_t now = k_uptime_get_32();
+    uint32_t now = (uint32_t)os_sys_time_get();
     if (profile->floor_ms != 0u &&
         now - s_last_ui_ms[kind] < profile->floor_ms)
     {

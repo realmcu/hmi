@@ -18,7 +18,6 @@
 #include <os_sched.h>
 #include <os_sync.h>
 #include <os_task.h>
-#include <zephyr/kernel.h>
 
 #include "app_event.h"
 #include "app_event_defs.h"
@@ -242,7 +241,7 @@ static void hr_spot(void)
     }
 
     hrm_session_t session = {0};
-    session.started_ms = k_uptime_get_32();
+    session.started_ms = (uint32_t)os_sys_time_get();
     session.worn = true;
     Algo_Init();
     state_set_hr_measuring(true);
@@ -252,7 +251,7 @@ static void hr_spot(void)
     bool first_publish = true;
     while (!s_suspended && !s_stop_hr && s_state.sensor_present)
     {
-        const uint32_t now = k_uptime_get_32();
+        const uint32_t now = (uint32_t)os_sys_time_get();
         if (now - session.started_ms >= HRM_SPOT_WINDOW_MS ||
             (session.first_hr_ms != 0u && now - session.first_hr_ms >= HRM_SPOT_SETTLE_MS))
         {
@@ -322,7 +321,7 @@ static void hr_spot(void)
     }
     state_set_hr_measuring(false);
     s_stop_hr = false;
-    s_next_hr_ms = k_uptime_get_32() + HRM_SPOT_PERIOD_MS;
+    s_next_hr_ms = (uint32_t)os_sys_time_get() + HRM_SPOT_PERIOD_MS;
     APP_LOGI("HR spot stopped, next in %u s", (unsigned)(HRM_SPOT_PERIOD_MS / 1000u));
 }
 
@@ -362,7 +361,7 @@ static void spo2_spot(void)
     }
     state_set_spo2_measuring(false);
     s_stop_spo2 = false;
-    s_next_spo2_ms = k_uptime_get_32() + HRM_SPOT_PERIOD_MS;
+    s_next_spo2_ms = (uint32_t)os_sys_time_get() + HRM_SPOT_PERIOD_MS;
 }
 
 static void hrm_task(void *param)
@@ -380,8 +379,8 @@ static void hrm_task(void *param)
         }
     }
 
-    s_next_hr_ms = k_uptime_get_32() + HRM_FIRST_SPOT_MS;
-    s_next_spo2_ms = k_uptime_get_32() + HRM_FIRST_SPO2_MS;
+    s_next_hr_ms = (uint32_t)os_sys_time_get() + HRM_FIRST_SPOT_MS;
+    s_next_spo2_ms = (uint32_t)os_sys_time_get() + HRM_FIRST_SPO2_MS;
 
     for (;;)
     {
@@ -395,13 +394,13 @@ static void hrm_task(void *param)
 
         if (!s_state.sensor_present && !probe_sensor())
         {
-            s_next_hr_ms = k_uptime_get_32() + 30000u;
+            s_next_hr_ms = (uint32_t)os_sys_time_get() + 30000u;
             s_next_spo2_ms = s_next_hr_ms;
             os_delay(500u);
             continue;
         }
 
-        const uint32_t now = k_uptime_get_32();
+        const uint32_t now = (uint32_t)os_sys_time_get();
         if (s_hr_requested || time_reached(now, s_next_hr_ms))
         {
             s_hr_requested = false;

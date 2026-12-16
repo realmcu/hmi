@@ -27,15 +27,18 @@
 #endif
 
 #include <string.h>
-#include <zephyr/kernel.h>
+#include <os_sched.h>
+#include <os_sync.h>
+#include <os_timer.h>
 
 #define RECORD_READ_BYTES    2048u
 #define RECORD_STREAM_BYTES  1920u
 #define RECORD_DATA_HEADER_LEN 8u
+#define RECORD_STOP_TIMER_ID 0x32u
 
 static T_AUDIO_TRACK_HANDLE s_record_track;
-static struct k_mutex s_record_lock;
-static struct k_work s_record_stop_work;
+static void *s_record_lock;
+static void *s_record_stop_timer;
 static uint8_t *s_record_read_buf;
 static bool s_record_running;
 static bool s_record_initialized;
@@ -188,9 +191,9 @@ static void record_stream_write(uint32_t timestamp, const uint8_t *data,
     }
 }
 
-static void record_limit_work(struct k_work *work)
+static void record_limit_work(void *timer)
 {
-    (void)work;
+    (void)timer;
     app_record_stop_internal((app_record_stop_reason_t)s_pending_stop_reason);
 }
 
@@ -216,7 +219,7 @@ static void on_record_start_req(app_event_id_t id, const void *payload,
         app_record_stop_internal(APP_RECORD_STOP_TRANSPORT_ERROR);
         return;
     }
-    s_stream_start_ms = k_uptime_get_32();
+    s_stream_start_ms = (uint32_t)os_sys_time_get();
     s_stream_enabled = true;
 }
 
@@ -249,8 +252,17 @@ int app_record_init(void)
         return 0;
     }
 
-    k_mutex_init(&s_record_lock);
-    k_work_init(&s_record_stop_work, record_limit_work);
+    if (!os_mutex_create(&s_record_lock))
+    {
+        APP_PRINT_ERROR0("record: mutex create failed");
+        return -1;
+    }
+    if (!os_timer_create(&s_record_stop_timer, "rec_stop", RECORD_STOP_TIMER_ID,
+                         1u, false, record_limit_work))
+    {
+        APP_PRINT_ERROR0("record: stop timer create failed");
+        return -1;
+    }
     if (app_event_subscribe(EVT_RECORD_START_REQ, on_record_start_req, NULL) != 0 ||
         app_event_subscribe(EVT_RECORD_STOP_REQ, on_record_stop_req, NULL) != 0 ||
         app_event_subscribe(EVT_AUDIO_READY, on_audio_ready, NULL) != 0)
@@ -329,7 +341,7 @@ static void record_audio_cback(T_AUDIO_EVENT event, void *param_ptr, uint16_t le
 
         if (s_stream_enabled)
         {
-            record_stream_write(k_uptime_get_32() - s_stream_start_ms,
+            record_stream_write((uint32_t)os_sys_time_get() - s_stream_start_ms,
                                 s_record_read_buf, received);
         }
     }
@@ -339,7 +351,7 @@ static void record_audio_cback(T_AUDIO_EVENT event, void *param_ptr, uint16_t le
     {
         s_record_running = false;
         s_pending_stop_reason = APP_RECORD_STOP_AUDIO_ERROR;
-        k_work_submit(&s_record_stop_work);
+        (void)os_timer_start(&s_record_stop_timer);
         APP_PRINT_ERROR0("record: MIC track error");
     }
 }
@@ -351,10 +363,10 @@ bool app_record_start(void)
         return false;
     }
 
-    k_mutex_lock(&s_record_lock, K_FOREVER);
+    (void)os_mutex_take(s_record_lock, 0xFFFFFFFFu);
     if (s_record_track != NULL || record_media_track_active())
     {
-        k_mutex_unlock(&s_record_lock);
+        os_mutex_give(s_record_lock);
         return false;
     }
 
@@ -376,7 +388,7 @@ bool app_record_start(void)
     s_stream_log_count = 0u;
     if (s_record_read_buf == NULL)
     {
-        k_mutex_unlock(&s_record_lock);
+        os_mutex_give(s_record_lock);
         return false;
     }
 
@@ -387,19 +399,19 @@ bool app_record_start(void)
     {
         gui_free(s_record_read_buf);
         s_record_read_buf = NULL;
-        k_mutex_unlock(&s_record_lock);
+        os_mutex_give(s_record_lock);
         return false;
     }
 
     T_AUDIO_TRACK_HANDLE handle = s_record_track;
-    k_mutex_unlock(&s_record_lock);
+    os_mutex_give(s_record_lock);
     if (!audio_track_start(handle))
     {
-        k_mutex_lock(&s_record_lock, K_FOREVER);
+        (void)os_mutex_take(s_record_lock, 0xFFFFFFFFu);
         s_record_track = NULL;
         gui_free(s_record_read_buf);
         s_record_read_buf = NULL;
-        k_mutex_unlock(&s_record_lock);
+        os_mutex_give(s_record_lock);
         audio_track_release(handle);
         return false;
     }
@@ -424,13 +436,13 @@ static void app_record_stop_internal(app_record_stop_reason_t reason)
     s_stream_enabled = false;
     record_stream_flush();
 
-    k_mutex_lock(&s_record_lock, K_FOREVER);
+    (void)os_mutex_take(s_record_lock, 0xFFFFFFFFu);
     T_AUDIO_TRACK_HANDLE handle = s_record_track;
     s_record_track = NULL;
     s_record_running = false;
     gui_free(s_record_read_buf);
     s_record_read_buf = NULL;
-    k_mutex_unlock(&s_record_lock);
+    os_mutex_give(s_record_lock);
 
     if (handle != NULL)
     {

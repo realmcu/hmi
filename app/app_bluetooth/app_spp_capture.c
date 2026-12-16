@@ -5,7 +5,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include <zephyr/kernel.h>
+#include <os_timer.h>
 #include "audio.h"
 #include "audio_track.h"
 #include "app_event.h"
@@ -87,8 +87,9 @@ static void cap_unregister_probe_cb(void)
 #define CAP_WARMUP_DELAY_MS   1800
 #define CAP_RETRY_MAX         5
 #define CAP_CFG_MAX           128
+#define CAP_CFG_TIMER_ID      0x33u
 
-static struct k_work_delayable s_dsp_cfg_work;
+static void *s_dsp_cfg_timer;
 static uint8_t  s_cfg[CAP_CFG_MAX];
 static uint16_t s_cfg_len;
 static uint8_t  s_cfg_retry;
@@ -144,11 +145,11 @@ static void cap_ack(uint16_t cmd_id, uint8_t seqn)
     cap_send_event(CAP_CMD_ACK, body, sizeof(body));
 }
 
-static void cap_cfg_work(struct k_work *work)
+static void cap_cfg_work(void *timer)
 {
     bool sent;
 
-    ARG_UNUSED(work);
+    (void)timer;
 
     if (s_cfg_len == 0)
     {
@@ -163,7 +164,7 @@ static void cap_cfg_work(struct k_work *work)
     if (!sent && s_cfg_retry < CAP_RETRY_MAX)
     {
         s_cfg_retry++;
-        (void)k_work_reschedule(&s_dsp_cfg_work, K_MSEC(400));
+        (void)os_timer_restart(&s_dsp_cfg_timer, 400u);
         return;
     }
 
@@ -274,7 +275,7 @@ static void cap_capture_cmd(const uint8_t *p, uint16_t len, bool *enable)
             memcpy(s_cfg, &p[off], dsp_len);
             s_cfg_len = dsp_len;
             s_cfg_retry = 0;
-            (void)k_work_reschedule(&s_dsp_cfg_work, K_MSEC(CAP_WARMUP_DELAY_MS));
+            (void)os_timer_restart(&s_dsp_cfg_timer, CAP_WARMUP_DELAY_MS);
             APP_PRINT_INFO1("spp_cap: dsp config queued, %d bytes", dsp_len);
             return;     /* the result is reported once the DSP answers */
         }
@@ -283,7 +284,7 @@ static void cap_capture_cmd(const uint8_t *p, uint16_t len, bool *enable)
     {
         s_active = false;
         s_cfg_len = 0;
-        (void)k_work_cancel_delayable(&s_dsp_cfg_work);
+        (void)os_timer_stop(&s_dsp_cfg_timer);
 
         if (dsp_len && dsp_len <= sizeof(s_cfg))
         {
@@ -458,7 +459,8 @@ static void cap_on_rx(uint8_t *bd_addr, uint8_t *data, uint16_t len)
 
 void app_spp_capture_init(void)
 {
-    k_work_init_delayable(&s_dsp_cfg_work, cap_cfg_work);
+    (void)os_timer_create(&s_dsp_cfg_timer, "spp_cfg", CAP_CFG_TIMER_ID,
+                          CAP_WARMUP_DELAY_MS, false, cap_cfg_work);
     app_bt_spp_set_rx_cb(cap_on_rx);
     APP_PRINT_INFO0("spp_cap: ready");
 }

@@ -4,7 +4,7 @@
 
 #include <string.h>
 #include <os_sync.h>
-#include <zephyr/kernel.h>
+#include <os_sched.h>
 #include "trace.h"
 #include "bt_types.h"
 #include "btm.h"
@@ -405,7 +405,7 @@ static void app_spp_bench_start(T_APP_BT_SPP_CHAN *p_chan, uint8_t *bd_addr)
     app_bt_spp_link_boost(s_bench_bd, true);
     s_bench_on          = true;
     s_bench_seq         = 0;
-    s_bench_start_ms    = k_uptime_get_32();
+    s_bench_start_ms    = (uint32_t)os_sys_time_get();
     s_bench_mark_ms     = s_bench_start_ms;
     s_bench_rate_bytes  = 0;
     s_bench_rate_frames = 0;
@@ -425,7 +425,7 @@ static void app_spp_bench_stop(void)
 
     s_bench_on = false;
     app_bt_spp_link_boost(s_bench_bd, false);
-    elapsed = (uint32_t)(k_uptime_get_32() - s_bench_start_ms);
+    elapsed = (uint32_t)((uint32_t)os_sys_time_get() - s_bench_start_ms);
     APP_PRINT_INFO3("app_bt_spp bench: stopped, %u bytes in %u ms, avg %u B/s",
                     s_bench_total_bytes, elapsed,
                     elapsed ? (s_bench_total_bytes * 1000u) / elapsed : 0u);
@@ -468,7 +468,7 @@ static void app_spp_bench_account(uint16_t chunk)
     s_bench_rate_frames += 1;
     s_bench_total_bytes += chunk;
 
-    now = k_uptime_get_32();
+    now = (uint32_t)os_sys_time_get();
     if ((uint32_t)(now - s_bench_mark_ms) >= 1000u)
     {
         APP_PRINT_INFO3("app_bt_spp bench: %u B/s, %u frames/s, total %u",
@@ -737,7 +737,7 @@ bool app_bt_spp_send(uint8_t *bd_addr, uint8_t *data, uint16_t len)
 bool app_bt_spp_send_wait(uint8_t *bd_addr, const uint8_t *data, uint16_t len,
                           uint32_t timeout_ms)
 {
-    uint32_t deadline = k_uptime_get_32() + timeout_ms;
+    uint32_t deadline = (uint32_t)os_sys_time_get() + timeout_ms;
     uint16_t sent     = 0;
 
     while (sent < len)
@@ -779,7 +779,7 @@ bool app_bt_spp_send_wait(uint8_t *bd_addr, const uint8_t *data, uint16_t len,
         }
 
         {
-            int32_t left = (int32_t)(deadline - k_uptime_get_32());
+            int32_t left = (int32_t)(deadline - (uint32_t)os_sys_time_get());
 
             if (left <= 0)
             {

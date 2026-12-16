@@ -2,7 +2,6 @@
 #define __APP_MODULE_H__
 
 #include <stdint.h>
-#include <zephyr/sys/iterable_sections.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,7 +50,7 @@ typedef struct app_module
     int (*init)(void);
 } app_module_t;
 
-/* Registration record placed in the app_module_reg iterable section. */
+/* Registration record placed in the .app_modules.init section. */
 typedef struct app_module_reg
 {
     const app_module_t *module;
@@ -65,7 +64,8 @@ typedef struct app_module_reg
  * @param priority  bring-up order, lower runs first
  */
 #define APP_MODULE_REGISTER(mod, priority)                                      \
-    const STRUCT_SECTION_ITERABLE(app_module_reg, _app_mod_##mod) =             \
+    const app_module_reg_t __app_module_reg_##mod                               \
+        __attribute__((used, aligned(4), section(".app_modules.init"))) =       \
     {                                                                           \
         &(mod), (priority)                                                      \
     }

@@ -65,7 +65,7 @@ static uint32_t rtc_now(void)
     }
     return sec;
 }
-#include <zephyr/kernel.h>
+#include <os_sched.h>
 
 #include "health_algorithm.h"
 #if HEALTH_USE_SD001_SAMPLE
@@ -150,7 +150,7 @@ void health_worker_on_day_changed(void)
 {
     mutex_take(s_state_mutex);
     memset(&s_today_acc, 0, sizeof(s_today_acc));
-    s_last_today_publish_ms = k_uptime_get_32();
+    s_last_today_publish_ms = (uint32_t)os_sys_time_get();
     mutex_give(s_state_mutex);
     app_health_publish_steps_updated(0);
     APP_LOGI("wall-clock day changed: today totals reset");
@@ -184,7 +184,7 @@ static void pedometer_update_cb(const health_pedometer_t *info, void *context)
 
     uint32_t bucket_steps = s_bucket_acc.steps;
     uint32_t today_steps  = s_today_acc.steps;
-    uint32_t now_ms = k_uptime_get_32();
+    uint32_t now_ms = (uint32_t)os_sys_time_get();
     bool publish_today = (now_ms - s_last_today_publish_ms) >= 1000u;
     if (publish_today)
     {
@@ -408,7 +408,7 @@ static void discard_today(void)
     s_bucket_last_mode = 0u;
     s_bucket_samples   = 0u;
     memset(&s_today_acc, 0, sizeof(s_today_acc));
-    s_last_today_publish_ms = k_uptime_get_32();
+    s_last_today_publish_ms = (uint32_t)os_sys_time_get();
     mutex_give(s_state_mutex);
     mutex_give(s_flush_mutex);
     app_health_publish_steps_updated(0);
@@ -505,7 +505,7 @@ static void worker_fn(void *context)
             {
                 .xyz = accs,
                 .count = 1,
-                .last_sample_ms = k_uptime_get_32(),
+                .last_sample_ms = (uint32_t)os_sys_time_get(),
                 .hr_bpm = 0,
                 .hr_updated = false,
                 .worn = true,
@@ -519,7 +519,7 @@ static void worker_fn(void *context)
         {
             .xyz = accs,
             .count = 1,
-            .last_sample_ms = k_uptime_get_32(),
+            .last_sample_ms = (uint32_t)os_sys_time_get(),
             .hr_bpm = 0,
             .hr_updated = false,
             .worn = true,
@@ -589,7 +589,7 @@ int health_worker_start(void)
      * per-bucket records already in the TSDB remain the durable history. */
     mutex_take(s_state_mutex);
     memset(&s_today_acc, 0, sizeof(s_today_acc));
-    s_last_today_publish_ms = k_uptime_get_32();
+    s_last_today_publish_ms = (uint32_t)os_sys_time_get();
     mutex_give(s_state_mutex);
 
     key = os_lock();

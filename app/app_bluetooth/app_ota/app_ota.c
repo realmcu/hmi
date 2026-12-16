@@ -9,7 +9,7 @@
  *============================================================================*/
 
 #include <string.h>
-#include <zephyr/kernel.h>
+#include <os_sync.h>
 #include <bt_types.h>
 #include <stddef.h>
 #include "trace.h"
@@ -1489,9 +1489,9 @@ uint32_t app_ota_write_to_flash(uint16_t img_id, uint32_t offset, uint32_t total
     }
     if (((offset + dfu_base_addr) % FMC_SEC_SECTION_LEN) == 0)
     {
-        unsigned int irq_key = irq_lock();
+        uint32_t irq_key = os_lock();
         fmc_flash_nor_erase(dfu_base_addr + offset, FMC_FLASH_NOR_ERASE_SECTOR);
-        irq_unlock(irq_key);
+        os_unlock(irq_key);
     }
     else
     {
@@ -1500,10 +1500,10 @@ uint32_t app_ota_write_to_flash(uint16_t img_id, uint32_t offset, uint32_t total
         {
             if ((offset + length + dfu_base_addr) % FMC_SEC_SECTION_LEN)
             {
-                unsigned int irq_key = irq_lock();
+                uint32_t irq_key = os_lock();
                 fmc_flash_nor_erase((dfu_base_addr + offset + length) & ~(FMC_SEC_SECTION_LEN - 1),
                                     FMC_FLASH_NOR_ERASE_SECTOR);
-                irq_unlock(irq_key);
+                os_unlock(irq_key);
             }
         }
     }
@@ -1511,18 +1511,18 @@ uint32_t app_ota_write_to_flash(uint16_t img_id, uint32_t offset, uint32_t total
     if ((!ota_struct.ota_flag.buffer_check_en) && (ota_struct.buffer_check_offset != 0))
     {
         dest_addr = dfu_base_addr + offset + ota_struct.buffer_check_offset;
-        unsigned int irq_key = irq_lock();
+        uint32_t irq_key = os_lock();
         fmc_flash_nor_write(dest_addr, p_void, length);
         fmc_flash_nor_write(dest_addr, ota_struct.p_ota_temp_buf_head,
                             ota_struct.buffer_check_offset);
-        irq_unlock(irq_key);
+        os_unlock(irq_key);
     }
     else
     {
         dest_addr = dfu_base_addr + offset;
-        unsigned int irq_key = irq_lock();
+        uint32_t irq_key = os_lock();
         fmc_flash_nor_write(dest_addr, p_void, length);
-        irq_unlock(irq_key);
+        os_unlock(irq_key);
     }
 
     cache_flush_by_addr((uint32_t *)dest_addr, length);

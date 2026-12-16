@@ -17,15 +17,17 @@
 
 #include <stdint.h>
 #include <time.h>
-#include <zephyr/kernel.h>
+#include <os_timer.h>
 
 APP_LOG_MODULE_REGISTER(app_period);
 
 #define APP_PERIOD_TICK_STEP_SEC  (APP_PERIOD_TICK_MIN_STEP * 60u)
 #define APP_PERIOD_RTC_PATH       "/dev/rtc0"
 #define APP_PERIOD_DIAG_LOG_SEC   10u
+#define APP_PERIOD_DIAG_TIMER_ID  0x31u
 
 static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
+static void *s_diag_timer;
 
 /* Runs from the RTC 1 Hz callback (ISR context) and from the diag timer. */
 static uint32_t rtc_epoch_get(void)
@@ -43,7 +45,7 @@ static uint32_t rtc_epoch_get(void)
     return sec;
 }
 
-static void app_period_diag_cb(struct k_timer *timer)
+static void app_period_diag_cb(void *timer)
 {
     (void)timer;
     uint32_t now = rtc_epoch_get();
@@ -64,8 +66,6 @@ static void app_period_diag_cb(struct k_timer *timer)
              calendar.tm_mday, calendar.tm_hour, calendar.tm_min,
              calendar.tm_sec);
 }
-
-K_TIMER_DEFINE(app_period_diag_timer, app_period_diag_cb, NULL);
 
 static void rtc_second_cb(posix_fd_t fd, void *arg)
 {
@@ -119,8 +119,12 @@ static int period_init(void)
 
     APP_LOGI("period: %u-min boundary ticks off RTC 1Hz",
              (unsigned)APP_PERIOD_TICK_MIN_STEP);
-    k_timer_start(&app_period_diag_timer, K_SECONDS(APP_PERIOD_DIAG_LOG_SEC),
-                  K_SECONDS(APP_PERIOD_DIAG_LOG_SEC));
+    if (os_timer_create(&s_diag_timer, "period_diag", APP_PERIOD_DIAG_TIMER_ID,
+                        APP_PERIOD_DIAG_LOG_SEC * 1000u, true,
+                        app_period_diag_cb))
+    {
+        (void)os_timer_start(&s_diag_timer);
+    }
     return 0;
 }
 

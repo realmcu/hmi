@@ -30,6 +30,10 @@ APP_LOG_MODULE_REGISTER(app_core);
 /* Room for every module registered with APP_MODULE_REGISTER(). */
 #define APP_MODULE_MAX  32u
 
+/* Boundaries of the module registration table, provided by app_module_init.ld. */
+extern const app_module_reg_t _app_module_reg_list_start[];
+extern const app_module_reg_t _app_module_reg_list_end[];
+
 /* Handle for the single app-layer task. Kept for future stop/inspection. */
 static void *s_app_task_handle;
 
@@ -45,7 +49,8 @@ static void app_modules_init_all(void)
     uint8_t prio[APP_MODULE_MAX];
     size_t n = 0u;
 
-    STRUCT_SECTION_FOREACH(app_module_reg, reg)
+    for (const app_module_reg_t *reg = _app_module_reg_list_start;
+         (uintptr_t)reg < (uintptr_t)_app_module_reg_list_end; ++reg)
     {
         if (reg->module == NULL || n >= APP_MODULE_MAX)
         {
