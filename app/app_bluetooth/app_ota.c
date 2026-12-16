@@ -18,6 +18,7 @@
 #include "app_log.h"
 #include "app_msg.h"
 #include "app_ota.h"
+#include "ota_ext.h"
 #include "dfu_api.h"
 #include "dfu_flash.h"
 #include "dfu_main.h"
@@ -187,4 +188,18 @@ bool app_ota_take_switch_request(void)
     bool requested = s_switch_to_ota;
     s_switch_to_ota = false;
     return requested;
+}
+
+/*
+ * Image version table queried by the L2 device-info reply
+ * (watch_l2_cmd_settings.c). The RTL8762D build has no multi-image bank
+ * table yet, so the table stays empty and the device reports 0.0.0.
+ */
+void app_ota_get_img_version(uint8_t *p_data, uint8_t bank)
+{
+    (void)bank;
+    if (p_data != NULL)
+    {
+        p_data[0] = 0u;     /* number of image records */
+    }
 }

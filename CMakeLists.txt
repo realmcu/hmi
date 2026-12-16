@@ -162,7 +162,6 @@ if(TARGET posix_device)
     )
     target_include_directories(posix_port_rtc PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/port/posix
-        ${CMAKE_CURRENT_SOURCE_DIR}/app/app_compat
     )
     target_link_libraries(posix_port_rtc PUBLIC posix_device wristband_platform
                           ${WRISTBAND_SDK_ROOT}/bin/adc.a)

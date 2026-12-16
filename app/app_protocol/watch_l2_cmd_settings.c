@@ -29,7 +29,6 @@ static int rtc_set_epoch(uint32_t sec)
          ? 0 : -1;
 }
 
-#include "app_ota.h"
 #include "patch_header_check.h"
 #include "ota_ext.h"
 

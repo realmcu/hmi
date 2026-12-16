@@ -9,11 +9,11 @@
 
 static bool s_ports_ready;
 
-void posix_port_init_all(void)
+int posix_port_init_all(void)
 {
     if (s_ports_ready)
     {
-        return;
+        return 0;
     }
 
     posix_port_lock_init();
@@ -25,4 +25,5 @@ void posix_port_init_all(void)
     posix_port_uart_init();
 
     s_ports_ready = true;
+    return 0;
 }

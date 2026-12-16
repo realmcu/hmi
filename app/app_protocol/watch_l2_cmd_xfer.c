@@ -10,7 +10,6 @@
 
 /* flash db */
 #include "string.h"
-#include "gui_message.h"
 #include "flashdb.h"
 #include "trace.h"
 /* TODO: app_get_bf() / ui_add_resource() are not implemented yet; stubbed out for now so linking passes.

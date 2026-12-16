@@ -10,8 +10,8 @@ configuration from there.
 | Path | Content |
 | --- | --- |
 | `CMakeLists.txt` | project setup, linker script generation, link and packaging |
-| `app/` | application layer: `app_core/` (event bus, registry, app task), `app_bluetooth/`, `app_protocol/` |
-| `port/` | board/product ports: `flashdb/`, `posix/`, `ui/` |
+| `app/` | application layer: `app_core/` (event bus, registry, app task), `app_bluetooth/`, `app_protocol/`, and the module APIs `app_god/`, `app_haptic/`, `app_health/`, `app_power/` |
+| `port/` | board/product ports: `flashdb/`, `posix/` |
 | `main.c` | application entry |
 | `platform/` | SDK glue: system init, newlib stubs, DFU module |
 | `cmake/arm-none-eabi.cmake` | cross toolchain (`arm-none-eabi-gcc`) |
@@ -33,7 +33,7 @@ the RTL8762D OSIF define and the SDK include paths.
 RTL87x3G watch project. They are carried in the tree as the starting point for
 the port but are not compiled yet: enable them with
 `-DWRISTBAND_WITH_BT=ON` / `-DWRISTBAND_WITH_PORT=ON` once the RTL8762D BLE
-stack (and, for `port/`, the FlashDB / HoneyGUI / device drivers) exist.
+stack (and, for `port/`, the FlashDB / device drivers) exist.
 
 ## Build
 

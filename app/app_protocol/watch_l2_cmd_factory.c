@@ -6,8 +6,6 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_haptic.h"
-#include "app_power.h"
-#include "app_media.h"
 #include "app_health_types.h"
 #include "flashdb_registry.h"
 
