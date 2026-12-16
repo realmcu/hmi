@@ -18,39 +18,39 @@ extern "C" {
 /*============================================================================*
 *                        Flash Layout
 *============================================================================*/
-/*  Flash total size                                16384KB
+/*  Flash total size                                8192KB
 example:
-    1) Reserved:                                       4K (0x00800000)
-    2) OEM Header:                                     4K (0x00801000)
-    3) Factory Code:                                     0K (0x00802000)
-    4) OTA Bank0:                                   1320K (0x00802000)
-        a) OTA Header                    4K (0x00802000)
-        b) Secure boot loader            4K (0x0080D000)
-        c) Patch code                   40K (0x00803000)
-        d) Upperstack  Code            120K (0x0080E000)
-        e) APP code                   1024K (0x0082C000)
-        f) APP data1                   128K (0x0092C000)
-        g) APP data2                     0K (0x0094C000)
-        h) APP data3                     0K (0x0094C000)
-        i) APP data4                     0K (0x0094C000)
-        j) APP data5                     0K (0x0094C000)
-        k) APP data6                     0K (0x0094C000)
-    5) OTA Bank1:                                      0K (0x0094C000)
-        a) OTA Header                    0K (0x00000000)
-        b) Secure boot loader            0K (0x00000000)
-        c) Patch code                    0K (0x00000000)
-        d) Upperstack Code               0K (0x00000000)
-        e) APP code                      0K (0x00000000)
-        f) APP data1                     0K (0x00000000)
-        g) APP data2                     0K (0x00000000)
-        h) APP data3                     0K (0x00000000)
-        i) APP data4                     0K (0x00000000)
-        j) APP data5                     0K (0x00000000)
-        k) APP data6                     0K (0x00000000)
-    6) FTL:                                           16K (0x0094C000)
-    7) OTA Tmp:                                     1024K (0x00950000)
-    8) user data1:                            0K (0x00A50000)
-    9) user data2:                            0K (0x00A50000)
+	1) Reserved:                                       4K (0x00800000)
+	2) OEM Header:                                     4K (0x00801000)
+	3) Factory Code:                                     0K (0x00802000)
+	4) OTA Bank0:                                    568K (0x00802000)
+		a) OTA Header                    4K (0x00802000)
+		b) Patch code                   40K (0x00803000)
+		c) Secure boot loader            4K (0x0080D000)
+		d) Upperstack  Code            120K (0x0080E000)
+		e) APP code                    400K (0x0082C000)
+		f) APP data1                     0K (0x00890000)
+		g) APP data2                     0K (0x00890000)
+		h) APP data3                     0K (0x00890000)
+		i) APP data4                     0K (0x00890000)
+		j) APP data5                     0K (0x00890000)
+		k) APP data6                     0K (0x00890000)
+	5) OTA Bank1:                                      0K (0x00890000)
+		a) OTA Header                    0K (0x00000000)
+		b) Patch code                    0K (0x00000000)
+		c) Secure boot loader            0K (0x00000000)
+		d) Upperstack Code               0K (0x00000000)
+		e) APP code                      0K (0x00000000)
+		f) APP data1                     0K (0x00000000)
+		g) APP data2                     0K (0x00000000)
+		h) APP data3                     0K (0x00000000)
+		i) APP data4                     0K (0x00000000)
+		j) APP data5                     0K (0x00000000)
+		k) APP data6                     0K (0x00000000)
+	6) FTL:                                           16K (0x00890000)
+	7) OTA Tmp:                                      400K (0x00894000)
+	8) user data1:                            0K (0x008F8000)
+	9) user data2:                            0K (0x008F8000)
 */
 
 /*============================================================================*
@@ -58,7 +58,7 @@ example:
 *============================================================================*/
 
 #define FLASH_ADDR                      0x00800000  //Fixed
-#define FLASH_SIZE                      0x01000000  //16384K Bytes
+#define FLASH_SIZE                      0x00800000  //8192K Bytes
 
 /* ========== High Level Flash Layout Configuration ========== */
 #define RESERVED_ADDR                   0x00800000
@@ -68,49 +68,49 @@ example:
 #define FACTORY_CODE_ADDR               0x00802000
 #define FACTORY_CODE_SIZE               0x00000000  //0K Bytes
 #define OTA_BANK0_ADDR                  0x00802000
-#define OTA_BANK0_SIZE                  0x0014A000  //1320K Bytes
-#define OTA_BANK1_ADDR                  0x0094C000
+#define OTA_BANK0_SIZE                  0x0008E000  //568K Bytes
+#define OTA_BANK1_ADDR                  0x00890000
 #define OTA_BANK1_SIZE                  0x00000000  //0K Bytes
-#define FTL_ADDR                        0x0094C000
+#define FTL_ADDR                        0x00890000
 #define FTL_SIZE                        0x00004000  //16K Bytes
-#define OTA_TMP_ADDR                    0x00950000
-#define OTA_TMP_SIZE                    0x00100000  //1024K Bytes
-#define USER_DATA1_ADDR                 0x00A50000
+#define OTA_TMP_ADDR                    0x00894000
+#define OTA_TMP_SIZE                    0x00064000  //400K Bytes
+#define USER_DATA1_ADDR                 0x008F8000
 #define USER_DATA1_SIZE                 0x00000000  //0K Bytes
-#define USER_DATA2_ADDR                 0x00A50000
+#define USER_DATA2_ADDR                 0x008F8000
 #define USER_DATA2_SIZE                 0x00000000  //0K Bytes
 
 /* ========== OTA Bank0 Flash Layout Configuration ========== */
 #define BANK0_OTA_HEADER_ADDR           0x00802000
 #define BANK0_OTA_HEADER_SIZE           0x00001000  //4K Bytes
-#define BANK0_SECURE_BOOT_ADDR          0x0080D000
-#define BANK0_SECURE_BOOT_SIZE          0x00001000  //4K Bytes
 #define BANK0_ROM_PATCH_ADDR            0x00803000
 #define BANK0_ROM_PATCH_SIZE            0x0000A000  //40K Bytes
+#define BANK0_SECURE_BOOT_ADDR          0x0080D000
+#define BANK0_SECURE_BOOT_SIZE          0x00001000  //4K Bytes
 #define BANK0_UPPERSTACK_ADDR           0x0080E000
 #define BANK0_UPPERSTACK_SIZE           0x0001E000  //120K Bytes
 #define BANK0_APP_ADDR                  0x0082C000
-#define BANK0_APP_SIZE                  0x00100000  //1024K Bytes
-#define BANK0_APP_DATA1_ADDR            0x0092C000
-#define BANK0_APP_DATA1_SIZE            0x00020000  //128K Bytes
-#define BANK0_APP_DATA2_ADDR            0x0094C000
+#define BANK0_APP_SIZE                  0x00064000  //400K Bytes
+#define BANK0_APP_DATA1_ADDR            0x00890000
+#define BANK0_APP_DATA1_SIZE            0x00000000  //0K Bytes
+#define BANK0_APP_DATA2_ADDR            0x00890000
 #define BANK0_APP_DATA2_SIZE            0x00000000  //0K Bytes
-#define BANK0_APP_DATA3_ADDR            0x0094C000
+#define BANK0_APP_DATA3_ADDR            0x00890000
 #define BANK0_APP_DATA3_SIZE            0x00000000  //0K Bytes
-#define BANK0_APP_DATA4_ADDR            0x0094C000
+#define BANK0_APP_DATA4_ADDR            0x00890000
 #define BANK0_APP_DATA4_SIZE            0x00000000  //0K Bytes
-#define BANK0_APP_DATA5_ADDR            0x0094C000
+#define BANK0_APP_DATA5_ADDR            0x00890000
 #define BANK0_APP_DATA5_SIZE            0x00000000  //0K Bytes
-#define BANK0_APP_DATA6_ADDR            0x0094C000
+#define BANK0_APP_DATA6_ADDR            0x00890000
 #define BANK0_APP_DATA6_SIZE            0x00000000  //0K Bytes
 
 /* ========== OTA Bank1 Flash Layout Configuration ========== */
 #define BANK1_OTA_HEADER_ADDR           0x00000000
 #define BANK1_OTA_HEADER_SIZE           0x00000000  //0K Bytes
-#define BANK1_SECURE_BOOT_ADDR          0x00000000
-#define BANK1_SECURE_BOOT_SIZE          0x00000000  //0K Bytes
 #define BANK1_ROM_PATCH_ADDR            0x00000000
 #define BANK1_ROM_PATCH_SIZE            0x00000000  //0K Bytes
+#define BANK1_SECURE_BOOT_ADDR          0x00000000
+#define BANK1_SECURE_BOOT_SIZE          0x00000000  //0K Bytes
 #define BANK1_UPPERSTACK_ADDR           0x00000000
 #define BANK1_UPPERSTACK_SIZE           0x00000000  //0K Bytes
 #define BANK1_APP_ADDR                  0x00000000

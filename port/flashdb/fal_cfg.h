@@ -6,18 +6,19 @@
 /*
  * FAL configuration for the RTL8762D internal flash.
  *
- * tools/firmware/flash_map.h reserves APP data1 (0x0092C000, 128 KB) for
- * application data; the three FlashDB partitions use its first 64 KB.
+ * The C18 400K layout has no APP data1; the application data area is the
+ * C18 BANK1_SPORT region (0x008FA000, 128 KB). The three FlashDB partitions
+ * use its first 64 KB.
  * Offsets below are relative to the FAL device base (RTK_FLASH_START_ADDR).
  */
 #define FAL_PART_MAGIC_WORD     0x45503130
 
 #define RTK_FLASH_START_ADDR    0x00800000UL
-#define RTK_FLASH_SIZE          0x01000000UL
+#define RTK_FLASH_SIZE          0x00800000UL
 #define RTK_FLASH_BLOCK_SIZE    0x1000u        /* 4 KB sector */
 #define RTK_FLASH_WRITE_GRAN    1u
 
-#define APP_DATA_ADDR           0x0092C000UL   /* flash_map.h: APP data1 */
+#define APP_DATA_ADDR           0x008FA000UL   /* flash_map.h: C18 BANK1_SPORT_ADDR */
 #define APP_DATA_SIZE           (128u * 1024u)
 
 #define RTK_ONCHIP_FLASH_DEV_NAME   "onchip_flash"
