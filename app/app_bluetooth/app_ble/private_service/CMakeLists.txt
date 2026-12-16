@@ -4,5 +4,5 @@ file(GLOB APP_BLE_SERVICE_SOURCES CONFIGURE_DEPENDS
 # app_ble_ctrl_service.c is already ported and compiled from the parent.
 list(FILTER APP_BLE_SERVICE_SOURCES EXCLUDE REGEX "app_ble_ctrl_service\\.c$")
 
-target_sources(wristband_app PRIVATE ${APP_BLE_SERVICE_SOURCES})
-target_include_directories(wristband_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_sources(app PRIVATE ${APP_BLE_SERVICE_SOURCES})
+target_include_directories(app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

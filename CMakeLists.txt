@@ -173,7 +173,9 @@ endif()
 # executable source so it is linked after wristband_platform, which keeps
 # user_boot_fw_selection() as the first function of FLASH_TEXT.
 add_library(wristband_main STATIC main.c)
-target_link_libraries(wristband_main PUBLIC wristband_common wristband_app)
+target_include_directories(wristband_main PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/app/app_core)
+target_link_libraries(wristband_main PUBLIC wristband_common)
 
 # ---------------------------------------------------------------------------
 # Linker script: app.ld needs the C preprocessor (it #includes mem_config.h)
@@ -227,12 +229,6 @@ set(SDK_BIN "${WRISTBAND_SDK_ROOT}/bin")
 
 target_link_libraries(app PRIVATE
     wristband_platform
-    # APP_MODULE_REGISTER() records live in libwristband_app.a. Pull the
-    # whole archive so unreferenced module objects keep their registration
-    # records, matching the watch project's single-target app build.
-    -Wl,--whole-archive
-    wristband_app
-    -Wl,--no-whole-archive
     wristband_main
     # Pulled after the libraries so the first section of FLASH_TEXT still comes
     # from system_rtl876x.c (user_boot_fw_selection), as in the official images.
