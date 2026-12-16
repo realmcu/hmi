@@ -194,6 +194,11 @@
 		};
 	};
 
+	/* Application-owned pad: MOT_EN (P1_0 / GPIOA7), active low. */
+	zephyr_user: zephyr,user {
+		motor-gpios = <&gpioa 7 GPIO_ACTIVE_LOW>;
+	};
+
 };
 
 &i2c1 {
