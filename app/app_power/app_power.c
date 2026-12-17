@@ -288,6 +288,16 @@ bool app_power_get_charging(bool *charging)
     return true;
 }
 
+bool app_power_get_charger_state(uint8_t *state)
+{
+    if (state == NULL || !s_have_charging)
+    {
+        return false;
+    }
+    *state = s_chg_state;
+    return true;
+}
+
 bool app_power_get_voltage_mv(int16_t *millivolts)
 {
     if (millivolts == NULL || !s_have_voltage)

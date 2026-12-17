@@ -10,6 +10,7 @@
 #include "watch_l2_cmd_xfer.h"
 #include "watch_l2_cmd_conn_param.h"
 #include "watch_l2_cmd_god_mode.h"
+#include "watch_l2_cmd_status.h"
 
 /**
  * @brief  Register every L2 command handler in one place.
@@ -44,6 +45,7 @@ static int watch_l2_handlers_register(void)
     watch_l2_xfer_register();
     watch_l2_conn_param_register();
     watch_l2_god_mode_register();
+    watch_l2_status_register();
     return 0;
 }
 
