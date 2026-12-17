@@ -3,14 +3,13 @@
 *               Copyright(c) 2015, Realtek Semiconductor Corporation. All rights reserved.
 *********************************************************************************************************
 * @file      board.h
-* @brief
-* @details
-* @author
-* @date
-* @version
+* @brief     Board and product configuration of the C18 screenless wristband.
+*
+* The RTL8762D SDK sources include this file directly.  This product has no
+* display, no buttons and no touch input; the 6-axis sensor, battery gauge,
+* charger and heart-rate sensor are the hardware on the board.
 * *********************************************************************************************************
 */
-
 
 #ifndef _BOARD_H_
 #define _BOARD_H_
@@ -21,67 +20,49 @@ extern "C" {
 
 #include "rtl876x_pinmux.h"
 
+/*============================================================================*
+ *                        Product hardware profile
+ *============================================================================*/
 #define CONFIG_DLPS_EN                          1
+
 #define FEATURE_GSENSOR                         1
-#define FEATURE_DISPLAY                         1
-#define FEATURE_INTERACTION                     1
 #define FEATURE_BATTERY_DETECT                  1
 #define FEATURE_MOTOR                           1
 #define FEATURE_CHARGER                         1
-#define FEATURE_INPUT                           1
 #define FEATURE_HEART_RATE_SENSOR               1
-#define FEATURE_GSENSOR_ALGORITHM               1
-#define FEATURE_AIRSYNC                         0
-#define FEATURE_HID                             0
-#define FEATURE_VOICE                           0
-#define SUPPORT_SILENT_OTA                      1
-#define TOUCH_GESTURE                           1
-#define FEATURE_8763BF                          1
-/*to be merge with button interaction*/
-#define SERVICE_NUM                             4
-#define APP_PRIVACY_EN                          1
-#define FEATURE_PSRAM                           1
 
-#define BLE_AUTO_TEST                           0
+#define FEATURE_DISPLAY                         0   /* screenless band */
+#define FEATURE_INPUT                           0   /* no buttons */
+#define TOUCH_GESTURE                           0   /* no touch */
+
 /*============================================================================*
  *                              OTA Config
  *============================================================================*/
 #define SUPPORT_NORMAL_OTA                          1
-#define ENABLE_AUTO_BANK_SWITCH                     0 //for qc test
+#define ENABLE_AUTO_BANK_SWITCH                     0
 #define ENABLE_BANK_SWITCH_COPY_APP_DATA            1
-#define ENABLE_SLAVE_REQUEST_UPDATE_COON_PARA       0
 #define F_BT_LE_5_0_SET_PHY_SUPPORT                 1
-#define SUPPORT_OTA_PROTOCOL_TYPE_CHARACTERISTIC    1
-
-extern uint8_t g_ota_mode;
 #define DFU_TEMP_BUFFER_SIZE                        2048
-#define DFU_BUFFER_CHECK_ENABLE                     0x1//(g_ota_mode & 0x1)
+#define DFU_BUFFER_CHECK_ENABLE                     0x1
+#define APP_PRIVACY_EN                              1
 
-
-#if (ENABLE_SLAVE_REQUEST_UPDATE_COON_PARA ==1)
-/*interval 1.25ms/step,    supervision_timeout 10ms/step*/
-#define CONNECT_INTERVAL_MIN                        0x6  /* (7.5ms) */
-#define CONNECT_INTERVAL_MAX                        0x6  /* (7.5ms) */
-#define CONNECT_LATENCY                             0x0
-#define SUPERVISION_TIMEOUT                         1000 /* (10s) */
-#endif
-/*============================================================================*/
-
-
+/*============================================================================*
+ *                              DLPS Config
+ *============================================================================*/
 /* if use user define dlps enter/dlps exit callback function */
-#define USE_USER_DEFINE_DLPS_EXIT_CB      1
-#define USE_USER_DEFINE_DLPS_ENTER_CB     1
+#define USE_USER_DEFINE_DLPS_EXIT_CB                1
+#define USE_USER_DEFINE_DLPS_ENTER_CB               1
 
 /* if use any peripherals below, #define it 1 */
 
-#define USE_I2C0_DLPS               0
-#define USE_I2C1_DLPS               1
+#define USE_I2C0_DLPS               1   /* LSM6DSO 6-axis */
+#define USE_I2C1_DLPS               1   /* VC930x heart rate */
 #define USE_TIM_DLPS                1
 #define USE_QDECODER_DLPS           0
 #define USE_IR_DLPS                 0
 #define USE_RTC_DLPS                1
-#define USE_ADC_DLPS                1
-#define USE_SPI0_DLPS               0
+#define USE_ADC_DLPS                1   /* battery gauge / charger detect */
+#define USE_SPI0_DLPS               1
 #define USE_SPI1_DLPS               1
 #define USE_SPI2W_DLPS              0
 #define USE_KEYSCAN_DLPS            0
@@ -89,10 +70,11 @@ extern uint8_t g_ota_mode;
 #define USE_GPIO_DLPS               1
 #define USE_PWM0_DLPS               0
 #define USE_PWM1_DLPS               0
-#define USE_PWM2_DLPS               1
+#define USE_PWM2_DLPS               1   /* motor PWM */
 #define USE_PWM3_DLPS               0
-#define USE_IF8080_DLPS             1
-#define USE_UART0_DLPS              1
+#define USE_IF8080_DLPS             0   /* screenless band */
+#define USE_LCD_DLPS                0   /* screenless band */
+#define USE_UART0_DLPS              1   /* LOG + UART download (P3_0) */
 #define USE_UART1_DLPS              1
 #define USE_LOG_UART2_DLPS          0
 
@@ -119,15 +101,8 @@ extern uint8_t g_ota_mode;
                                      |USE_USER_DEFINE_DLPS_EXIT_CB\
                                      |USE_LCD_DLPS)
 
-
-
-
-
-
-
 #ifdef __cplusplus
 }
 #endif
 
-#endif  /* _BOARD_H_ */
-
+#endif /* _BOARD_H_ */

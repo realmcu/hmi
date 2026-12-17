@@ -1,0 +1,173 @@
+/*
+ * Application-level haptic policy on top of /dev/motor0.
+ *
+ * The POSIX motor port owns the MOT_EN pad, PWM carrier and electrical
+ * limits.  This module only maps product intents (UI clicks, countdown,
+ * notification) to short bounded pulses, so application code never writes
+ * a board pin directly.
+ */
+#include "app_haptic.h"
+#include "app_event.h"
+#include "app_event_defs.h"
+#include "app_log.h"
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "posix.h"
+#include "posix_port.h"
+#include "ioctls/posix_ioctl_motor.h"
+
+APP_LOG_MODULE_REGISTER(app_haptic);
+
+#define HAPTIC_DEVICE_PATH  "/dev/motor0"
+#define HAPTIC_ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
+
+typedef struct
+{
+    uint16_t duration_ms;
+    uint8_t  strength;
+} haptic_ui_profile_t;
+
+static const haptic_ui_profile_t s_ui_profiles[] =
+{
+    [APP_HAPTIC_UI_PAGE]      = { 18u, 60u },
+    [APP_HAPTIC_UI_WHEEL]     = {  8u, 50u },
+    [APP_HAPTIC_UI_DIAL]      = { 10u, 55u },
+    [APP_HAPTIC_UI_COUNTDOWN] = { 30u, 70u },
+    [APP_HAPTIC_UI_POPUP]     = { 24u, 60u },
+};
+
+static posix_fd_t s_fd = POSIX_FD_NULL;
+static bool       s_ready;
+
+static int haptic_ensure_open(void)
+{
+    if (s_fd != POSIX_FD_NULL)
+    {
+        return 0;
+    }
+
+    (void)posix_port_init_all();
+    s_fd = posix_open(HAPTIC_DEVICE_PATH);
+    if (s_fd == POSIX_FD_NULL)
+    {
+        return -ENODEV;
+    }
+    (void)posix_ioctl(s_fd, POSIX_MOTOR_IOCTL_STOP, NULL);
+    return 0;
+}
+
+static void on_haptic_request(app_event_id_t id, const void *payload,
+                              size_t len, void *user)
+{
+    (void)id;
+    (void)user;
+    if (payload == NULL || len != sizeof(uint32_t))
+    {
+        return;
+    }
+
+    const uint32_t packed = *(const uint32_t *)payload;
+    const uint8_t action = (uint8_t)(packed & 0xFFu);
+    const uint8_t strength = (uint8_t)((packed >> 8) & 0xFFu);
+    const uint16_t duration_ms = (uint16_t)((packed >> 16) & 0xFFFFu);
+
+    switch (action)
+    {
+    case APP_HAPTIC_REQ_START:
+        (void)app_haptic_start(strength);
+        break;
+    case APP_HAPTIC_REQ_STOP:
+        (void)app_haptic_stop();
+        break;
+    case APP_HAPTIC_REQ_PULSE:
+        (void)app_haptic_pulse(duration_ms, strength);
+        break;
+    default:
+        break;
+    }
+}
+
+int app_haptic_start(uint8_t strength)
+{
+    if (haptic_ensure_open() != 0)
+    {
+        return -ENODEV;
+    }
+    return posix_ioctl(s_fd, POSIX_MOTOR_IOCTL_START, &strength) == POSIX_OK
+           ? 0 : -EIO;
+}
+
+int app_haptic_stop(void)
+{
+    if (s_fd == POSIX_FD_NULL)
+    {
+        return 0;
+    }
+    return posix_ioctl(s_fd, POSIX_MOTOR_IOCTL_STOP, NULL) == POSIX_OK
+           ? 0 : -EIO;
+}
+
+int app_haptic_pulse(uint16_t duration_ms, uint8_t strength)
+{
+    if (duration_ms == 0u)
+    {
+        return app_haptic_stop();
+    }
+    if (haptic_ensure_open() != 0)
+    {
+        return -ENODEV;
+    }
+
+    posix_motor_pulse_t pulse =
+    {
+        .duration_ms = duration_ms,
+        .strength    = strength,
+    };
+    return posix_ioctl(s_fd, POSIX_MOTOR_IOCTL_PULSE, &pulse) == POSIX_OK
+           ? 0 : -EIO;
+}
+
+bool app_haptic_ready(void)
+{
+    return s_ready;
+}
+
+void app_haptic_ui(app_haptic_ui_t kind)
+{
+    if ((unsigned)kind >= HAPTIC_ARRAY_LEN(s_ui_profiles))
+    {
+        return;
+    }
+    const haptic_ui_profile_t *profile = &s_ui_profiles[kind];
+    (void)app_haptic_pulse(profile->duration_ms, profile->strength);
+}
+
+static int app_haptic_init(void)
+{
+    if (app_event_subscribe(EVT_HAPTIC_REQUEST, on_haptic_request, NULL) != 0)
+    {
+        APP_LOGE("EVT_HAPTIC_REQUEST subscribe failed");
+        return -1;
+    }
+
+    const int rc = haptic_ensure_open();
+    s_ready = (rc == 0);
+    if (!s_ready)
+    {
+        APP_LOGE("open %s failed", TRACE_STRING(HAPTIC_DEVICE_PATH));
+        return -1;
+    }
+    return 0;
+}
+
+const app_module_t app_haptic_module =
+{
+    .name = "haptic",
+    .init = app_haptic_init,
+};
+
+APP_MODULE_REGISTER(app_haptic_module, 105);

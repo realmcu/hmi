@@ -8,6 +8,8 @@ void posix_port_adc_init(void);
 void posix_port_spi_init(void);
 void posix_port_i2c_init(void);
 void posix_port_gpio_init(void);
+void posix_port_pwm_init(void);
+void posix_port_motor_init(void);
 void posix_port_uart_init(void);
 
 /* OS hooks used by the posix core (lock + ISR detection). */

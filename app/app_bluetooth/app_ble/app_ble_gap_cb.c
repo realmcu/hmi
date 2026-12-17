@@ -16,6 +16,8 @@
 /*============================================================================*
  *                              Header Files
  *============================================================================*/
+#include <string.h>
+
 #include <gap.h>
 #include <gap_le.h>
 #include <gap_bond_le.h>
@@ -24,6 +26,7 @@
 #include "app_ble_gap_cb.h"
 #include "app_ble_gap_init.h"
 #include "honey_protocol_log.h"
+#include "board.h"
 #include "trace.h"
 
 /**

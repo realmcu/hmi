@@ -17,8 +17,8 @@ configuration from there.
 | `cmake/arm-none-eabi.cmake` | cross toolchain (`arm-none-eabi-gcc`) |
 | `app.ld` | GNU ld script (preprocessed to `build/app.ld.gen`) |
 | `mem_config.h` | RAM split: app global / heap / share cache |
-| `board.h` | product feature matrix and DLPS peripheral switches |
-| `otp_config.h` | OTA, reboot record, upperstack and log settings |
+| `board.h` | product hardware profile and the OTA / BLE switches the SDK includes |
+| `otp_config.h` | platform, OTA timeout, upperstack and log settings |
 | `mp.ini` | MP header content used by `prepend_header` |
 | `tools/` | helper scripts (`build.sh`) and `tools/firmware/` (flash map + prebuilt OTA header / patch / fsbl / upperstack images) |
 | `build/` | generated output, created by CMake |

@@ -152,6 +152,8 @@ if(TARGET posix_device)
         ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_spi.c
         ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_i2c.c
         ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_gpio.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_pwm.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_motor.c
         ${CMAKE_CURRENT_SOURCE_DIR}/port/posix/posix_port_uart.c
         ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_rtc.c
         ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_adc.c
@@ -160,6 +162,7 @@ if(TARGET posix_device)
         ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_gpio.c
         ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_pinmux.c
         ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_rcc.c
+        ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_tim.c
         ${WRISTBAND_SDK_ROOT}/src/mcu/peripheral/rtl876x_uart.c
     )
     target_include_directories(posix_port_rtc PUBLIC

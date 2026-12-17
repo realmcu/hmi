@@ -27,6 +27,7 @@
 #include "dfu_service.h"
 #include "ota_service.h"
 #include "patch_header_check.h"
+#include "version.h"
 
 APP_LOG_MODULE_REGISTER(app_ota);
 
@@ -193,14 +194,30 @@ bool app_ota_take_active_reset_request(uint8_t *mode)
 
 /*
  * Image version table queried by the L2 device-info reply
- * (watch_l2_cmd_settings.c). The RTL8762D build has no multi-image bank
- * table yet, so the table stays empty and the device reports 0.0.0.
+ * (watch_l2_cmd_settings.c). Only the running MCUAPP version is reported; the
+ * RTL8762D build has no multi-image bank table yet.
  */
 void app_ota_get_img_version(uint8_t *p_data, uint8_t bank)
 {
     (void)bank;
-    if (p_data != NULL)
+    if (p_data == NULL)
     {
-        p_data[0] = 0u;     /* number of image records */
+        return;
+    }
+
+    /* Record layout: 2-byte image id + 8-byte version, read by
+     * watch_l2_cmd_settings.c as:
+     *   [63:56] major, [55:48] minor, [47:32] revision, [31:0] build. */
+    const uint64_t version = ((uint64_t)VERSION_MAJOR << 56) |
+                             ((uint64_t)VERSION_MINOR << 48) |
+                             ((uint64_t)VERSION_REVISION << 32) |
+                             (uint64_t)VERSION_BUILDNUM;
+
+    p_data[0] = 1u;                         /* number of image records */
+    p_data[1] = (uint8_t)(IMG_MCUAPP & 0xffu);
+    p_data[2] = (uint8_t)(IMG_MCUAPP >> 8);
+    for (uint8_t i = 0u; i < 8u; i++)
+    {
+        p_data[3u + i] = (uint8_t)(version >> (8u * i));
     }
 }

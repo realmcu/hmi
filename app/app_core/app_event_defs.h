@@ -123,6 +123,17 @@ enum
                                         *            or for TODAY:
                                         *            [8:11] steps, [12:15] distance_m,
                                         *            [16:19] calories_dkcal */
+
+    /* IMU / screenless interaction (0x1200~)
+     *
+     * The LSM6DSO is sampled at 26 Hz.  The sample event carries the latest
+     * accelerometer and gyroscope frame; a tap on the band is the virtual key
+     * of this screenless product.
+     */
+    EVT_IMU_SAMPLE           = 0x1200, /* payload: int16_t[6]
+                                        *   [0:2] accel x,y,z, 512 LSB = 1 g
+                                        *   [3:5] gyro x,y,z, 8.75 mdps/LSB */
+    EVT_IMU_TAP              = 0x1201, /* payload: uint8_t, 1 = impact, 2 = double tap */
 };
 
 

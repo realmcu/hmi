@@ -12,6 +12,7 @@
 
 #include "posix.h"
 #include "ioctls/posix_ioctl_adc.h"
+#include "posix_port_adc.h"
 #include "rtl876x_adc.h"
 #include "rtl876x_pinmux.h"
 #include "rtl876x_rcc.h"
@@ -83,13 +84,15 @@ static int adc_select(int channel)
     return POSIX_OK;
 }
 
-static int adc_read_raw(int channel, uint32_t *out)
+static int adc_read_raw(int channel, bool bypass, uint32_t *out)
 {
     int rc = adc_select(channel);
     if (rc != POSIX_OK)
     {
         return rc;
     }
+
+    ADC_BypassCmd((uint8_t)channel, bypass ? ENABLE : DISABLE);
 
     /* Re-arm the one-shot: disabling and enabling starts a fresh conversion. */
     ADC_ClearINTPendingBit(ADC, ADC_INT_ONE_SHOT_DONE);
@@ -107,6 +110,10 @@ static int adc_read_raw(int channel, uint32_t *out)
     ADC_ClearINTPendingBit(ADC, ADC_INT_ONE_SHOT_DONE);
 
     *out = ADC_ReadRawData(ADC, 0u);
+    if (bypass)
+    {
+        ADC_BypassCmd((uint8_t)channel, DISABLE);
+    }
     return POSIX_OK;
 }
 
@@ -162,7 +169,7 @@ static int adc_ioctl(void *drv_data, void *file_priv, unsigned long cmd, void *a
             }
 
             uint32_t raw = 0u;
-            int rc = adc_read_raw(*channel, &raw);
+            int rc = adc_read_raw(*channel, false, &raw);
             if (rc != POSIX_OK)
             {
                 return rc;
@@ -176,6 +183,31 @@ static int adc_ioctl(void *drv_data, void *file_priv, unsigned long cmd, void *a
 
             ADC_ErrorStatus err = NO_ERROR;
             const float mv = ADC_GetVoltage(DIVIDE_SINGLE_MODE, (int32_t)raw, &err);
+            if (err < 0)
+            {
+                return POSIX_ERR_INVAL;
+            }
+            *channel = (int)mv;
+            return (int)mv;
+        }
+
+    case POSIX_ADC_IOCTL_READ_CHANNEL_BYPASS_MV:
+        {
+            int *channel = (int *)arg;
+            if (channel == NULL)
+            {
+                return POSIX_ERR_INVAL;
+            }
+
+            uint32_t raw = 0u;
+            int rc = adc_read_raw(*channel, true, &raw);
+            if (rc != POSIX_OK)
+            {
+                return rc;
+            }
+
+            ADC_ErrorStatus err = NO_ERROR;
+            const float mv = ADC_GetVoltage(BYPASS_SINGLE_MODE, (int32_t)raw, &err);
             if (err < 0)
             {
                 return POSIX_ERR_INVAL;
