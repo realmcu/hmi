@@ -261,13 +261,13 @@ target_link_options(app PRIVATE
 )
 
 set_target_properties(app PROPERTIES
-    OUTPUT_NAME "app"
+    OUTPUT_NAME "wristband"
     SUFFIX ".elf"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
 
 # ---------------------------------------------------------------------------
-# Packaging: elf -> app.bin -> OTA header -> MP image with md5 in the name
+# Packaging: elf -> wristband.bin -> OTA header -> MP image with md5 in the name
 # ---------------------------------------------------------------------------
 set(BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/bin")
 
@@ -282,15 +282,17 @@ set(PREPEND_HEADER
 set(MD5_TOOL "${WRISTBAND_SDK_ROOT}/tool/md5/md5${TOOL_SUFFIX}")
 
 add_custom_command(TARGET app POST_BUILD
+    # Start from a clean bin directory so each build only keeps its own images.
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "${BIN_DIR}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${BIN_DIR}"
     COMMAND ${CMAKE_OBJCOPY} -O binary -S $<TARGET_FILE:app>
-            "${BIN_DIR}/app.bin" --remove-section=App.trace
+            "${BIN_DIR}/wristband.bin" --remove-section=App.trace
     COMMAND ${CMAKE_OBJCOPY} -O binary -S $<TARGET_FILE:app>
-            "${BIN_DIR}/app.trace" --only-section=App.trace
-    COMMAND "${PREPEND_HEADER}" -t app_code -b 9 -p "${BIN_DIR}/app.bin"
+            "${BIN_DIR}/wristband.trace" --only-section=App.trace
+    COMMAND "${PREPEND_HEADER}" -t app_code -b 9 -p "${BIN_DIR}/wristband.bin"
             -m 1 -c sha256 -a "${WRISTBAND_SDK_ROOT}/tool/key.json"
             -i "${WRISTBAND_BOARD_DIR}/mp.ini"
-    COMMAND "${MD5_TOOL}" "${BIN_DIR}/app_MP.bin"
-    COMMENT "Packaging app.bin into MP image"
+    COMMAND "${MD5_TOOL}" "${BIN_DIR}/wristband_MP.bin"
+    COMMENT "Packaging wristband.bin into MP image"
     VERBATIM
 )

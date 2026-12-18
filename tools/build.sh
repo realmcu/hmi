@@ -72,9 +72,9 @@ BUILD_ARGS=(--build "${BUILD_DIR}")
 [[ "${VERBOSE}" -eq 1 ]] && BUILD_ARGS+=(--verbose)
 cmake "${BUILD_ARGS[@]}"
 
-IMAGE="$(ls -t "${BUILD_DIR}"/bin/app_MP_*.bin 2>/dev/null | head -n 1 || true)"
+IMAGE="$(ls -t "${BUILD_DIR}"/bin/wristband_MP_*.bin 2>/dev/null | head -n 1 || true)"
 if [[ -z "${IMAGE}" ]]; then
-    echo "no app_MP_*.bin produced in ${BUILD_DIR}/bin" >&2
+    echo "no wristband_MP_*.bin produced in ${BUILD_DIR}/bin" >&2
     exit 1
 fi
 

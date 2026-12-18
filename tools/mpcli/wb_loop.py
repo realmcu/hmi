@@ -390,7 +390,7 @@ def main():
     parser.add_argument("--out", default=os.path.join(os.path.expanduser("~"),
                                                       ".wristband-log", "run"))
     parser.add_argument("--json", help="mptoolconfig.json for the flash command")
-    parser.add_argument("--image", help="MP tool image (app_MP.bin); builds the json automatically")
+    parser.add_argument("--image", help="MP tool image (wristband_MP.bin); builds the json automatically")
     parser.add_argument("--address", default="0x0082C000", help="flash address for --image")
     parser.add_argument("--strap", default="rts",
                         choices=["none", "rts", "dtr", "break", "tx0"],

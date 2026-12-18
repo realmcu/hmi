@@ -34,10 +34,13 @@ tools\build.cmd rebuild
 
 - Toolchain is Arm GNU Toolchain 13.2.rel1: `~/.local/arm-gnu/bin` on this Linux box, `D:\Arm GNU Toolchain arm-none-eabi\13.2 Rel1\bin` on the Windows workstation. Both scripts honour `ARM_TOOLCHAIN_DIR`.
 - The script always re-runs the CMake configure step, so edits to `CMakeLists.txt`, `app.ld`, `mem_config.h` or the flash map are picked up automatically.
-- Output: `build/app.elf`, `build/wristband.map` and `build/bin/`:
-  - `app.bin` -- image with the OTA header, this is what the flash scripts write
-  - `app.trace` -- trace strings used by the log decoder, must come from the same build
-  - `app_MP_*.bin` -- MP tool image (not used by the J-Link scripts)
+- Output: `build/wristband.elf`, `build/wristband.map` and `build/bin/`:
+  - `wristband.bin` -- image with the OTA header, this is what the flash scripts write
+  - `wristband.trace` -- trace strings used by the log decoder, must come from the same build
+  - `wristband_MP_*.bin` -- MP tool image (not used by the J-Link scripts)
+
+`build/bin/` is cleared before each packaging step, so only the images from the
+latest build are kept.
 
 ### Common issues
 
@@ -64,7 +67,7 @@ Linux uploads the image and `flash_local.cmd` to `%TEMP%`, then runs the flash r
 ```bash
 ./tools/jlink/flash_linux2win.sh
 WIN_HOST=other-pc ./tools/jlink/flash_linux2win.sh
-FW=/path/app.bin ADDR=0x0082C000 ./tools/jlink/flash_linux2win.sh
+FW=/path/wristband.bin ADDR=0x0082C000 ./tools/jlink/flash_linux2win.sh
 DRY=1 ./tools/jlink/flash_linux2win.sh  # print the plan only
 ```
 
@@ -80,7 +83,7 @@ DRY=1 ./tools/jlink/flash_local.sh      # print the commander script only
 
 ```bat
 tools\jlink\flash_local.cmd
-tools\jlink\flash_local.cmd C:\path\app.bin 0x0082C000
+tools\jlink\flash_local.cmd C:\path\wristband.bin 0x0082C000
 set NORESET=1 & tools\jlink\flash_local.cmd
 ```
 
@@ -88,7 +91,7 @@ set NORESET=1 & tools\jlink\flash_local.cmd
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FW` | `build/bin/app.bin` | image to write |
+| `FW` | `build/bin/wristband.bin` | image to write |
 | `ADDR` | `0x0082C000` | app slot in the OTA bank |
 | `WIN_HOST` | `main-win-pc` | SSH alias of the Windows workstation |
 | `JLINK_EXE` / `JLINK_CMD` | auto-detected | J-Link commander |
@@ -96,7 +99,7 @@ set NORESET=1 & tools\jlink\flash_local.cmd
 ### How it works and notes
 
 - `loadbin` then `verifybin`, followed by a reset, so the board reboots straight into the new image.
-- Only `app.bin` is written, not `app_MP_*.bin`: the J-Link path writes the image with its 1 KB OTA header at `0x0082C000`, the MP header belongs to the MPTool path.
+- Only `wristband.bin` is written, not `wristband_MP_*.bin`: the J-Link path writes the image with its 1 KB OTA header at `0x0082C000`, the MP header belongs to the MPTool path.
 - J-Link 6.94 only reads `JLinkDevices.xml` next to `JLinkARM.dll`. Register the device once per installation:
 
   ```bat
@@ -116,7 +119,7 @@ set NORESET=1 & tools\jlink\flash_local.cmd
 
 ## 3. Viewing LOG
 
-The log stream is binary framed. It must be decoded by DebugAnalyzer with the `app.trace` of the **same build**; raw text tools only show garbage. Default port is `COM10 @ 115200` on this EVB (enumerated as `JLink CDC UART Port`); when the LOG comes out of the FT232 instead, pass `PORT=COM3` (or whatever the FT232 enumerates as).
+The log stream is binary framed. It must be decoded by DebugAnalyzer with the `wristband.trace` of the **same build**; raw text tools only show garbage. Default port is `COM10 @ 115200` on this EVB (enumerated as `JLink CDC UART Port`); when the LOG comes out of the FT232 instead, pass `PORT=COM3` (or whatever the FT232 enumerates as).
 
 The real wristband on `main-win-pc` is a different setup (no J-Link, UART download
 over `COM8`, control lines on `COM9`); see section 4 below and `board.md`.
@@ -148,7 +151,7 @@ NORESET=1 ./tools/log/log-local.sh                         # board already runni
 JLINK_CMD=$HOME/.local/JLink_Linux_V692_x86_64/JLinkExe ./tools/log/log-local.sh
 ```
 
-`log-local.sh` starts the Linux `ConsoleDebugAnalyzer` (`tools/log/log-tool/console`), resets the board through the local J-Link, captures for `DURATION` seconds and prints the decoded log. It generates `build/log/console-debug-analyzer.json` with the current `build/bin/app.trace`, so build and decode always match. The decoder is told `-partNum RTL87X2D`; it does not know the string `RTL8762D`.
+`log-local.sh` starts the Linux `ConsoleDebugAnalyzer` (`tools/log/log-tool/console`), resets the board through the local J-Link, captures for `DURATION` seconds and prints the decoded log. It generates `build/log/console-debug-analyzer.json` with the current `build/bin/wristband.trace`, so build and decode always match. The decoder is told `-partNum RTL87X2D`; it does not know the string `RTL8762D`.
 
 `./tools/log/log.sh local` still exists and only saves the raw stream (`build/log_*.bin`) for Windows.
 
@@ -156,7 +159,7 @@ JLINK_CMD=$HOME/.local/JLink_Linux_V692_x86_64/JLinkExe ./tools/log/log-local.sh
 
 - `NORESET=1` is for watching a running board; the boot banner only appears after a reset.
 - The `Error: Log is broken, level 3.CheckSum Error!` line is emitted by the decoder when a single frame fails its checksum (usually the first frame after reset); later lines decode normally and can be ignored.
-- `[BOOT] !!!SDK Ver: !!ERROR!!` is a missing trace string in `app.trace`, not a firmware failure.
+- `[BOOT] !!!SDK Ver: !!ERROR!!` is a missing trace string in `wristband.trace`, not a firmware failure.
 
 ---
 

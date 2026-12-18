@@ -71,12 +71,14 @@ app data at `0x008FA000`), and `mem_config.h` gives the app 80 KByte of the
 
 | File | Content |
 | --- | --- |
-| `build/app.elf` | linked application |
+| `build/wristband.elf` | linked application |
 | `build/wristband.map` | linker map |
-| `build/bin/app.bin` | image with OTA header (`app_code`, sha256) |
-| `build/bin/app.trace` | trace section extracted from the image |
-| `build/bin/app_MP_*.bin` | MP tool image, MD5 in the file name |
+| `build/bin/wristband.bin` | image with OTA header (`app_code`, sha256) |
+| `build/bin/wristband.trace` | trace section extracted from the image |
+| `build/bin/wristband_MP_*.bin` | MP tool image, MD5 in the file name |
 
-The image is flashed like the SDK examples: `app_MP_*.bin` through the Realtek
+每次重新链接生成镜像时会先清空 `build/bin/`，再写入本次构建的产物，因此不会累积旧的 bin。
+
+The image is flashed like the SDK examples: `wristband_MP_*.bin` through the Realtek
 MP tool, together with the matching upperstack / OTA header / patch images from
 `sdk/bin/default_bin` and `sdk/bin/upperstack_img`.

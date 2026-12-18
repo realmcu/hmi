@@ -11,10 +11,10 @@ if "%PORT%"=="" set "PORT=COM10"
 if "%BAUD%"=="" set "BAUD=115200"
 if "%DURATION%"=="" set "DURATION=10"
 if "%NORESET%"=="" set "NORESET=0"
-if "%TRACE%"=="" set "TRACE=%ROOT%\build\bin\app.trace"
+if "%TRACE%"=="" set "TRACE=%ROOT%\build\bin\wristband.trace"
 
 if not exist "%TRACE%" (
-    echo [log] app trace not found: %TRACE%
+    echo [log] wristband trace not found: %TRACE%
     echo [log] run tools\build.cmd first
     exit /b 1
 )

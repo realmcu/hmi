@@ -44,8 +44,8 @@ if [ -z "$UART_PORT" ] || [ -z "$CTRL_PORT" ]; then
     exit 1
 fi
 
-TRACE="$ROOT_DIR/build/bin/app.trace"
-[ -f "$TRACE" ] || { echo "[wb] app trace not found: $TRACE (run ./tools/build.sh first)" >&2; exit 1; }
+TRACE="$ROOT_DIR/build/bin/wristband.trace"
+[ -f "$TRACE" ] || { echo "[wb] wristband trace not found: $TRACE (run ./tools/build.sh first)" >&2; exit 1; }
 
 RUN_ARGS=(--log-port "$LOG_PORT" --ctrl-port "$CTRL_PORT" --uart-port "$UART_PORT"
           --reset-port "$RESET_PORT" --baud "$BAUD" --duration "$DURATION"
@@ -62,8 +62,8 @@ case "$CMD" in
         python3 "$ROOT_DIR/tools/mpcli/wb_loop.py" probe "${RUN_ARGS[@]}"
         ;;
     flash)
-        IMG="$ROOT_DIR/build/bin/app_MP.bin"
-        [ -f "$IMG" ] || { echo "[wb] app_MP.bin not found: $IMG (run ./tools/build.sh)" >&2; exit 1; }
+        IMG="$ROOT_DIR/build/bin/wristband_MP.bin"
+        [ -f "$IMG" ] || { echo "[wb] wristband_MP.bin not found: $IMG (run ./tools/build.sh)" >&2; exit 1; }
         python3 "$ROOT_DIR/tools/mpcli/wb_loop.py" flash "${RUN_ARGS[@]}" --image "$IMG" --address "$APP_ADDR"
         ;;
     *)

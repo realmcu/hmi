@@ -52,8 +52,8 @@ SCP_CMD="${WIN_TEMP//\\//}/wristband_log_${STAMP}.cmd"
 REMOTE_TRACE="${WIN_TEMP}\\wristband_app_${STAMP}.trace"
 SCP_TRACE="${WIN_TEMP//\\//}/wristband_app_${STAMP}.trace"
 
-TRACE="$ROOT_DIR/build/bin/app.trace"
-[ -f "$TRACE" ] || { echo "[log] app trace not found: $TRACE (run ./tools/build.sh first)" >&2; exit 1; }
+TRACE="$ROOT_DIR/build/bin/wristband.trace"
+[ -f "$TRACE" ] || { echo "[log] wristband trace not found: $TRACE (run ./tools/build.sh first)" >&2; exit 1; }
 
 # Provision DebugAnalyzer once, so the repo copy is what runs on Windows.
 WIN_PROFILE="$(ssh -o BatchMode=yes "$WIN_HOST" 'echo %USERPROFILE%' | tr -d '\r' | head -n 1)"

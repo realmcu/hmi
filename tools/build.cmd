@@ -32,6 +32,6 @@ if "%JOBS%"=="" (
 if errorlevel 1 exit /b 1
 
 set "IMG="
-for /f "delims=" %%f in ('dir /b /o-d "%ROOT%\build\bin\app_MP_*.bin" 2^>nul') do if not defined IMG set "IMG=%ROOT%\build\bin\%%f"
+for /f "delims=" %%f in ('dir /b /o-d "%ROOT%\build\bin\wristband_MP_*.bin" 2^>nul') do if not defined IMG set "IMG=%ROOT%\build\bin\%%f"
 if defined IMG echo [build] image = %IMG%
 exit /b 0

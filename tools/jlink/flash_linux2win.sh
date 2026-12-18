@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 #
-# Flash build/bin/app.bin through J-Link on a Windows workstation reached over
+# Flash build/bin/wristband.bin through J-Link on a Windows workstation reached over
 # SSH (same role as the watch project's flash-linux2win-app.sh).
 #
 # Usage:
 #   ./tools/jlink/flash_linux2win.sh
-#   FW=/path/app.bin ADDR=0x0082C000 ./tools/jlink/flash_linux2win.sh
+#   FW=/path/wristband.bin ADDR=0x0082C000 ./tools/jlink/flash_linux2win.sh
 #   WIN_HOST=other-pc ./tools/jlink/flash_linux2win.sh
 #   DRY=1 ./tools/jlink/flash_linux2win.sh
 #
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FW="${FW:-$ROOT_DIR/build/bin/app.bin}"
+FW="${FW:-$ROOT_DIR/build/bin/wristband.bin}"
 ADDR="${ADDR:-0x0082C000}"
 WIN_HOST="${WIN_HOST:-main-win-pc}"
 DRY="${DRY:-0}"

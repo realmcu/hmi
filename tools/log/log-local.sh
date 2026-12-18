@@ -8,7 +8,7 @@
 #   NORESET=1 ./tools/log/log-local.sh             # board already running
 #
 # The decoder is the Linux ConsoleDebugAnalyzer (tools/log/log-tool/console) with
-# build/bin/app.trace, so the firmware must come from the same build.
+# build/bin/wristband.trace, so the firmware must come from the same build.
 #
 set -euo pipefail
 
@@ -21,7 +21,7 @@ NORESET="${NORESET:-0}"
 
 TOOL_DIR="$ROOT_DIR/tools/log/log-tool/console"
 TOOL="$TOOL_DIR/ConsoleDebugAnalyzer.out"
-TRACE="$ROOT_DIR/build/bin/app.trace"
+TRACE="$ROOT_DIR/build/bin/wristband.trace"
 OUT_DIR="$ROOT_DIR/build/log"
 CFG="$OUT_DIR/console-debug-analyzer.json"
 

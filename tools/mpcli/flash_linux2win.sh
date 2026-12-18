@@ -48,8 +48,8 @@ provision() {
     fi
 }
 
-TRACE="$ROOT_DIR/build/bin/app.trace"
-[ -f "$TRACE" ] || { echo "[wb] app trace not found: $TRACE (run ./tools/build.sh first)" >&2; exit 1; }
+TRACE="$ROOT_DIR/build/bin/wristband.trace"
+[ -f "$TRACE" ] || { echo "[wb] wristband trace not found: $TRACE (run ./tools/build.sh first)" >&2; exit 1; }
 
 provision
 scp -O -q "$ROOT_DIR/tools/mpcli/wb_loop.py" "$WIN_HOST:${WIN_TEMP_UNIX}/wb_loop.py"
@@ -65,8 +65,8 @@ case "$CMD" in
         ssh -t "$WIN_HOST" "python %TEMP%\\wb_loop.py probe $RUN_ARGS"
         ;;
     flash)
-        [ -f "$ROOT_DIR/build/bin/app_MP.bin" ] || { echo "[wb] app_MP.bin not found (run ./tools/build.sh)" >&2; exit 1; }
-        scp -O -q "$ROOT_DIR/build/bin/app_MP.bin" "$WIN_HOST:${WIN_TEMP_UNIX}/wb_app_MP.bin"
+        [ -f "$ROOT_DIR/build/bin/wristband_MP.bin" ] || { echo "[wb] wristband_MP.bin not found (run ./tools/build.sh)" >&2; exit 1; }
+        scp -O -q "$ROOT_DIR/build/bin/wristband_MP.bin" "$WIN_HOST:${WIN_TEMP_UNIX}/wb_app_MP.bin"
         ssh -t "$WIN_HOST" "python %TEMP%\\wb_loop.py flash $RUN_ARGS --image \"$WIN_TEMP\\wb_app_MP.bin\" --address $APP_ADDR"
         ;;
     *)

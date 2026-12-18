@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 #
-# Flash build/bin/app.bin through a J-Link attached to this machine.
+# Flash build/bin/wristband.bin through a J-Link attached to this machine.
 # Requires JLinkExe (J-Link 6.94 verified) with the RTL8762D device registered
 # (see tools/jlink/install_devices.cmd) and read access to the probe (udev rule).
 #
 # Usage:
 #   ./tools/jlink/flash_local.sh
-#   FW=/path/app.bin ADDR=0x0082C000 ./tools/jlink/flash_local.sh
+#   FW=/path/wristband.bin ADDR=0x0082C000 ./tools/jlink/flash_local.sh
 #   DRY=1 ./tools/jlink/flash_local.sh
 #
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FW="${FW:-$ROOT_DIR/build/bin/app.bin}"
+FW="${FW:-$ROOT_DIR/build/bin/wristband.bin}"
 ADDR="${ADDR:-0x0082C000}"
 if [ -z "${JLINK_CMD:-}" ]; then
     JLINK_CMD="$(command -v JLinkExe 2>/dev/null || true)"
