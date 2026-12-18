@@ -6,7 +6,9 @@ name: Release firmware
 on:
   push:
     tags:
-      - 'watch-v*'
+      # Release tags use the SDK's TAG_HEADER ("v3.7-rtk-") so the SDK
+      # version generator (git describe) parses them on local builds.
+      - 'v3.7-rtk-*'
       # Build-only validation tags. They never create a release.
       - 'watch-ci-*'
   workflow_dispatch:
@@ -85,9 +87,9 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             tag="${GITHUB_REF_NAME}"
             case "$tag" in
-              watch-v*)
+              v3.7-rtk-*)
                 mode=release
-                tag_version="${tag#watch-v}"
+                tag_version="${tag#v3.7-rtk-}"
                 ;;
               watch-ci-*)
                 mode=build
@@ -103,7 +105,7 @@ jobs:
               exit 1
             fi
           else
-            tag="watch-v${version}"
+            tag="v3.7-rtk-${version}"
           fi
 
           if [ "$mode" = "release" ] || [ "${{ inputs.publish }}" = "true" ]; then
