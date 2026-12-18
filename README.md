@@ -11,7 +11,7 @@ RTL87X3G 智能手表应用（Zephyr / west + HoneyGUI，360x360）。本目录�
 
 | 改动 | 重新生成 | 下载 | 观察 |
 |---|---|---|---|
-| 应用 C 代码 / `prj.conf` / board overlay | `scripts/build.sh` | `scripts/flash-linux2win-app.sh` | 手表 `COM3` |
+| 应用 C 代码 / `prj.conf` / board overlay | `scripts/build.sh` | `scripts/flash-linux2win-app.sh applications/bin/watch360.bin` | 手表 `COM3` |
 | UI：HML、图片、字体 | HoneyGUI Designer codegen + export，产出 USER_DATA1/MP 镜像 | `scripts/flash-linux2win-user-data1.sh <bin> COM4` | 手表 `COM3` |
 | runtime / SDK / 分区 / 换板 | 无需编译 | runtime -> romfs -> app（见 2.2） | 手表 `COM3` |
 | 手机 App | `flutter run`（热重载）或 `flutter build apk` | `adb install -r` | `adb logcat` |
@@ -20,14 +20,14 @@ RTL87X3G 智能手表应用（Zephyr / west + HoneyGUI，360x360）。本目录�
 
 1. 先开 log：`ssh -t main-win-pc`，按 4.1 启动 `log-tool` 的 `DebugAnalyzer.exe`。
 2. 改代码，`scripts/build.sh`。
-3. `scripts/flash-linux2win-app.sh`，脚本结束会 Reboot。
+3. `scripts/flash-linux2win-app.sh applications/bin/watch360.bin`，脚本结束会 Reboot。
 4. 看 `COM3` 上的启动 log；对应模块开启日志时再检查业务输出。手机侧另开一个终端
    `adb logcat -s flutter`。
 5. 没抓到现象就复位板子重来，改完回到第 2 步。
 
 每一步的通过判据：
 
-- 编译：`applications/bin/app.bin` 时间戳更新，没有 error。
+- 编译：`applications/bin/watch360.bin` 时间戳更新，没有 error。
 - 下载：出现 `CMD: program ... ok` / `CMD: flash verify ... ok`，
   最后 `Download : Success` 和 `Reboot OK`。
 - 运行：`COM3` 上出现新的 `[BOOT]`、`ROM MP Loader`、boot patch 和
@@ -44,7 +44,8 @@ scripts/build.sh          # 增量编译，默认 board = rtl87x3g_evb
 scripts/build.sh -p       # 全量重新编译（pristine）
 ```
 
-- 产物在 `applications/build/`，烧录用固件是 `applications/bin/app.bin`（无 MP header）。
+- 产物在 `applications/build/`，烧录用固件是 `applications/bin/watch360.bin`（无 MP header）。
+- 输出文件基名由 `applications/cmake/app_post_build.cmake` 的 `APP_OUTPUT_NAME` 控制（当前为 `watch360`）。
 - 改了 `prj.conf` / `Kconfig` 但不生效时，用 `-p` 全量编译。
 - 报 `west: command not found` 时先激活 Zephyr 虚拟环境。
 
@@ -53,10 +54,10 @@ scripts/build.sh -p       # 全量重新编译（pristine）
 `.github/workflows/release.yml` 在推送 `watch-v<mp.ini 的 Version>` 标签时构建并发布：
 
 - 构建：从公开 west manifest 取码，使用 Zephyr SDK 0.16.9，执行 `scripts/build.sh -p`。
-- 产物：`image/` 放新编译的版本化 `app_MP-*.bin`、由 `ui/generate.mjs` +
+- 产物：`image/` 放新编译的版本化 `watch360_MP-*.bin`、由 `ui/generate.mjs` +
   `scripts/pack-user-data1.sh` 生成的 `UserData1_MP-*.bin`、从 `script` 分支取的
-  runtime 镜像、`flash_map.ini`、生成的 `flash_image.json`；`debug/` 放 `app.trace`、`app.map`、
-  `app.elf`、`README.txt`、`SHA256SUMS`、`manifest-revisions.yml` 和 build info。
+  runtime 镜像、`flash_map.ini`、生成的 `flash_image.json`；`debug/` 放 `watch360.trace`、`watch360.map`、
+  `watch360.elf`、`README.txt`、`SHA256SUMS`、`manifest-revisions.yml` 和 build info。
   发布包 `watch-<version>-firmware.zip` 解压后就是 `image/` + `debug/` 两级目录。
 - 发布：GitHub Release；同一个 workflow 通过 Gitee API 发布到 `realmcu/hmi`。
 - 前置：仓库 Secrets 配 `GITEE_TOKEN`（需要能读私有 `priodigit/smartwatchui360360`，
@@ -82,12 +83,15 @@ scripts/build.sh -p       # 全量重新编译（pristine）
 改完应用代码、重新编译之后，正常情况下只需要烧 App：
 
 ```bash
-scripts/flash-linux2win-app.sh              # 默认 COM4
-scripts/flash-linux2win-app.sh COM8         # 指定串口
-DRY=1 scripts/flash-linux2win-app.sh        # 只打印参数，不连接板子
+scripts/flash-linux2win-app.sh applications/bin/watch360.bin              # 默认 COM4
+scripts/flash-linux2win-app.sh applications/bin/watch360.bin COM8         # 指定串口
+DRY=1 scripts/flash-linux2win-app.sh applications/bin/watch360.bin        # 只打印参数，不连接板子
 ```
 
-会把 `applications/bin/app.bin` 烧到 `0x7009E000`，完成后自动 Reboot。
+固件路径是必填的位置参数，支持相对路径（相对当前目录）和绝对路径；不传路径时脚本会
+打印用法并退出。也可以用 `FW=` 环境变量指定。
+
+会把 `applications/bin/watch360.bin` 烧到 `0x7009E000`，完成后自动 Reboot。
 
 ### 2.2 特殊场景：完整重新烧录
 
@@ -97,7 +101,7 @@ DRY=1 scripts/flash-linux2win-app.sh        # 只打印参数，不连接板子
 ```bash
 scripts/flash-linux2win-runtime.sh  COM4
 scripts/flash-linux2win-user-data1.sh ui/build/app_romfs_0x704D1400_USER_DATA1.bin COM4
-scripts/flash-linux2win-app.sh      COM4
+scripts/flash-linux2win-app.sh      applications/bin/watch360.bin COM4
 ```
 
 - runtime 是 11 个镜像的固定集合（boot patch / upperstack / stack patch / sys patch /
@@ -114,16 +118,17 @@ scripts/flash-linux2win-app.sh      COM4
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `WIN_HOST` | `main-win-pc` | 板子所连 Windows 的 SSH 别名 |
-| 第一个位置参数 / `PORT` | `COM4` | 下载串口 |
-| `FW` | `applications/bin/app.bin` | App 固件 |
+| 位置参数 | 固件路径（必填） | App 固件路径，支持相对/绝对路径；`COMx` 视为串口 |
+| `FW` | 无 | App 固件路径，等价于位置参数 |
+| `COMx` 位置参数 / `PORT` | `COM4` | 下载串口 |
 | `ADDR` | `0x7009E000` | App 烧录地址 |
 | `BAUD` | `2000000` | 波特率 |
 | `CHIP` | `RTL8773G` | runtime 芯片型号（另支持 `RTL8783G` / `RTL87X3EP`） |
 | `DRY` | `0` | 设为 `1` 只打印配置 |
 
 ```bash
-WIN_HOST=my-win-pc scripts/flash-linux2win-app.sh COM8
-FW=/path/to/app.bin ADDR=0x7009E000 scripts/flash-linux2win-app.sh COM8
+WIN_HOST=my-win-pc scripts/flash-linux2win-app.sh applications/bin/watch360.bin COM8
+FW=/path/to/watch360.bin ADDR=0x7009E000 scripts/flash-linux2win-app.sh COM8
 CHIP=RTL8783G scripts/flash-linux2win-runtime.sh COM8
 ```
 
@@ -138,7 +143,7 @@ App 固件打包进 HoneyBox APK，通过手机给手表做 OTA 升级，绕开�
    /home/wh/workspace/HoneyBox/assets/ota/watch_rtl8773g_app_mp.bin
    ```
 
-   Watch OTA 页面固定读取这个文件；不能直接把裸 `applications/bin/app.bin` 当作 MP 包
+   Watch OTA 页面固定读取这个文件；不能直接把裸 `applications/bin/watch360.bin` 当作 MP 包
    放进去。
 
 2. 重新构建并安装 HoneyBox APK，使新的固件包进入 APK 资源：
@@ -213,7 +218,7 @@ powershell -ExecutionPolicy Bypass -File X:\workspace\watch-360360\scripts\tool\
 - 停止时按 `Ctrl+C`。日志跟随实际运行的 Windows 工具保留在
   `%USERPROFILE%\.rtl87-flash\log-tool\output\`，不会回拷到 Linux workspace。
 - trace 必须和板子上的固件来自同一次构建。应用侧统一使用重新执行 `scripts/build.sh`
-  后生成的 `applications/bin/app.trace`，不能使用 SDK 预置的 `app_honeygui.trace`
+  后生成的 `applications/bin/watch360.trace`，不能使用 SDK 预置的 `app_honeygui.trace`
   或 `app_lvgl.trace`；它们与当前 App 的 trace 地址范围重叠，混用会把 OTA 等日志
   解码成其他模块的文本，并产生参数类型告警。
 - runtime trace 固定在 `scripts/tool/log-tool/runtime-traces/RTL8773G/v1.14.3.2/`，
@@ -229,7 +234,7 @@ powershell -ExecutionPolicy Bypass -File X:\workspace\watch-360360\scripts\tool\
   ```
 
   成功时会看到 `Reboot OK!`，抓取文件随后出现新的 `[BOOT]`。如果下一步直接执行
-  `scripts/flash-linux2win-app.sh`，烧录结束的 Reboot 可以替代这条单独 reset 命令。
+  `scripts/flash-linux2win-app.sh applications/bin/watch360.bin`，烧录结束的 Reboot 可以替代这条单独 reset 命令。
   完整工具说明见
   `scripts/tool/log-tool/README.md`。
 

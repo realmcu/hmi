@@ -12,8 +12,15 @@
 
 include(${REALTEK_APP_ROOT}/cmake/post_build.cmake)
 
+# Base name for the packaged outputs under applications/bin/ (watch360.bin,
+# watch360_MP-v....bin, ...). Override with -DAPP_OUTPUT_NAME=app for projects
+# that keep the SDK default name.
+if(NOT DEFINED APP_OUTPUT_NAME)
+  set(APP_OUTPUT_NAME "watch360")
+endif()
+
 function(app_post_build)
-  rtk_post_build(${ARGN})
+  rtk_post_build(APP_NAME "${APP_OUTPUT_NAME}" ${ARGN})
 
   # mp.ini is read at configure time, so make CMake re-run when it changes.
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MP_INI}")
@@ -46,13 +53,13 @@ function(app_post_build)
        "EXTRAVERSION = master\n"
        "VERSION_GCID = ${_gcid}\n")
 
-  set(_app_bin "${BIN_DIR}/app.bin")
-  set(_mp_bin "${BIN_DIR}/app_MP.bin")
+  set(_app_bin "${BIN_DIR}/${APP_OUTPUT_NAME}.bin")
+  set(_mp_bin "${BIN_DIR}/${APP_OUTPUT_NAME}_MP.bin")
 
   # Drop the MP image the SDK just produced: it carries version 0 and is named
-  # from the git-derived VERSION file. Ours is rebuilt from app.bin below.
+  # from the git-derived VERSION file. Ours is rebuilt from the bare app image below.
   set_property(GLOBAL APPEND PROPERTY extra_post_build_commands
-    COMMAND bash -c "rm -f \\\"${BIN_DIR}\\\"/app_MP-*.bin \\\"${_mp_bin}\\\""
+    COMMAND bash -c "rm -f \\\"${BIN_DIR}\\\"/${APP_OUTPUT_NAME}_MP-*.bin \\\"${_mp_bin}\\\""
     COMMAND "${PREPEND_HEADER}" /app_code "${_app_bin}" /ecdsa "${ECDSA_KEY}"
             /img_ver "${_ver_hex}"
     COMMAND "${PREPEND_HEADER}" /app_code "${_app_bin}" /mp_ini "${MP_INI}"
