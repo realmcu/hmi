@@ -22,19 +22,10 @@ on:
         required: false
         default: ''
       publish:
-        description: Create the selected release(s)
+        description: Create the GitHub release
         type: boolean
         required: false
         default: false
-      publish_to:
-        description: Where to publish
-        type: choice
-        required: false
-        default: both
-        options:
-          - both
-          - github
-          - gitee
 
 permissions:
   contents: write
@@ -47,9 +38,6 @@ env:
   BOARD: rtl87x3g_evb
   MANIFEST_REPO: https://github.com/realmcu/HMI-MANIFEST.git
   MANIFEST_FILE: watch/rtl8773gtp-watch-360360-gitee.yml
-  GITEE_OWNER: realmcu
-  GITEE_REPO: hmi
-  GITEE_BRANCH: RTL8773GTP-WATCH-360X360
   ZEPHYR_SDK_VERSION: 0.16.9
 
 jobs:
@@ -66,8 +54,6 @@ jobs:
       - name: Resolve release metadata
         id: meta
         shell: bash
-        env:
-          WATCH_RELEASE_TARGET: ${{ vars.WATCH_RELEASE_TARGET }}
         run: |
           set -euo pipefail
           git fetch --tags --force origin >/dev/null 2>&1 || true
@@ -114,23 +100,15 @@ jobs:
             publish=false
           fi
 
-          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            target="${WATCH_RELEASE_TARGET:-both}"
-          else
-            target="${{ inputs.publish_to }}"
-            [ -n "$target" ] || target=both
-          fi
-
           {
             echo "sha=$sha"
             echo "version=$version"
             echo "tag=$tag"
             echo "title=RTL8773GTP Watch 360x360 ${version}"
             echo "publish=$publish"
-            echo "target=$target"
           } >> "${GITHUB_OUTPUT}"
 
-          echo "Building $tag from $sha (publish=$publish, target=$target)"
+          echo "Building $tag from $sha (publish=$publish)"
 
       - name: Check Gitee credentials
         shell: bash
@@ -148,7 +126,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential ninja-build device-tree-compiler gperf libssl-dev zip jq
+            build-essential ninja-build device-tree-compiler gperf libssl-dev zip
           python -m pip install --upgrade pip
           python -m pip install west==1.5.0 cmake ninja kconfiglib pyyaml
 
@@ -434,7 +412,7 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub release
-        if: steps.meta.outputs.publish == 'true' && (steps.meta.outputs.target == 'both' || steps.meta.outputs.target == 'github')
+        if: steps.meta.outputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -452,45 +430,3 @@ jobs:
             gh release create "$TAG" "${assets[@]}" --title "$TITLE" \
               --notes-file RELEASE_NOTES.md --target "$SHA"
           fi
-
-      - name: Publish Gitee release
-        if: steps.meta.outputs.publish == 'true' && (steps.meta.outputs.target == 'both' || steps.meta.outputs.target == 'gitee')
-        shell: bash
-        env:
-          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          TITLE: ${{ steps.meta.outputs.title }}
-          SHA: ${{ steps.meta.outputs.sha }}
-        run: |
-          set -euo pipefail
-          api="https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}"
-          body="$(cat RELEASE_NOTES.md)"
-
-          existing="$(curl -fsS -H "Authorization: token ${GITEE_TOKEN}" \
-            "${api}/releases/tags/${TAG}" || true)"
-          if [ -n "$existing" ] && [ "$existing" != "null" ]; then
-            release_id="$(printf '%s' "$existing" | jq -r '.id')"
-            payload="$(jq -n --arg name "$TITLE" --arg body "$body" \
-              '{name: $name, body: $body}')"
-            curl -fsS -X PATCH -H "Authorization: token ${GITEE_TOKEN}" \
-              -H 'Content-Type: application/json' \
-              -d "$payload" "${api}/releases/${release_id}" >/dev/null
-            echo "Gitee release ${TAG} already exists; updated notes, assets left untouched"
-            exit 0
-          fi
-
-          payload="$(jq -n --arg tag "$TAG" --arg name "$TITLE" --arg body "$body" \
-            --arg target "$SHA" \
-            '{tag_name: $tag, name: $name, body: $body, target_commitish: $target, prerelease: false}')"
-          response="$(curl -fsS -X POST -H "Authorization: token ${GITEE_TOKEN}" \
-            -H 'Content-Type: application/json' \
-            -d "$payload" "${api}/releases")"
-          release_id="$(printf '%s' "$response" | jq -r '.id')"
-          [ "$release_id" != "null" ] || { echo "::error::Gitee did not return a release id"; exit 1; }
-
-          for file in dist/*; do
-            [ -f "$file" ] || continue
-            echo "Uploading $(basename "$file") to Gitee release ${TAG}"
-            curl -fsS -X POST -H "Authorization: token ${GITEE_TOKEN}" \
-              -F "file=@${file}" "${api}/releases/${release_id}/attach_files"
-          done

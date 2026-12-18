@@ -59,14 +59,13 @@ scripts/build.sh -p       # 全量重新编译（pristine）
   runtime 镜像、`flash_map.ini`、生成的 `flash_image.json`；`debug/` 放 `watch360.trace`、`watch360.map`、
   `watch360.elf`、`README.txt`、`SHA256SUMS`、`manifest-revisions.yml` 和 build info。
   发布包 `watch-<version>-firmware.zip` 解压后就是 `image/` + `debug/` 两级目录。
-- 发布：GitHub Release；同一个 workflow 通过 Gitee API 发布到 `realmcu/hmi`。
-- 前置：仓库 Secrets 配 `GITEE_TOKEN`（需要能读私有 `priodigit/smartwatchui360360`，
-  并有 `realmcu/hmi` 的 release 权限）；可选 Variable `GITEE_USERNAME`，默认 `realmcu_admin`；
-  可选 Variable `WATCH_RELEASE_TARGET=github|gitee|both`，默认 `both`。
+- 发布：GitHub Release。
+- 前置：仓库 Secrets 配 `GITEE_TOKEN`（需要能读私有 `priodigit/smartwatchui360360`）；
+  可选 Variable `GITEE_USERNAME`，默认 `realmcu_admin`。
 - 兼容：公开 HoneyGUI 镜像未定义 `REALTEK_H264_DECODER` / `REALTEK_BUILD_REAL_CANVAS`，
   CI 构建前会删掉这两行 `=n`（效果等同于未定义）。
-- 手动运行：Actions -> Release firmware -> Run workflow；`publish_to` 可选
-  `github` / `gitee` / `both`，未勾选 `publish` 时只构建、不创建 release。
+- 手动运行：Actions -> Release firmware -> Run workflow；未勾选 `publish` 时
+  只构建、不创建 release。
 
 标签必须与 `mp.ini` 的 `Version` 一致，格式为 `v3.7-rtk-<Version>`，例如
 `Version=1.12.4.0` 对应 `v3.7-rtk-1.12.4.0`。前缀与 SDK
