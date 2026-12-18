@@ -38,7 +38,7 @@ DRY=1 scripts/build.sh                  # only print the command to run, do not 
 - Default board: `rtl87x3g_evb`, override with the `BOARD=` environment variable.
 - Argument parsing only accepts `-p` / `--pristine`; any other unknown argument errors out immediately (to prevent slips).
 - The script `cd`s to `applications/` itself, so the current directory does not matter.
-- Build output: `applications/build/`; the firmware to flash is `applications/bin/app.bin` (used by the App flashing scripts).
+- Build output: `applications/build/`; the firmware to flash is the bare App `.bin` under `applications/bin/` (pass its path to the App flashing scripts, relative or absolute; `FW=` also works).
 
 ### Common issues
 
@@ -54,16 +54,17 @@ DRY=1 scripts/build.sh                  # only print the command to run, do not 
 For the "build on Linux, board connected to a Windows workstation" scenario. Linux logs in to Windows via an SSH alias; on first run it deploys `mpcli.exe`, the flash batch files and the firmware directory to `%USERPROFILE%\.rtl87-flash`, then uploads the App image and runs the flash remotely.
 
 ```bash
-scripts/flash-linux2win-app.sh COM4
+scripts/flash-linux2win-app.sh path/to/fw.bin COM4
 ```
 
-The default SSH host is `main-win-pc` and the COM port is `COM4`. Host, firmware, address and baud rate can be overridden:
+The firmware path is a required positional argument (relative or absolute); if omitted the script prints its usage and exits. The default SSH host is `main-win-pc` and the COM port is `COM4`. Host, firmware, address and baud rate can be overridden:
 
 ```bash
-WIN_HOST=my-win-pc scripts/flash-linux2win-app.sh COM8
-FW=/path/to/app.bin scripts/flash-linux2win-app.sh COM8
-ADDR=0x7009E000 BAUD=2000000 scripts/flash-linux2win-app.sh COM8
-DRY=1 scripts/flash-linux2win-app.sh COM4
+WIN_HOST=my-win-pc scripts/flash-linux2win-app.sh path/to/fw.bin COM8
+scripts/flash-linux2win-app.sh /abs/path/fw.bin COM8
+FW=/path/to/fw.bin scripts/flash-linux2win-app.sh COM8
+ADDR=0x7009E000 BAUD=2000000 scripts/flash-linux2win-app.sh path/to/fw.bin COM8
+DRY=1 scripts/flash-linux2win-app.sh path/to/fw.bin COM4
 ```
 
 The Windows side needs OpenSSH Server enabled and non-interactive login configured for `ssh main-win-pc`. Runtime and USER_DATA1 use `flash-linux2win-runtime.sh` and `flash-linux2win-user-data1.sh` respectively; all three share the same Windows cache.
@@ -75,10 +76,11 @@ Use `scripts/flash-linux-app.sh` on native Linux to call the **Linux build of `m
 ### Common commands
 
 ```bash
-scripts/flash-linux-app.sh                          # default /dev/ttyUSB0
-scripts/flash-linux-app.sh /dev/ttyUSB1             # positional argument to specify the download port
-PORT=/dev/ttyUSB1 BAUD=3000000 scripts/flash-linux-app.sh  # environment variable overrides for port / baud rate
-DRY=1 scripts/flash-linux-app.sh                    # only print the command to run, do not flash
+scripts/flash-linux-app.sh path/to/fw.bin                          # default /dev/ttyUSB0
+scripts/flash-linux-app.sh path/to/fw.bin /dev/ttyUSB1             # specify the download port
+scripts/flash-linux-app.sh /dev/ttyUSB1 path/to/fw.bin             # any order; /dev/* is the port
+PORT=/dev/ttyUSB1 BAUD=3000000 scripts/flash-linux-app.sh path/to/fw.bin
+DRY=1 scripts/flash-linux-app.sh path/to/fw.bin                    # only print the command to run
 ```
 
 ### Default configuration
@@ -86,7 +88,7 @@ DRY=1 scripts/flash-linux-app.sh                    # only print the command to 
 | Item | Value | Override |
 |---|---|---|
 | `mpcli` path | `scripts/tool/mpcli/mpcli` (repo-bundled v4.0.0.7) | `MPCLI=` |
-| Firmware | `applications/bin/app.bin` (**no MP header**) | `FW=` |
+| Firmware | required positional argument (relative or absolute path, **no MP header**) | `FW=` |
 | Download port | `/dev/ttyUSB0` | positional argument or `PORT=` |
 | Baud rate | `2000000` | `BAUD=` |
 | Flash address | `0x7009E000` | `ADDR=` |
@@ -95,7 +97,8 @@ DRY=1 scripts/flash-linux-app.sh                    # only print the command to 
 ### How it works and notes
 
 - Feed the Linux path directly to `-F`; no `wslpath` conversion needed.
-- The script first checks that `mpcli`, `applications/bin/app.bin` and the serial port exist and are writable; if any is missing it errors out.
+- The script first checks that `mpcli`, the firmware path (positional or `FW=`) and the serial port exist and are writable; if any is missing it errors out.
+- Relative firmware paths are resolved against the current directory before the script `cd`s into the mpcli directory.
 - Accessing `/dev/ttyUSB*` requires the current user to be in the `dialout` group:
   ```bash
   sudo usermod -aG dialout "$USER"   # re-login (or newgrp dialout) is required after adding the group
@@ -104,7 +107,8 @@ DRY=1 scripts/flash-linux-app.sh                    # only print the command to 
 
 ### Common issues
 
-- **`firmware not found: .../applications/bin/app.bin`**: run `scripts/build.sh` once first.
+- **`firmware not found: <path>`**: check the path; run `scripts/build.sh` once first, or pass the correct path / `FW=`.
+- **`missing firmware path`**: pass the firmware path positionally (relative or absolute) or set `FW=`.
 - **`mpcli not found or not executable`**: change `MPCLI=` to point to your actual install location.
 - **`serial port not found` / `serial port not writable`**: check the USB connection (`ls /dev/ttyUSB*`), or add the user to the `dialout` group and re-login.
 - **Port busy / cannot open**: most likely another serial tool (e.g. a manually started `cat /dev/ttyUSB*` or `picocom`) still holds the port; close it before flashing.
@@ -116,48 +120,50 @@ The parameter set of the WSL and native Windows scripts is identical to `flash-l
 #### Driving the Windows `mpcli.exe` from WSL2
 
 ```bash
-scripts/flash-wsl-app.sh COM8                    # positional argument to specify the COM port (default COM13)
-PORT=COM8 BAUD=2000000 scripts/flash-wsl-app.sh  # environment variable override
-DRY=1 scripts/flash-wsl-app.sh COM8              # only print the command to run, do not flash
+scripts/flash-wsl-app.sh path/to/fw.bin COM8          # COM port is optional (default COM13)
+scripts/flash-wsl-app.sh COM8 path/to/fw.bin          # any order; COMx is the port
+PORT=COM8 BAUD=2000000 scripts/flash-wsl-app.sh path/to/fw.bin
+DRY=1 scripts/flash-wsl-app.sh path/to/fw.bin COM8    # only print the command to run, do not flash
 ```
 
 - Default `mpcli.exe` path: `scripts/tool/mpcli/mpcli.exe` (repo-bundled), override with `MPCLI_EXE=`.
-- The firmware path is auto-converted to Windows form via `wslpath -w` and fed to `-F`.
+- The firmware path is required (positional or `FW=`); relative paths are resolved and auto-converted to Windows form via `wslpath -w`, then fed to `-F`.
 
 #### Native Windows cmd (not entering WSL)
 
 ```bat
-scripts\flash-win32-app.bat COM8              :: COM port is required, no default
-set BAUD=3000000 && scripts\flash-win32-app.bat COM8
-set DRY=1 && scripts\flash-win32-app.bat COM8       :: dry run, only print the command
-set NOPAUSE=1 && scripts\flash-win32-app.bat COM8   :: no pause at the end (for scripts / tasks)
+scripts\flash-win32-app.bat path\to\fw.bin COM8
+set BAUD=3000000 && scripts\flash-win32-app.bat path\to\fw.bin COM8
+set DRY=1 && scripts\flash-win32-app.bat path\to\fw.bin COM8       :: dry run, only print the command
+set NOPAUSE=1 && scripts\flash-win32-app.bat path\to\fw.bin COM8   :: no pause at the end (for scripts / tasks)
 ```
 
 - Default `mpcli.exe` path: `scripts\tool\mpcli\mpcli.exe` (repo-bundled), override with `set MPCLI_EXE=`.
-- Double-clicking also works: first `set PORT=COMx`, then double-click `flash-win32-app.bat`; it auto-`pause`s when done so you can read the output. When invoked from CI / tasks.json just set `NOPAUSE=1`.
+- The firmware path is required (positional or `FW=`); relative paths are resolved against the current directory. `COMx` and the firmware path can be given in either order.
+- Double-clicking also works: first `set PORT=COMx` and `set FW=path\to\fw.bin`, then double-click `flash-win32-app.bat`; it auto-`pause`s when done so you can read the output. When invoked from CI / tasks.json just set `NOPAUSE=1`.
 - Overridable environment variables: `PORT` / `BAUD` / `FW` / `ADDR` / `MPCLI_EXE` / `DRY` / `NOPAUSE`.
 
 #### macOS native
 
 ```bash
-scripts/flash-macos-app.sh                     # auto-select when there is only one USB serial port
-scripts/flash-macos-app.sh /dev/cu.usbserial-1420
+scripts/flash-macos-app.sh path/to/fw.bin                        # auto-select when there is only one USB serial port
+scripts/flash-macos-app.sh path/to/fw.bin /dev/cu.usbserial-1420
 
 # named parameters (recommended, no need to remember positional order)
-scripts/flash-macos-app.sh --fw /path/app.bin --addr 0x7000A000 --port /dev/cu.usbserial-1420
-scripts/flash-macos-app.sh --fw=/path/app.bin --addr=0x7000A000 --baud=3000000
+scripts/flash-macos-app.sh --fw /path/fw.bin --addr 0x7000A000 --port /dev/cu.usbserial-1420
+scripts/flash-macos-app.sh --fw=/path/fw.bin --addr=0x7000A000 --baud=3000000
 
 # positional arguments are classified by content, any order: /dev/... is a serial port, 0x... is an address, the rest is firmware
-scripts/flash-macos-app.sh /path/app.bin 0x7000A000 /dev/cu.usbserial-1420
+scripts/flash-macos-app.sh /path/fw.bin 0x7000A000 /dev/cu.usbserial-1420
 
 # environment variable form is also supported (consistent with the Linux/WSL scripts)
-PORT=/dev/cu.wchusbserial1420 BAUD=3000000 scripts/flash-macos-app.sh
+PORT=/dev/cu.wchusbserial1420 BAUD=3000000 scripts/flash-macos-app.sh path/to/fw.bin
 
-DRY=1 scripts/flash-macos-app.sh               # only print the command to run, do not flash
+DRY=1 scripts/flash-macos-app.sh path/to/fw.bin  # only print the command to run, do not flash
 scripts/flash-macos-app.sh --help              # print the script header usage
 ```
 
-Priority: **command-line arguments > environment variables > defaults** (defaults `applications/bin/app.bin` / `0x7009E000` / `2000000`).
+Priority: **command-line arguments > environment variables > defaults** (the firmware path is required positionally or via `FW=` / `--fw`; defaults `0x7009E000` / `2000000`, serial port auto-detects when omitted).
 
 Flash parameters are identical to the other platforms (`-p -A 0x7009E000 -b 2000000 -M 5 -r -u -d -T RTL87X3G`); only the execution environment differs. `flash-macos-user-data1.sh` and `flash-macos-direct-addr.sh` follow the same Image-ID/address split as the WSL and Linux-to-Windows scripts.
 
@@ -166,7 +172,7 @@ All three macOS scripts accept `--fw` / `--addr` / `--port` / `--baud` (short fo
 **Where mpcli-macos goes: the same directory as the other platforms' mpcli.** The three macOS scripts use `scripts/tool/mpcli/mpcli-macos` by default, alongside `mpcli` (Linux ELF) and `mpcli.exe` (Windows), with **no extra flag needed**, consistent with how `flash-linux-app.sh` takes `tool/mpcli/mpcli`. Use `MPCLI=` to override only when temporarily switching binaries:
 
 ```bash
-MPCLI=$HOME/mpcli/mpcli scripts/flash-macos-app.sh
+MPCLI=$HOME/mpcli/mpcli scripts/flash-macos-app.sh path/to/fw.bin
 ```
 
 This Mach-O binary is not in the repo (it is a build artifact) and must be built from source -- the source is in `D:\RemotePrj\mpcli\` (with its own `scripts/build_mac.sh`); **PyInstaller cannot cross-compile, so it must run on macOS**:
@@ -194,7 +200,7 @@ PermissionError: [Errno 13] Permission denied: '/usr/local/bin/log'
 (Verified in practice; the repo-bundled v4.0.0.7 behaves the same.) `tool/mpcli/` is inside the repo and normally writable, so the default location needs no handling. You only need to deal with this when you move mpcli to a read-only location such as `/usr/local/bin` or `/Applications` -- the three scripts fall back automatically by pointing `MPCLI_LOG_DIR` to `scripts/log/` (supported via `log.py:105` in the source, already included in v4.0.0.7), or you can set it explicitly yourself:
 
 ```bash
-MPCLI_LOG_DIR=$HOME/.cache/mpcli scripts/flash-macos-app.sh
+MPCLI_LOG_DIR=$HOME/.cache/mpcli scripts/flash-macos-app.sh path/to/fw.bin
 ```
 
 **Serial device names: use `cu.*`, not `tty.*`.** On macOS, `open()` on `/dev/tty.usbserial-*` waits for the DCD carrier, so when the chip is not up or not reset it hangs silently (looks like a freeze). The script switches a passed `tty.*` to the corresponding `cu.*` automatically; when none is passed it probes `/dev/cu.usbserial*`, `/dev/cu.wchusbserial*`, `/dev/cu.SLAB_USBtoUART*`, `/dev/cu.usbmodem*` -- if there is exactly one it uses it, otherwise it errors out and asks you to specify explicitly (to avoid flashing the wrong board).
@@ -216,13 +222,13 @@ MPCLI_LOG_DIR=$HOME/.cache/mpcli scripts/flash-macos-app.sh
 - **`Resource temporarily unavailable` / port busy**: another serial tool (CoolTerm, minicom, `screen`, the Arduino IDE serial monitor) still holds the port; quit it first. After using `screen /dev/cu.usbserial-1420 2000000`, exit properly with `Ctrl+A K`; closing the terminal window directly leaves the port claimed.
 - **`No such file or directory` but the device is present**: confirm the name with `ls /dev/cu.*`; CH340/CP2102/FTDI are named differently (`cu.wchusbserial*` / `cu.SLAB_USBtoUART*` / `cu.usbserial-*`). If you cannot find it, install the corresponding driver first (CH34x needs the vendor's latest driver on macOS 13+).
 - **`PermissionError: ... log`**: mpcli is in a read-only directory, see "The log directory must be writable" above.
-- **`firmware not found: .../applications/bin/app.bin`**: run `scripts/build.sh` once first (building on macOS requires the appropriate toolchain; this repo's default flow still assumes Linux).
+- **`firmware not found: <path>`**: check the path; run `scripts/build.sh` once first (building on macOS requires the appropriate toolchain; this repo's default flow still assumes Linux), or pass `FW=` explicitly.
 
 ---
 
 ## 2.5 Flashing the runtime
 
-Each App flashing script flashes only a **single App image** (`-p -A 0x7009E000 -F applications/bin/app.bin`). When changing boards, refreshing the BT stack / DSP, or when the board is blank, you must first flash a **runtime**. This is handled by `flash-runtime-*` and `flash-linux2win-runtime.sh`, which internally call mpcli's `--flash-runtime` to generate `flash_image.json` and then flash everything.
+Each App flashing script flashes only a **single App image** (`-p -A 0x7009E000 -F <app image>`). When changing boards, refreshing the BT stack / DSP, or when the board is blank, you must first flash a **runtime**. This is handled by `flash-runtime-*` and `flash-linux2win-runtime.sh`, which internally call mpcli's `--flash-runtime` to generate `flash_image.json` and then flash everything.
 
 ### Common commands
 
@@ -280,14 +286,14 @@ scripts/flash-linux2win-runtime.sh COM4
 WIN_HOST=my-win-pc CHIP=RTL8783G scripts/flash-linux2win-runtime.sh COM8
 ```
 
-This script shares the Windows cache with `flash-linux2win-app.sh` and `flash-linux2win-user-data1.sh`. After flashing the runtime you still need to run `scripts/flash-linux2win-app.sh COM4` to flash the App.
+This script shares the Windows cache with `flash-linux2win-app.sh` and `flash-linux2win-user-data1.sh`. After flashing the runtime you still need to run `scripts/flash-linux2win-app.sh path/to/fw.bin COM4` to flash the App.
 
 ### Notes
 
 - **The runtime does not contain the APP**. The 11 image addresses are `0x70002000`(SYSTEM_Config) / `4000`+`7000`(boot patch0/1) / `a000`(upperstack) / `49000`(OTA header) / `4a000`(stack patch) / `7c000`(sys patch) / `21e000`+`2bc000`+`2fc000`(DSP sys/app/cfg) / `306000`(APP_Config), **with no APP at `0x7009E000`**. A full flash takes two steps:
   ```bash
   scripts/flash-runtime-linux.sh          # 1. flash the runtime first
-  scripts/flash-linux-app.sh              # 2. then flash applications/bin/app.bin
+  scripts/flash-linux-app.sh path/to/fw.bin   # 2. then flash the App image
   ```
 - **`-u -d` are added explicitly by the script; do not remove them**. mpcli's `--flash-runtime` only injects `-M 5 -r -b 3000000`, and `SYSTEM_Config` lands in the protected `0x70002000` (OEM_CFG region), which cannot be written without `-u`.
 - `--flash-runtime` **does not support** `--gen-output-dir`; the generated `flash_image.json` / `flash_image_report.txt` inevitably go to `fw/runtime_system_bin/<CHIP>/`. They are ignored in `tool/mpcli/.gitignore` and will not pollute the repo.
@@ -364,7 +370,7 @@ File and address are mandatory positional arguments in every direct-address scri
 
 ## 3. Viewing LOG
 
-Capture and decode the watch log with `tool/log-tool`. Both the Windows and Linux builds use the trace files produced by the same firmware build; keep `applications/bin/app.trace` in sync whenever the App is rebuilt. The complete option and trace-file mapping is in `tool/log-tool/README.md`.
+Capture and decode the watch log with `tool/log-tool`. Both the Windows and Linux builds use the trace files produced by the same firmware build; keep the App trace under `applications/bin/` (e.g. `watch360.trace`) in sync whenever the App is rebuilt. The complete option and trace-file mapping is in `tool/log-tool/README.md`.
 
 ### Windows: board connected to the Windows workstation
 
@@ -470,7 +476,7 @@ dd if="$PORT" of="$LOG" bs=1
 
 1. In the terminal, `cat "$PORT"` to view the log
 2. Stop it with `Ctrl+C` to release the port
-3. `scripts/flash-linux-app.sh` to flash the firmware
+3. `scripts/flash-linux-app.sh path/to/fw.bin` to flash the firmware
 4. `cat "$PORT"` again to resume viewing
 
 #### Viewing saved logs

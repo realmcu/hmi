@@ -5,33 +5,45 @@
 # Later runs reuse that environment and upload only the app image.
 #
 # Usage:
-#   scripts/flash-linux2win-app.sh
-#   scripts/flash-linux2win-app.sh COM4
-#   WIN_HOST=main-win-pc FW=/path/to/app.bin scripts/flash-linux2win-app.sh
-#   DRY=1 scripts/flash-linux2win-app.sh
+#   scripts/flash-linux2win-app.sh path/to/fw.bin
+#   scripts/flash-linux2win-app.sh path/to/fw.bin COM4
+#   scripts/flash-linux2win-app.sh COM4 path/to/fw.bin
+#   WIN_HOST=main-win-pc scripts/flash-linux2win-app.sh path/to/fw.bin COM8
+#   FW=/path/to/fw.bin scripts/flash-linux2win-app.sh COM4
+#   DRY=1 scripts/flash-linux2win-app.sh path/to/fw.bin
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-
-# Support both <workspace>/applications/scripts and <workspace>/scripts.
-if [ -f "$REPO_ROOT/CMakeLists.txt" ]; then
-  APP_ROOT="$REPO_ROOT"
-elif [ -f "$REPO_ROOT/applications/CMakeLists.txt" ]; then
-  APP_ROOT="$REPO_ROOT/applications"
-else
-  APP_ROOT="$REPO_ROOT"
-fi
 
 WIN_HOST="${WIN_HOST:-main-win-pc}"
-PORT="${1:-${PORT:-COM4}}"
-FW="${FW:-$APP_ROOT/bin/app.bin}"
+PORT="${PORT:-COM4}"
 ADDR="${ADDR:-0x7009E000}"
 BAUD="${BAUD:-2000000}"
 DRY="${DRY:-0}"
 
-[ -f "$FW" ] || { echo "[ssh-flash] firmware not found: $FW (run scripts/build.sh first)" >&2; exit 1; }
+# Positional arguments are classified by content: COMx is the serial port,
+# anything else is the firmware path (relative to the current directory or absolute).
+FW_ARG=""
+for arg in "$@"; do
+  case "$arg" in
+    [Cc][Oo][Mm][0-9]*) PORT="$arg" ;;
+    *)
+      [ -z "$FW_ARG" ] || { echo "[ssh-flash] 只能指定一个固件路径: $FW_ARG / $arg" >&2; exit 1; }
+      FW_ARG="$arg"
+      ;;
+  esac
+done
+if [ -n "$FW_ARG" ]; then
+  FW="$FW_ARG"
+fi
+[ -n "${FW:-}" ] || {
+  echo "[ssh-flash] 缺少固件路径。用法: $(basename "${BASH_SOURCE[0]}") <firmware.bin> [COM4]" >&2
+  echo "[ssh-flash] 例如: scripts/flash-linux2win-app.sh path/to/fw.bin（也可用 FW= 指定）" >&2
+  exit 1
+}
+[ -f "$FW" ] || { echo "[ssh-flash] firmware not found: $FW (check the path; run scripts/build.sh first)" >&2; exit 1; }
+FW="$(cd "$(dirname "$FW")" && pwd)/$(basename "$FW")"
 
 if [ "$DRY" = "1" ]; then
   echo "[ssh-flash][dry-run] host = $WIN_HOST   port = $PORT"

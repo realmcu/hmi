@@ -13,31 +13,21 @@
 #     see the xattr / Rosetta notes in the "macOS flashing" section of the README.
 #
 # Flash parameters are identical to the other platforms:
-#   - Firmware: applications/bin/app.bin (no MP header)
+#   - Firmware: required positional argument (relative or absolute path; FW= or --fw also accepted)
 #   - Flash: -c <port> -T RTL87X3G -M 5 -p -A 0x7009E000 -F <fw> -b 2000000 -r -u -d
 #
 # Usage:
-#   scripts/flash-macos-app.sh                              # auto-detect the download port
-#   scripts/flash-macos-app.sh /dev/cu.usbserial-1420       # specify the download port
-#   scripts/flash-macos-app.sh --fw /path/app.bin --addr 0x7000A000
-#   scripts/flash-macos-app.sh /path/app.bin 0x7000A000 /dev/cu.usbserial-1420
-#   PORT=/dev/cu.wchusbserial1420 BAUD=3000000 scripts/flash-macos-app.sh
-#   DRY=1 scripts/flash-macos-app.sh                        # only print the command to run
+#   scripts/flash-macos-app.sh path/to/fw.bin                        # auto-detect the download port
+#   scripts/flash-macos-app.sh path/to/fw.bin /dev/cu.usbserial-1420 # specify the download port
+#   scripts/flash-macos-app.sh --fw /path/fw.bin --addr 0x7000A000
+#   scripts/flash-macos-app.sh /path/fw.bin 0x7000A000 /dev/cu.usbserial-1420
+#   PORT=/dev/cu.wchusbserial1420 BAUD=3000000 scripts/flash-macos-app.sh path/to/fw.bin
+#   DRY=1 scripts/flash-macos-app.sh path/to/fw.bin                  # only print the command to run
 #
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TOOL_DIR="$SCRIPT_DIR/tool/mpcli"
-
-# Support both <workspace>/applications/scripts and <workspace>/scripts.
-if [ -f "$REPO_ROOT/CMakeLists.txt" ]; then
-  APP_ROOT="$REPO_ROOT"
-elif [ -f "$REPO_ROOT/applications/CMakeLists.txt" ]; then
-  APP_ROOT="$REPO_ROOT/applications"
-else
-  APP_ROOT="$REPO_ROOT"
-fi
 
 die() { echo "[flash] $*" >&2; exit 1; }
 
@@ -79,13 +69,13 @@ while [ $# -gt 0 ]; do
       case "$1" in
         /dev/*)        PORT="$1" ;;
         0x*|0X*)       ADDR="$1" ;;
-        *)             FW="$1" ;;
+        *)             [ -z "$FW" ] || _usage "$1" "只能指定一个固件路径"; FW="$1" ;;
       esac
       shift ;;
   esac
 done
 
-FW="${FW:-$APP_ROOT/bin/app.bin}"
+[ -n "$FW" ] || die "缺少固件路径。用法: $(basename "${BASH_SOURCE[0]}") <firmware.bin> [--addr <0xADDR>] [--port <dev>] [--baud <n>]（也可用 FW= 或 --fw 指定）"
 ADDR="${ADDR:-0x7009E000}"
 
 # ---- Tool path: like the other platform scripts, defaults to the repo-bundled tool/mpcli/ ----
@@ -141,7 +131,7 @@ $(printf '       %s\n' $_ports)"
 fi
 
 # ---- Checks ----
-[ -f "$FW" ] || die "固件不存在: $FW（先运行 scripts/build.sh 生成 applications/bin/app.bin）"
+[ -f "$FW" ] || die "固件不存在: $FW（检查路径；可先运行 scripts/build.sh）"
 # Convert to an absolute path: the script never changes CWD, but an absolute path avoids ambiguity if the caller cd'd elsewhere.
 FW="$(cd "$(dirname "$FW")" && pwd)/$(basename "$FW")"
 

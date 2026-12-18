@@ -62,12 +62,13 @@ ls /dev/ttyUSB* /dev/ttyACM*
 | 用途 | 文件 |
 |---|---|
 | ROM（`-ar` / `romTraceFile`） | `scripts/tool/log-tool/runtime-traces/RTL8773G/v1.14.3.2/ROM.trace` |
-| Platform / App（`-apf`、`-aa` / `platformTraceFile`、`appTraceFile`） | `applications/bin/app.trace` |
+| Platform / App（`-apf`、`-aa` / `platformTraceFile`、`appTraceFile`） | `applications/bin/<app>.trace`（自动识别，本工程为 `applications/bin/watch360.trace`） |
 | Upper stack（`-aus` / `upperstackTraceFile`） | `scripts/tool/log-tool/runtime-traces/RTL8773G/v1.14.3.2/upperstack.trace` |
 | Patch（`-ap`、`-bpt` / `patchTraceFile`） | `scripts/tool/log-tool/runtime-traces/RTL8773G/v1.14.3.2/boot_patch0.trace` |
 | DSP（`-da` / `-du` / `-dv`） | `scripts/tool/log-tool/runtime-traces/RTL8773G/v1.14.3.2/DSP_*.trace` |
 
-`app.trace` 必须取本次 `west build` 生成的 `applications/bin/app.trace`。不能用 SDK
+App trace 必须取本次 `west build` 生成的 `applications/bin/<app>.trace`（本工程为
+`applications/bin/watch360.trace`）。不能用 SDK
 目录里预置的 `app_honeygui.trace` 或 `app_lvgl.trace` 代替：这些文件与当前 App 使用
 相同的 trace 地址范围，但字符串表不同。同时传入会发生地址覆盖，OTA 等高频日志会被
 错误解码成其他模块的文本。

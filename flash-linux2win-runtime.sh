@@ -7,7 +7,7 @@
 #
 # The runtime does NOT include the application. Typical full-board sequence:
 #   scripts/flash-linux2win-runtime.sh COM4
-#   scripts/flash-linux2win-app.sh COM4
+#   scripts/flash-linux2win-app.sh path/to/fw.bin COM4
 #
 # Usage:
 #   scripts/flash-linux2win-runtime.sh
@@ -146,7 +146,7 @@ set -e
 
 if [ "$RC" -eq 0 ]; then
   echo "[ssh-runtime] runtime done; it does not include the app image"
-  echo "[ssh-runtime] flash the app next with scripts/flash-linux2win-app.sh $PORT"
+  echo "[ssh-runtime] flash the app next with scripts/flash-linux2win-app.sh <firmware.bin> $PORT"
 else
   echo "[ssh-runtime] runtime flash failed on $WIN_HOST" >&2
 fi

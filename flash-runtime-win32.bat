@@ -10,7 +10,7 @@ rem 11 images) via mpcli --flash-runtime.
 rem
 rem The runtime does NOT include the APP, so the full sequence is:
 rem   1. scripts\flash-runtime-win32.bat COM13   :: runtime first
-rem   2. scripts\flash-win32-app.bat COM13       :: then bin\app.bin
+rem   2. scripts\flash-win32-app.bat path\to\fw.bin COM13   :: then the App image
 rem
 rem Usage: flash-runtime-win32.bat COM13
 rem Optional environment variables: BAUD, CHIP, MPCLI_EXE, DRY, NOPAUSE,

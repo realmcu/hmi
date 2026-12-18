@@ -7,7 +7,32 @@ param(
 $ErrorActionPreference = "Stop"
 
 $toolSource = Join-Path $PSScriptRoot "DebugAnalyzer"
-$appTraceSource = Join-Path $PSScriptRoot "..\..\..\applications\bin\app.trace"
+
+# Support both <workspace>/applications/scripts and <workspace>/scripts layouts.
+$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
+if (Test-Path -LiteralPath (Join-Path $repoRoot "CMakeLists.txt")) {
+    $appRoot = $repoRoot.Path
+} elseif (Test-Path -LiteralPath (Join-Path $repoRoot "applications\CMakeLists.txt")) {
+    $appRoot = Join-Path $repoRoot.Path "applications"
+} else {
+    $appRoot = $repoRoot.Path
+}
+$binDir = Join-Path $appRoot "bin"
+
+# Resolve the App trace without hardcoding its base name (app.trace, watch360.trace, ...).
+$appTraceSource = $null
+$legacyTrace = Join-Path $binDir "app.trace"
+if (Test-Path -LiteralPath $legacyTrace) {
+    $appTraceSource = $legacyTrace
+} else {
+    $traceCandidates = @(Get-ChildItem -LiteralPath $binDir -Filter "*.trace" -File -ErrorAction SilentlyContinue)
+    if ($traceCandidates.Count -eq 1) {
+        $appTraceSource = $traceCandidates[0].FullName
+    } elseif ($traceCandidates.Count -gt 1) {
+        throw ("Multiple .trace candidates under ${binDir}: " + (($traceCandidates | ForEach-Object { $_.Name }) -join ", "))
+    }
+}
+
 $runtimeTraceSource = Join-Path (Join-Path $PSScriptRoot "runtime-traces") $RuntimeTraceProfile
 $traceManifestPath = Join-Path $runtimeTraceSource "manifest.json"
 
@@ -20,8 +45,8 @@ New-Item -ItemType Directory -Force $localTool, $localTrace, $localOutput | Out-
 
 Copy-Item -Path (Join-Path $toolSource "*") -Destination $localTool -Force
 
-if (-not (Test-Path -LiteralPath $appTraceSource)) {
-    throw "App trace not found: $appTraceSource. Run scripts/build.sh first."
+if ($null -eq $appTraceSource) {
+    throw "App trace not found under $binDir. Run scripts/build.sh first."
 }
 if (-not (Test-Path -LiteralPath $traceManifestPath)) {
     throw "Runtime trace manifest not found: $traceManifestPath"

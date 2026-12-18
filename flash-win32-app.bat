@@ -2,25 +2,39 @@
 setlocal EnableExtensions EnableDelayedExpansion
 
 rem Flash the RTL87X3G application from native Windows cmd.exe.
-rem Usage: flash-win32-app.bat COM13
+rem Usage: flash-win32-app.bat <firmware.bin> [COM13]
+rem        flash-win32-app.bat COM13   (with FW=<firmware.bin> set)
+rem Firmware may be a relative path (from the current directory) or an absolute path.
 rem Optional environment variables: BAUD, FW, ADDR, MPCLI_EXE, DRY, NOPAUSE.
 
-rem Support both <workspace>\applications\scripts and <workspace>\scripts.
-for %%I in ("%~dp0..") do set "APP_ROOT=%%~fI"
-if exist "%APP_ROOT%\CMakeLists.txt" goto :app_root_ready
-if exist "%APP_ROOT%\applications\CMakeLists.txt" set "APP_ROOT=%APP_ROOT%\applications"
-:app_root_ready
-
-rem A positional COM port takes precedence over the PORT environment variable.
-if not "%~1"=="" set "PORT=%~1"
-
 if not defined MPCLI_EXE set "MPCLI_EXE=%~dp0tool\mpcli\mpcli.exe"
-if not defined FW set "FW=%APP_ROOT%\bin\app.bin"
+
+rem Positional arguments: COMx is the serial port, anything else is the firmware
+rem path; both orders are accepted. A positional firmware path wins over FW=.
+set "ARG1=%~1"
+if /I "!ARG1:~0,3!"=="COM" (
+  set "PORT=%~1"
+  if not "%~2"=="" (
+    for %%I in ("%~2") do set "FW=%%~fI"
+  )
+) else (
+  if not "%~1"=="" (
+    for %%I in ("%~1") do set "FW=%%~fI"
+  )
+  if not "%~2"=="" set "PORT=%~2"
+)
+
+if not defined FW (
+  echo [flash] Missing firmware path. Usage: scripts\flash-win32-app.bat firmware.bin [COMx] 1>&2
+  echo [flash] You can also set FW=... 1>&2
+  goto :fail
+)
+
 if not defined ADDR set "ADDR=0x7009E000"
 if not defined BAUD set "BAUD=2000000"
 
 if not defined PORT (
-  echo [flash] Missing COM port. Usage: scripts\flash-win32-app.bat COMx 1>&2
+  echo [flash] Missing COM port. Usage: scripts\flash-win32-app.bat firmware.bin [COMx] 1>&2
   goto :fail
 )
 if not exist "%MPCLI_EXE%" (
