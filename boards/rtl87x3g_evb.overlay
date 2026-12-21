@@ -29,6 +29,29 @@
 	};
 };
 
+/* Rebalance the 160 KiB SRAM window: the linked SRAM region uses ~31 KiB, so
+ * move 16 KiB to the OSIF DATA_ON heap that backs task stacks. The health
+ * worker needs a 1536 B stack and could not start with only 852 B free. */
+/delete-node/ &sram;
+/delete-node/ &heap_sram;
+
+/ {
+	sram {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		sram: memory@20020000 {
+			device_type = "sram region";
+			compatible = "zephyr,memory-region", "mmio-sram";
+			reg = <0x20020000 DT_SIZE_K(44)>;
+			zephyr,memory-region = "SRAM";
+		};
+		heap_sram: memory@2002b000 {
+			device_type = "heap sram region";
+			reg = <0x2002b000 DT_SIZE_K(116)>;
+		};
+	};
+};
+
 &display_lcd {
 	status = "okay";
 	/* ST77916 360x360 QSPI: override dtsi default (480x272) */
