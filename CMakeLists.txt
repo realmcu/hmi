@@ -89,6 +89,23 @@ else()
     message(STATUS "honey_protocol: not found in ${WRISTBAND_PROTOCOL_DIR}")
 endif()
 
+# gsensor-algorithm (west project): pedometer / gesture / sleep algorithms fed
+# by app_health's worker. Same component the watch-360360 health module uses.
+set(WRISTBAND_GSENSOR_ALGO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../gsensor-algorithm"
+    CACHE PATH "gsensor-algorithm project directory")
+file(GLOB WRISTBAND_GSA_SOURCES CONFIGURE_DEPENDS
+     "${WRISTBAND_GSENSOR_ALGO_DIR}/src/*.c")
+if(WRISTBAND_GSA_SOURCES)
+    add_library(gsensor_algorithm STATIC ${WRISTBAND_GSA_SOURCES})
+    target_include_directories(gsensor_algorithm PUBLIC
+        ${WRISTBAND_GSENSOR_ALGO_DIR}/include
+        ${WRISTBAND_GSENSOR_ALGO_DIR}/src)
+    target_compile_options(gsensor_algorithm PRIVATE ${WRISTBAND_COMPILE_OPTIONS})
+    target_link_libraries(app PRIVATE gsensor_algorithm)
+else()
+    message(FATAL_ERROR "gsensor-algorithm: no sources found under ${WRISTBAND_GSENSOR_ALGO_DIR}/src")
+endif()
+
 # FlashDB (west project) with the FAL port in port/flashdb.
 set(WRISTBAND_FLASHDB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../FlashDB"
     CACHE PATH "FlashDB project directory")
@@ -111,9 +128,11 @@ if(EXISTS "${WRISTBAND_FLASHDB_DIR}/src/fdb.c")
         ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb/flashdb_registry.c
     )
     target_include_directories(flashdb PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb
         ${WRISTBAND_FLASHDB_DIR}/inc
         ${WRISTBAND_FLASHDB_DIR}/port/fal/inc
-        ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb
+        ${WRISTBAND_POSIX_DIR}/include
+        ${WRISTBAND_POSIX_DIR}/include/ioctls
         ${WRISTBAND_SDK_ROOT}/inc
         ${WRISTBAND_SDK_ROOT}/inc/platform
         ${WRISTBAND_SDK_ROOT}/inc/os
@@ -139,6 +158,10 @@ if(EXISTS "${WRISTBAND_POSIX_DIR}/core/posix_device.c")
     target_compile_options(posix_device PRIVATE ${WRISTBAND_COMPILE_OPTIONS})
 else()
     message(STATUS "posix: not found in ${WRISTBAND_POSIX_DIR}")
+endif()
+
+if(TARGET flashdb AND TARGET posix_device)
+    target_link_libraries(flashdb PUBLIC posix_device)
 endif()
 
 # POSIX device ports of this product: /dev/rtc0 on the RTL8762D RTC

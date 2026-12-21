@@ -7,8 +7,10 @@
  *   - charger detect: ADC channel 1 (P2_1), LP4069P CHG_DET ladder
  *
  * A 1 s timer samples both, publishes EVT_POWER_LEVEL / EVT_POWER_CHARGING on
- * change and answers EVT_POWER_VOLTAGE_REQ with EVT_POWER_VOLTAGE_RSP for the
- * L2 factory battery query.
+ * change, publishes EVT_POWER_LOW on the edge into the low-battery band and
+ * answers EVT_POWER_VOLTAGE_REQ with EVT_POWER_VOLTAGE_RSP for the L2 factory
+ * battery query. The cache is shared with the timer task, so every access is
+ * taken under os_lock().
  */
 #include "app_power.h"
 #include "app_event.h"
@@ -24,6 +26,7 @@
 #include <stdint.h>
 
 #include <os_timer.h>
+#include <os_sync.h>
 
 APP_LOG_MODULE_REGISTER(app_power);
 
@@ -34,6 +37,7 @@ APP_LOG_MODULE_REGISTER(app_power);
 #define POWER_BATTERY_DIV_DEN       330
 #define POWER_POLL_MS               1000u
 #define POWER_TIMER_ID              1u
+#define POWER_LOW_THRESHOLD         20u
 
 /* LP4069P CHG_DET ladder, same thresholds as the C18 charger driver:
  * >= 2500 mV unplugged, < 1150/1250 mV charging, in between charge complete. */
@@ -76,6 +80,9 @@ static uint8_t  s_level;
 static uint8_t  s_chg_sample;
 static uint8_t  s_chg_state;
 static bool     s_have_charging;
+static bool     s_low;
+static bool     s_low_known;
+static bool     s_publish_enabled;
 
 static uint8_t power_table_level(const uint16_t table[POWER_TABLE_ROWS][2], uint32_t mv)
 {
@@ -125,6 +132,7 @@ static void power_update_charger(void)
         return;
     }
 
+    uint32_t key = os_lock();
     uint8_t next;
     if (min_mv >= POWER_CHARGE_ABSENT_MV)
     {
@@ -145,18 +153,29 @@ static void power_update_charger(void)
         next = POWER_CHG_FULL;
     }
 
-    /* Require two consecutive samples before committing a state change. */
-    const bool changed = (next == s_chg_sample && next != s_chg_state);
-    if (changed)
+    /* The first sample seeds the state; later changes require two consecutive
+     * samples before being committed. */
+    const bool first = !s_have_charging;
+    const bool changed = first
+                         ? true
+                         : (next == s_chg_sample && next != s_chg_state);
+    if (first)
+    {
+        s_chg_state = next;
+        s_have_charging = true;
+    }
+    else if (changed)
     {
         s_chg_state = next;
     }
     s_chg_sample = next;
 
-    if (changed || !s_have_charging)
+    const uint8_t charging = (s_chg_state == POWER_CHG_IN) ? 1u : 0u;
+    const bool ready = s_publish_enabled;
+    os_unlock(key);
+
+    if (changed && ready)
     {
-        uint8_t charging = (s_chg_state == POWER_CHG_IN) ? 1u : 0u;
-        s_have_charging = true;
         (void)app_event_publish(EVT_POWER_CHARGING, &charging, sizeof(charging));
         DBG_DIRECT("power: charger %s", charging ? "in" : "out");
     }
@@ -179,6 +198,7 @@ static void power_update_battery(void)
         return;
     }
 
+    uint32_t key = os_lock();
     if (!s_have_voltage)
     {
         s_voltage_mv = (uint16_t)raw_mv;
@@ -213,12 +233,34 @@ static void power_update_battery(void)
         level = power_table_level(s_table_discharge, s_voltage_mv);
     }
 
-    if (!s_have_level || level != s_level)
+    const bool level_changed = !s_have_level || level != s_level;
+    if (level_changed)
     {
         s_level = level;
         s_have_level = true;
+    }
+    const bool low_now = level <= POWER_LOW_THRESHOLD;
+    const bool low_edge = low_now && (!s_low_known || !s_low);
+    s_low = low_now;
+    s_low_known = true;
+    const uint16_t voltage_now = s_voltage_mv;
+    const bool ready = s_publish_enabled;
+    os_unlock(key);
+
+    if (!ready)
+    {
+        return;
+    }
+
+    if (level_changed)
+    {
         (void)app_event_publish(EVT_POWER_LEVEL, &level, sizeof(level));
-        DBG_DIRECT("power: batt %u mV %u%%", (unsigned)s_voltage_mv, (unsigned)level);
+        DBG_DIRECT("power: batt %u mV %u%%", (unsigned)voltage_now, (unsigned)level);
+    }
+    if (low_edge)
+    {
+        (void)app_event_publish(EVT_POWER_LOW, NULL, 0u);
+        DBG_DIRECT("power: low battery %u%%", (unsigned)level);
     }
 }
 
@@ -237,7 +279,8 @@ static void on_power_voltage_req(app_event_id_t id, const void *payload,
     (void)len;
     (void)user;
 
-    const int16_t mv = s_have_voltage ? (int16_t)s_voltage_mv : 0;
+    int16_t mv = 0;
+    (void)app_power_get_voltage_mv(&mv);
     (void)app_event_publish(EVT_POWER_VOLTAGE_RSP, &mv, sizeof(mv));
 }
 
@@ -258,6 +301,13 @@ static int app_power_init(void)
         return -1;
     }
 
+    /* Seed the cache so getters are valid from boot; initial values are not
+     * broadcast (watch convention: consumers read them via the getters). */
+    s_publish_enabled = false;
+    power_update_charger();
+    power_update_battery();
+    s_publish_enabled = true;
+
     if (!os_timer_create(&s_timer, "power", POWER_TIMER_ID,
                          POWER_POLL_MS, true, power_timer_cb) ||
         !os_timer_start(&s_timer))
@@ -270,42 +320,66 @@ static int app_power_init(void)
 
 bool app_power_get_battery(uint8_t *percent)
 {
-    if (percent == NULL || !s_have_level)
+    if (percent == NULL)
     {
         return false;
     }
-    *percent = s_level;
-    return true;
+    uint32_t key = os_lock();
+    const bool valid = s_have_level;
+    if (valid)
+    {
+        *percent = s_level;
+    }
+    os_unlock(key);
+    return valid;
 }
 
 bool app_power_get_charging(bool *charging)
 {
-    if (charging == NULL || !s_have_charging)
+    if (charging == NULL)
     {
         return false;
     }
-    *charging = (s_chg_state == POWER_CHG_IN);
-    return true;
+    uint32_t key = os_lock();
+    const bool valid = s_have_charging;
+    if (valid)
+    {
+        *charging = (s_chg_state == POWER_CHG_IN);
+    }
+    os_unlock(key);
+    return valid;
 }
 
 bool app_power_get_charger_state(uint8_t *state)
 {
-    if (state == NULL || !s_have_charging)
+    if (state == NULL)
     {
         return false;
     }
-    *state = s_chg_state;
-    return true;
+    uint32_t key = os_lock();
+    const bool valid = s_have_charging;
+    if (valid)
+    {
+        *state = s_chg_state;
+    }
+    os_unlock(key);
+    return valid;
 }
 
 bool app_power_get_voltage_mv(int16_t *millivolts)
 {
-    if (millivolts == NULL || !s_have_voltage)
+    if (millivolts == NULL)
     {
         return false;
     }
-    *millivolts = (int16_t)s_voltage_mv;
-    return true;
+    uint32_t key = os_lock();
+    const bool valid = s_have_voltage;
+    if (valid)
+    {
+        *millivolts = (int16_t)s_voltage_mv;
+    }
+    os_unlock(key);
+    return valid;
 }
 
 const app_module_t app_power_module =
@@ -314,4 +388,4 @@ const app_module_t app_power_module =
     .init = app_power_init,
 };
 
-APP_MODULE_REGISTER(app_power_module, 100);
+APP_MODULE_REGISTER(app_power_module, 20);

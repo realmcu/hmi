@@ -40,11 +40,10 @@
 /* Little-endian (RTL87x2G is ARM Cortex-M, default little-endian) */
 /* #define FDB_BIG_ENDIAN */
 
-/* Log output macro, uses Zephyr printk */
-#include <zephyr/sys/printk.h>
-#define FDB_PRINT(...) printk(__VA_ARGS__)
+/* FlashDB internal debug output stays silent; the registry and health_db log
+ * the actionable failures through the app log. */
+#define FDB_PRINT(...)
 
-/* Enable debug info output, comment out for release builds */
-#define FDB_DEBUG_ENABLE
+/* #define FDB_DEBUG_ENABLE */
 
 #endif /* _FDB_CFG_H_ */

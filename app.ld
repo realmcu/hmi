@@ -79,7 +79,7 @@ SECTIONS
         . = ALIGN(4);
         *(.app.flash.text)
         *(.app.flash.rodata)
-        *(.ARM.exidx)
+        *(.ARM.exidx*)
     }AT > APP_FLASH
 
     APP_MODULES_INIT :

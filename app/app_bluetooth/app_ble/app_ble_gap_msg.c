@@ -17,6 +17,8 @@
 #include "app_ble_gap_msg.h"
 #include "app_ble_ctrl.h"
 #include "app_bt_task.h"
+#include "app_event.h"
+#include "app_event_defs.h"
 #include "app_ota.h"
 #include "dfu_application.h"
 #include "dfu_flash.h"
@@ -34,6 +36,20 @@ static uint8_t s_conn_state = GAP_CONN_STATE_DISCONNECTED;
 /* SWD-readable bring-up probes. */
 volatile unsigned int g_adv_start_ret;
 volatile unsigned int g_ble_state;
+
+/* Publish [interval, latency, supervision timeout, MTU] for the L2 conn-param
+ * cache, mirroring the watch's update_conn_info(). */
+static void app_ble_publish_conn_info(uint8_t conn_id)
+{
+    uint16_t info[4] = {0u};
+
+    (void)le_get_conn_param(GAP_PARAM_CONN_INTERVAL, &info[0], conn_id);
+    (void)le_get_conn_param(GAP_PARAM_CONN_LATENCY, &info[1], conn_id);
+    (void)le_get_conn_param(GAP_PARAM_CONN_TIMEOUT, &info[2], conn_id);
+    (void)le_get_conn_param(GAP_PARAM_CONN_MTU_SIZE, &info[3], conn_id);
+
+    (void)app_event_publish(EVT_BLE_CONN_PARAM, info, sizeof(info));
+}
 
 void app_ble_gap_start_adv(void)
 {
@@ -102,6 +118,7 @@ static void app_bt_handle_conn_state(const T_GAP_CONN_STATE_CHANGE *state)
     if (state->new_state == GAP_CONN_STATE_DISCONNECTED)
     {
         app_ble_ctrl_set_connection(state->conn_id, false);
+        (void)app_event_publish(EVT_BLE_DISCONNECTED, NULL, 0u);
         s_adv_state = GAP_ADV_STATE_IDLE;
 
         uint8_t reset_mode = 0u;
@@ -134,6 +151,8 @@ static void app_bt_handle_conn_state(const T_GAP_CONN_STATE_CHANGE *state)
     else if (state->new_state == GAP_CONN_STATE_CONNECTED)
     {
         app_ble_ctrl_set_connection(state->conn_id, true);
+        (void)app_event_publish(EVT_BLE_CONNECTED, NULL, 0u);
+        app_ble_publish_conn_info(state->conn_id);
     }
 }
 
@@ -176,6 +195,12 @@ void app_bt_handle_bt_io_msg(T_IO_MSG io_msg)
 
     case GAP_MSG_LE_CONN_PARAM_UPDATE:
         {
+            T_GAP_CONN_PARAM_UPDATE update;
+            memcpy(&update, &io_msg.u.param, sizeof(update));
+            if (update.status == GAP_CONN_PARAM_UPDATE_STATUS_SUCCESS)
+            {
+                app_ble_publish_conn_info(update.conn_id);
+            }
             /* During silent OTA the DFU service asks for new connection
              * parameters and waits for the SDK to report the result back to
              * the phone. */
@@ -183,6 +208,16 @@ void app_bt_handle_bt_io_msg(T_IO_MSG io_msg)
             {
                 dfu_peripheral_handle_gap_msg(&io_msg);
             }
+        }
+        break;
+
+    case GAP_MSG_LE_CONN_MTU_INFO:
+        {
+            T_GAP_CONN_MTU_INFO mtu;
+            memcpy(&mtu, &io_msg.u.param, sizeof(mtu));
+            APP_PRINT_INFO2("BLE MTU update: conn_id=%u mtu=%u",
+                            (unsigned)mtu.conn_id, (unsigned)mtu.mtu_size);
+            app_ble_publish_conn_info(mtu.conn_id);
         }
         break;
 

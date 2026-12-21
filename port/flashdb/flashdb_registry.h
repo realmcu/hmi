@@ -7,11 +7,17 @@
 extern "C" {
 #endif
 
-/* Initialise FAL and the "env" KV database. Idempotent. */
+/* Initialise FAL, the "env" KV database and the "pedo" TSDB. Idempotent. */
 int flashdb_registry_init(void);
 
 /* KV database handle used by the L2 protocol (bind / factory keys). */
 fdb_kvdb_t flashdb_registry_get_env_kvdb(void);
+
+/* Pedometer TSDB ("pedo" on the fdb_tsdb1 partition). */
+fdb_tsdb_t flashdb_registry_get_pedo_tsdb(void);
+
+/* Wall-clock seconds from /dev/rtc0, used as the TSDB time source. */
+fdb_time_t flashdb_get_time(void);
 
 #ifdef __cplusplus
 }

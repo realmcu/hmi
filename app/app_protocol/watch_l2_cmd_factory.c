@@ -5,8 +5,6 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
-#include "app_haptic.h"
-#include "app_health_types.h"
 #include "flashdb_registry.h"
 
 #include "honey_protocol_task.h"
@@ -268,11 +266,11 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
         {
             if (kv->val[0] != 0u)
             {
-                request_haptic(APP_HAPTIC_REQ_START, 60u, 0u);
+                request_haptic(EVT_HAPTIC_REQ_START, 60u, 0u);
             }
             else
             {
-                request_haptic(APP_HAPTIC_REQ_STOP, 0u, 0u);
+                request_haptic(EVT_HAPTIC_REQ_STOP, 0u, 0u);
             }
         }
         break;
@@ -297,7 +295,7 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
     case 0x31u:
         if (kv->val_len == 1u && kv->val[0] != 0u)
         {
-            const uint8_t request = APP_HEALTH_REQ_HR_START;
+            const uint8_t request = EVT_HEALTH_REQ_HR_START;
             if (app_event_publish(EVT_HEALTH_MEASURE_REQ,
                                   &request, sizeof(request)) != 0)
             {
@@ -306,7 +304,7 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
         }
         else
         {
-            const uint8_t request = APP_HEALTH_REQ_HR_STOP;
+            const uint8_t request = EVT_HEALTH_REQ_HR_STOP;
             if (app_event_publish(EVT_HEALTH_MEASURE_REQ,
                                   &request, sizeof(request)) != 0)
             {
@@ -430,7 +428,7 @@ static void handle_factory_key(const watch_l2_kv_t *kv)
     case 0xF2u:
     case 0xF3u:
     case 0xF4u:
-        request_haptic(APP_HAPTIC_REQ_PULSE, 60u, 100u);
+        request_haptic(EVT_HAPTIC_REQ_PULSE, 60u, 100u);
         break;
 
     case 0xF5u:

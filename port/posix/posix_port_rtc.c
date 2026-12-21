@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include <trace.h>
+#include <os_timer.h>
 
 #include "posix.h"
 #include "ioctls/posix_ioctl_rtc.h"
@@ -28,11 +29,27 @@
 #define RTC_PRESCALER           (3200u - 1u)
 #define RTC_COUNTER_HZ          10u
 #define RTC_COUNTER_MASK        0x00FFFFFFu
+#define RTC_UPDATE_TIMER_ID     0x52u
+#define RTC_UPDATE_PERIOD_MS    1000u
 
 static bool     s_rtc_ready;
 static bool     s_epoch_valid;
 static uint32_t s_base_epoch;
 static uint32_t s_base_counter;
+static void    *s_update_timer;
+static posix_rtc_update_t s_update;
+
+/* The hardware RTC tick interrupt is not wired into this port; the update
+ * callback is delivered from an OS timer task instead. Callback context is
+ * therefore task context, not ISR. */
+static void rtc_update_timer_cb(void *param)
+{
+    (void)param;
+    if (s_update.callback != NULL)
+    {
+        s_update.callback(POSIX_FD_NULL, s_update.arg);
+    }
+}
 
 static void rtc_hw_init(void)
 {
@@ -234,8 +251,42 @@ static int rtc_ioctl(void *drv_data, void *file_priv,
             posix_rtc_caps_t *caps = (posix_rtc_caps_t *)arg;
             caps->alarm_count     = 0u;
             caps->alarm_mask      = 0u;
-            caps->has_update_irq  = 0u;
+            caps->has_update_irq  = 1u;
             caps->has_calibration = 0u;
+            return POSIX_OK;
+        }
+
+    case POSIX_RTC_IOCTL_SET_UPDATE_CB:
+        {
+            const posix_rtc_update_t *u = (const posix_rtc_update_t *)arg;
+            if (u->callback == NULL)
+            {
+                s_update.callback = NULL;
+                s_update.arg = NULL;
+                if (s_update_timer != NULL)
+                {
+                    (void)os_timer_stop(&s_update_timer);
+                }
+                return POSIX_OK;
+            }
+
+            s_update.callback = u->callback;
+            s_update.arg = u->arg;
+            if (s_update_timer == NULL)
+            {
+                if (!os_timer_create(&s_update_timer, "rtc_upd",
+                                     RTC_UPDATE_TIMER_ID, RTC_UPDATE_PERIOD_MS,
+                                     true, rtc_update_timer_cb))
+                {
+                    s_update.callback = NULL;
+                    s_update.arg = NULL;
+                    return POSIX_ERR_NOMEM;
+                }
+            }
+            if (!os_timer_start(&s_update_timer))
+            {
+                return POSIX_ERR;
+            }
             return POSIX_OK;
         }
 

@@ -4,23 +4,27 @@
  *   /dev/i2c0: I2C0, SCL=H_2, SDA=H_1   -> LSM6DSO 6-axis (addr 0x6B)
  *   /dev/i2c1: I2C1, SCL=P1_1, SDA=P1_0 -> VC930x heart rate (addr 0x33)
  *
- * Master, 7-bit addressing. Transfers are polled with bounded waits; there
- * is no clock stretching from a slave and no arbitration recovery.
+ * Master, 7-bit addressing. Transactions use the SDK I2C primitives, which
+ * poll their FIFOs with bounded waits. If a slave is holding SDA low after a
+ * previous interrupted transfer, the bus is recovered with nine SCL clocks
+ * and a STOP before the controller is enabled.
  */
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <trace.h>
+#include <platform_utils.h>
 
 #include "posix.h"
 #include "ioctls/posix_ioctl_i2c.h"
 #include "rtl876x_i2c.h"
 #include "rtl876x_pinmux.h"
 #include "rtl876x_rcc.h"
+#include "rtl876x_gpio.h"
 
 #include "posix_port_internal.h"
 
-#define I2C_POLL_GUARD      400000u
 #define I2C_BUS_COUNT       2u
 
 typedef struct
@@ -34,6 +38,7 @@ typedef struct
     uint32_t           apb_periph;
     uint32_t           apb_clock;
     bool               ready;
+    uint8_t            cur_slave;
     posix_i2c_config_t cfg;
 } i2c_bus_t;
 
@@ -48,6 +53,7 @@ static i2c_bus_t s_buses[I2C_BUS_COUNT] =
         .sda_func   = I2C0_DAT,
         .apb_periph = APBPeriph_I2C0,
         .apb_clock  = APBPeriph_I2C0_CLOCK,
+        .cur_slave  = 0xFFu,
         .cfg        = { .speed_hz = POSIX_I2C_SPEED_FAST,
                         .addr_bits = POSIX_I2C_ADDR_7BIT },
     },
@@ -60,10 +66,58 @@ static i2c_bus_t s_buses[I2C_BUS_COUNT] =
         .sda_func   = I2C1_DAT,
         .apb_periph = APBPeriph_I2C1,
         .apb_clock  = APBPeriph_I2C1_CLOCK,
+        .cur_slave  = 0xFFu,
         .cfg        = { .speed_hz = POSIX_I2C_SPEED_FAST,
                         .addr_bits = POSIX_I2C_ADDR_7BIT },
     },
 };
+
+static bool i2c_sda_is_low(const i2c_bus_t *bus)
+{
+    RCC_PeriphClockCmd(APBPeriph_GPIO, APBPeriph_GPIO_CLOCK, ENABLE);
+    Pad_Config(bus->sda_pin, PAD_PINMUX_MODE, PAD_IS_PWRON, PAD_PULL_UP,
+               PAD_OUT_DISABLE, PAD_OUT_LOW);
+    Pinmux_Config(bus->sda_pin, DWGPIO);
+
+    GPIO_InitTypeDef gpio;
+    GPIO_StructInit(&gpio);
+    gpio.GPIO_Pin = GPIO_GetPin(bus->sda_pin);
+    gpio.GPIO_Mode = GPIO_Mode_IN;
+    gpio.GPIO_ITCmd = DISABLE;
+    GPIO_Init(&gpio);
+    return GPIO_ReadInputDataBit(GPIO_GetPin(bus->sda_pin)) == 0u;
+}
+
+static void i2c_bus_recover(const i2c_bus_t *bus)
+{
+    RCC_PeriphClockCmd(APBPeriph_GPIO, APBPeriph_GPIO_CLOCK, ENABLE);
+
+    /* Release SDA (input with pull-up), then clock SCL nine times so a slave
+     * stuck mid-transfer can finish its byte and let SDA go. */
+    Pad_Config(bus->scl_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
+               PAD_OUT_ENABLE, PAD_OUT_HIGH);
+    Pad_Config(bus->sda_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
+               PAD_OUT_DISABLE, PAD_OUT_LOW);
+    platform_delay_us(10);
+
+    for (uint8_t i = 0u; i < 9u; i++)
+    {
+        Pad_Config(bus->scl_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
+                   PAD_OUT_ENABLE, PAD_OUT_LOW);
+        platform_delay_us(10);
+        Pad_Config(bus->scl_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
+                   PAD_OUT_ENABLE, PAD_OUT_HIGH);
+        platform_delay_us(10);
+    }
+
+    /* STOP: SDA low while SCL is high, then release SDA high. */
+    Pad_Config(bus->sda_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
+               PAD_OUT_ENABLE, PAD_OUT_LOW);
+    platform_delay_us(10);
+    Pad_Config(bus->sda_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
+               PAD_OUT_DISABLE, PAD_OUT_LOW);
+    platform_delay_us(10);
+}
 
 static void i2c_hw_init(i2c_bus_t *bus)
 {
@@ -73,16 +127,24 @@ static void i2c_hw_init(i2c_bus_t *bus)
     }
 
     RCC_PeriphClockCmd(bus->apb_periph, bus->apb_clock, ENABLE);
+    RCC_I2CClkDivConfig(bus->i2c, I2C_CLOCK_DIV_1);
+
+    if (i2c_sda_is_low(bus))
+    {
+        DBG_DIRECT("i2c: recovering stuck SDA");
+        i2c_bus_recover(bus);
+    }
 
     Pad_Config(bus->scl_pin, PAD_PINMUX_MODE, PAD_IS_PWRON, PAD_PULL_UP,
-               PAD_OUT_ENABLE, PAD_OUT_HIGH);
+               PAD_OUT_DISABLE, PAD_OUT_HIGH);
     Pad_Config(bus->sda_pin, PAD_PINMUX_MODE, PAD_IS_PWRON, PAD_PULL_UP,
-               PAD_OUT_ENABLE, PAD_OUT_HIGH);
+               PAD_OUT_DISABLE, PAD_OUT_HIGH);
     Pinmux_Config(bus->scl_pin, bus->scl_func);
     Pinmux_Config(bus->sda_pin, bus->sda_func);
 
     I2C_InitTypeDef init;
     I2C_StructInit(&init);
+    init.I2C_Clock        = 40000000u;
     init.I2C_ClockSpeed   = bus->cfg.speed_hz ? bus->cfg.speed_hz : POSIX_I2C_SPEED_STANDARD;
     init.I2C_DeviveMode   = I2C_DeviveMode_Master;
     init.I2C_AddressMode  = I2C_AddressMode_7BIT;
@@ -91,96 +153,48 @@ static void i2c_hw_init(i2c_bus_t *bus)
     I2C_Init(bus->i2c, &init);
     I2C_Cmd(bus->i2c, ENABLE);
 
+    bus->cur_slave = 0xFFu;
     bus->ready = true;
 }
 
-static bool i2c_wait_flag(i2c_bus_t *bus, uint32_t flag)
+static int i2c_status_to_posix(const i2c_bus_t *bus, I2C_Status status)
 {
-    uint32_t guard = 0u;
-    while (I2C_GetFlagState(bus->i2c, flag) == RESET)
+    if (status != I2C_Success)
     {
-        if (++guard > I2C_POLL_GUARD)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-static int i2c_write_bytes(i2c_bus_t *bus, uint16_t addr,
-                           const uint8_t *buf, size_t len)
-{
-    if ((buf == NULL) || (len == 0u))
-    {
-        return POSIX_ERR_INVAL;
-    }
-
-    I2C_SetSlaveAddress(bus->i2c, addr);
-    for (size_t i = 0u; i < len; i++)
-    {
-        if (!i2c_wait_flag(bus, I2C_FLAG_TFNF))
-        {
-            return POSIX_ERR_TIMEOUT;
-        }
-        I2C_SendCmd(bus->i2c, I2C_WRITE_CMD, buf[i],
-                    (i + 1u == len) ? I2C_STOP_ENABLE : I2C_STOP_DISABLE);
+        DBG_DIRECT("i2c: status=%d", (int)status);
+        return POSIX_ERR_IO;
     }
     return POSIX_OK;
 }
 
-static int i2c_read_bytes(i2c_bus_t *bus, uint16_t addr,
-                          uint8_t *buf, size_t len)
+static void i2c_select_slave(i2c_bus_t *bus, uint16_t addr)
 {
-    if ((buf == NULL) || (len == 0u))
+    if (bus->cur_slave != addr)
     {
-        return POSIX_ERR_INVAL;
+        I2C_SetSlaveAddress(bus->i2c, addr);
+        bus->cur_slave = (uint8_t)addr;
     }
-
-    I2C_SetSlaveAddress(bus->i2c, addr);
-    for (size_t i = 0u; i < len; i++)
-    {
-        if (!i2c_wait_flag(bus, I2C_FLAG_TFNF))
-        {
-            return POSIX_ERR_TIMEOUT;
-        }
-        I2C_SendCmd(bus->i2c, I2C_READ_CMD, 0u,
-                    (i + 1u == len) ? I2C_STOP_ENABLE : I2C_STOP_DISABLE);
-        if (!i2c_wait_flag(bus, I2C_FLAG_RFNE))
-        {
-            return POSIX_ERR_TIMEOUT;
-        }
-        buf[i] = I2C_ReceiveData(bus->i2c);
-    }
-    return POSIX_OK;
 }
 
 /* Sub-address is sent MSB first; reg_len 0 means a raw transfer. */
-static int i2c_send_reg(i2c_bus_t *bus, uint16_t reg, uint8_t reg_len)
+static int i2c_build_subaddr(const posix_i2c_msg_t *m, uint8_t out[2])
 {
-    uint8_t bytes[2];
-    if (reg_len == 1u)
+    if (m->reg_len == 0u)
     {
-        bytes[0] = (uint8_t)reg;
+        return 0;
     }
-    else if (reg_len == 2u)
+    if (m->reg_len == 1u)
     {
-        bytes[0] = (uint8_t)(reg >> 8);
-        bytes[1] = (uint8_t)reg;
+        out[0] = (uint8_t)m->reg;
+        return 1;
     }
-    else
+    if (m->reg_len == 2u)
     {
-        return POSIX_OK;
+        out[0] = (uint8_t)(m->reg >> 8);
+        out[1] = (uint8_t)m->reg;
+        return 2;
     }
-
-    for (uint8_t i = 0u; i < reg_len; i++)
-    {
-        if (!i2c_wait_flag(bus, I2C_FLAG_TFNF))
-        {
-            return POSIX_ERR_TIMEOUT;
-        }
-        I2C_SendCmd(bus->i2c, I2C_WRITE_CMD, bytes[i], I2C_STOP_DISABLE);
-    }
-    return POSIX_OK;
+    return -1;
 }
 
 static void *i2c_open(void *drv_data, const char *path)
@@ -236,55 +250,78 @@ static int i2c_ioctl(void *drv_data, void *file_priv, unsigned long cmd, void *a
     case POSIX_I2C_IOCTL_WRITE_REG:
         {
             const posix_i2c_msg_t *m = (const posix_i2c_msg_t *)arg;
-            if (m == NULL)
+            if (m == NULL || m->buf == NULL || m->len == 0u)
             {
                 return POSIX_ERR_INVAL;
             }
-            I2C_SetSlaveAddress(bus->i2c, m->addr);
-            int rc = i2c_send_reg(bus, m->reg, m->reg_len);
-            if (rc != POSIX_OK)
+            uint8_t stack[32];
+            uint8_t sub[2];
+            const int slen = i2c_build_subaddr(m, sub);
+            if (slen < 0)
             {
-                return rc;
+                return POSIX_ERR_INVAL;
             }
-            return i2c_write_bytes(bus, m->addr, m->buf, m->len);
+            const size_t total = (size_t)slen + m->len;
+            if (total > sizeof(stack))
+            {
+                return POSIX_ERR_NOMEM;
+            }
+            if (slen > 0)
+            {
+                memcpy(stack, sub, (size_t)slen);
+            }
+            memcpy(stack + slen, m->buf, m->len);
+            i2c_select_slave(bus, m->addr);
+            return i2c_status_to_posix(bus,
+                I2C_MasterWrite(bus->i2c, stack, (uint16_t)total));
         }
 
     case POSIX_I2C_IOCTL_READ_REG:
         {
             const posix_i2c_msg_t *m = (const posix_i2c_msg_t *)arg;
-            if (m == NULL)
+            if (m == NULL || m->buf == NULL || m->len == 0u)
             {
                 return POSIX_ERR_INVAL;
             }
-            I2C_SetSlaveAddress(bus->i2c, m->addr);
-            int rc = i2c_send_reg(bus, m->reg, m->reg_len);
-            if (rc != POSIX_OK)
+            uint8_t sub[2];
+            const int slen = i2c_build_subaddr(m, sub);
+            if (slen < 0)
             {
-                return rc;
+                return POSIX_ERR_INVAL;
             }
-            return i2c_read_bytes(bus, m->addr, m->buf, m->len);
+            i2c_select_slave(bus, m->addr);
+            if (slen == 0)
+            {
+                return i2c_status_to_posix(bus,
+                    I2C_MasterRead(bus->i2c, m->buf, (uint16_t)m->len));
+            }
+            return i2c_status_to_posix(bus,
+                I2C_RepeatRead(bus->i2c, sub, (uint16_t)slen,
+                               m->buf, (uint16_t)m->len));
         }
 
     case POSIX_I2C_IOCTL_RAW_WRITE:
         {
             const posix_i2c_msg_t *m = (const posix_i2c_msg_t *)arg;
-            if (m == NULL)
+            if (m == NULL || m->buf == NULL || m->len == 0u)
             {
                 return POSIX_ERR_INVAL;
             }
-            I2C_SetSlaveAddress(bus->i2c, m->addr);
-            return i2c_write_bytes(bus, m->addr, m->buf, m->len);
+            i2c_select_slave(bus, m->addr);
+            return i2c_status_to_posix(bus,
+                I2C_MasterWrite(bus->i2c, m->buf, (uint16_t)m->len));
         }
 
     case POSIX_I2C_IOCTL_RAW_READ:
         {
             const posix_i2c_msg_t *m = (const posix_i2c_msg_t *)arg;
-            if (m == NULL)
+            if (m == NULL || m->buf == NULL || m->len == 0u)
             {
                 return POSIX_ERR_INVAL;
             }
-            I2C_SetSlaveAddress(bus->i2c, m->addr);
-            return i2c_read_bytes(bus, m->addr, m->buf, m->len);
+            i2c_select_slave(bus, m->addr);
+            return i2c_status_to_posix(bus,
+                I2C_MasterRead(bus->i2c, m->buf, (uint16_t)m->len));
         }
 
     default:

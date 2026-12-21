@@ -16,32 +16,37 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <os_sched.h>
+
 #include "posix.h"
 #include "posix_port.h"
 #include "ioctls/posix_ioctl_motor.h"
 
 APP_LOG_MODULE_REGISTER(app_haptic);
 
-#define HAPTIC_DEVICE_PATH  "/dev/motor0"
-#define HAPTIC_ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
+#define HAPTIC_DEVICE_PATH       "/dev/motor0"
+#define HAPTIC_UI_FLOOR_MS       25u
+#define HAPTIC_ARRAY_LEN(a)      (sizeof(a) / sizeof((a)[0]))
 
 typedef struct
 {
     uint16_t duration_ms;
-    uint8_t  strength;
+    uint8_t strength;
+    uint16_t floor_ms;
 } haptic_ui_profile_t;
 
 static const haptic_ui_profile_t s_ui_profiles[] =
 {
-    [APP_HAPTIC_UI_PAGE]      = { 18u, 60u },
-    [APP_HAPTIC_UI_WHEEL]     = {  8u, 50u },
-    [APP_HAPTIC_UI_DIAL]      = { 10u, 55u },
-    [APP_HAPTIC_UI_COUNTDOWN] = { 30u, 70u },
-    [APP_HAPTIC_UI_POPUP]     = { 24u, 60u },
+    [APP_HAPTIC_UI_PAGE]      = { 18u, 26u, 90u },
+    [APP_HAPTIC_UI_WHEEL]     = {  8u, 20u, 25u },
+    [APP_HAPTIC_UI_DIAL]      = { 10u, 22u, 40u },
+    [APP_HAPTIC_UI_COUNTDOWN] = { 30u, 30u,  0u },
+    [APP_HAPTIC_UI_POPUP]     = { 24u, 26u,  0u },
 };
 
 static posix_fd_t s_fd = POSIX_FD_NULL;
-static bool       s_ready;
+static uint32_t s_last_ui_ms[HAPTIC_ARRAY_LEN(s_ui_profiles)];
+static bool s_ready;
 
 static int haptic_ensure_open(void)
 {
@@ -143,6 +148,13 @@ void app_haptic_ui(app_haptic_ui_t kind)
         return;
     }
     const haptic_ui_profile_t *profile = &s_ui_profiles[kind];
+    const uint32_t now = (uint32_t)os_sys_time_get();
+    if (profile->floor_ms != 0u &&
+        now - s_last_ui_ms[kind] < profile->floor_ms)
+    {
+        return;
+    }
+    s_last_ui_ms[kind] = now;
     (void)app_haptic_pulse(profile->duration_ms, profile->strength);
 }
 
@@ -170,4 +182,4 @@ const app_module_t app_haptic_module =
     .init = app_haptic_init,
 };
 
-APP_MODULE_REGISTER(app_haptic_module, 105);
+APP_MODULE_REGISTER(app_haptic_module, 90);

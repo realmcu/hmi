@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "app_event_values.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,8 +23,10 @@ extern "C" {
  * memcpy their fields into the payload, subscribers decode them with the
  * documented offsets.
  *
- * The 0x900 range is intentionally left blank as a placeholder for a
- * future OTA module (out of scope for the current skeleton).
+ * Ranges used by the watch project but absent on this BLE-only, screenless,
+ * audio-less product are intentionally left unused: 0x600 media, 0x700
+ * phone, 0x800 notify, 0xC00 record, 0xE00 KWS, 0xF00 VAD and 0x1000 audio.
+ * The 0x900 range remains a placeholder for a future OTA event.
  */
 
 enum
@@ -90,7 +93,7 @@ enum
                                         *   [7:0]   action  (APP_HAPTIC_REQ_*)
                                         *   [15:8]  strength percent
                                         *   [31:16] duration_ms (pulse only) */
-    EVT_HEALTH_MEASURE_REQ   = 0x0B01, /* payload: uint8_t (APP_HEALTH_REQ_*) */
+    EVT_HEALTH_MEASURE_REQ   = 0x0B01, /* payload: uint8_t (EVT_HEALTH_REQ_*) */
     EVT_POWER_VOLTAGE_REQ    = 0x0B02, /* payload: none */
     EVT_POWER_VOLTAGE_RSP    = 0x0B03, /* payload: int16_t millivolts */
     /* God mode / privileged operations (0xD00~)
@@ -101,7 +104,7 @@ enum
      * The protocol layer frees the buffer after DONE.
      */
     EVT_GOD_SYSTEM_CONFIG_UPDATE_END  = 0x0D00, /* payload: buf + size */
-    EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE = 0x0D01, /* payload: buf + status */
+    EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE = 0x0D01, /* payload: buf + status (EVT_GOD_STATUS_*) */
 
     /* Audio lifecycle (0x1000~) */
     EVT_AUDIO_READY          = 0x1000, /* payload: none */
@@ -113,7 +116,7 @@ enum
      * 18-byte pedometer record; the consumer keeps the cursor by asking for
      * the next record.
      */
-    EVT_HEALTH_DATA_REQ      = 0x1100, /* payload: uint8_t op (APP_HEALTH_OP_*) */
+    EVT_HEALTH_DATA_REQ      = 0x1100, /* payload: uint8_t op (EVT_HEALTH_OP_*) */
     EVT_HEALTH_DATA_RSP      = 0x1101, /* payload: uint8_t[26]
                                         *   [0]      op
                                         *   [1:2]    status, int16

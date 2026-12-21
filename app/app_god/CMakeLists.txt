@@ -1,5 +1,4 @@
-# God-mode ("god view") module API carried from the watch app for
-# app_protocol. The implementation is not ported to the RTL8762D yet.
+# God-mode ("god view") system-config writer used by the L2 god-mode command.
 file(GLOB APP_GOD_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.c")
 
 if(APP_GOD_SOURCES)

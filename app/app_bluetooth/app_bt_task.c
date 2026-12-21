@@ -64,7 +64,7 @@ static void app_bt_task_entry(void *p_param)
 
         if (event == EVENT_IO_TO_APP)
         {
-            if (os_msg_recv(io_queue_handle, &io_msg, 0u))
+            while (os_msg_recv(io_queue_handle, &io_msg, 0u))
             {
                 app_bt_handle_bt_io_msg(io_msg);
             }
@@ -90,7 +90,13 @@ bool app_bt_send_msg_to_bt_task(T_IO_MSG *p_msg)
     /* The BT task blocks on evt_queue_handle and only drains the IO queue
      * after an EVENT_IO_TO_APP wake-up, so post one as well. */
     uint8_t event = EVENT_IO_TO_APP;
-    return os_msg_send(evt_queue_handle, &event, 0u);
+    if (!os_msg_send(evt_queue_handle, &event, 0u))
+    {
+        /* The IO message is already queued; a coalesced wake-up is enough for
+         * the drain loop to pick it up. Do not report the send as failed. */
+        APP_LOGW("BT wake-up queue full");
+    }
+    return true;
 }
 
 bool app_bt_notify_hmi_tx(void)

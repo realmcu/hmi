@@ -12,6 +12,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "app_event_defs.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,15 +56,15 @@ typedef struct
 } health_daily_rollup_t;
 
 /* EVT_HEALTH_MEASURE_REQ value. */
-#define APP_HEALTH_REQ_HR_START  1u
-#define APP_HEALTH_REQ_HR_STOP   2u
+#define APP_HEALTH_REQ_HR_START  EVT_HEALTH_REQ_HR_START
+#define APP_HEALTH_REQ_HR_STOP   EVT_HEALTH_REQ_HR_STOP
 
 /* EVT_HEALTH_DATA_REQ.op. */
-#define APP_HEALTH_OP_RESET      0u
-#define APP_HEALTH_OP_COUNT      1u
-#define APP_HEALTH_OP_NEXT       2u
-#define APP_HEALTH_OP_COMMIT     3u
-#define APP_HEALTH_OP_TODAY      4u
+#define APP_HEALTH_OP_RESET      EVT_HEALTH_OP_RESET
+#define APP_HEALTH_OP_COUNT      EVT_HEALTH_OP_COUNT
+#define APP_HEALTH_OP_NEXT       EVT_HEALTH_OP_NEXT
+#define APP_HEALTH_OP_COMMIT     EVT_HEALTH_OP_COMMIT
+#define APP_HEALTH_OP_TODAY      EVT_HEALTH_OP_TODAY
 
 #ifdef __cplusplus
 }
