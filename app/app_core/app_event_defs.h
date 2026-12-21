@@ -153,6 +153,15 @@ enum
                                         *            or for TODAY:
                                         *            [8:11] steps, [12:15] distance_m,
                                         *            [16:19] calories_dkcal */
+
+    /* IMU debug stream (0x1200~)
+     *
+     * health_worker publishes one frame per drained gsensor sample. The
+     * payload is int16_t[6]: accel x/y/z in 512 LSB/g, gyro x/y/z in
+     * 8.75 mdps/LSB. The watch board's SC7A20-A is a 3-axis part, so the
+     * gyro axes are reported as zero until a 6-axis sensor is fitted.
+     */
+    EVT_IMU_SAMPLE           = 0x1200, /* payload: int16_t[6] */
 };
 
 #ifdef __cplusplus

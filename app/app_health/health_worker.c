@@ -34,6 +34,8 @@
  */
 
 #include "app_health_internal.h"
+#include "app_event.h"
+#include "app_event_defs.h"
 #include "posix.h"
 #include "posix_port.h"
 #include "ioctls/posix_ioctl_rtc.h"
@@ -45,8 +47,17 @@
 #include <os_sched.h>
 #include <os_sync.h>
 #include <os_task.h>
+#include <os_mem.h>
 
 static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
+
+/* Feed one sensor frame to the 0x17 debug ring buffer. The board carries a
+ * 3-axis SC7A20-A, so gyro x/y/z stay zero and the wire layout stays 6-axis. */
+static void publish_imu_sample(int16_t ax, int16_t ay, int16_t az)
+{
+    const int16_t sample[6] = { ax, ay, az, 0, 0, 0 };
+    (void)app_event_publish(EVT_IMU_SAMPLE, sample, sizeof(sample));
+}
 
 /* Wall clock seconds from the POSIX RTC device; 0 when unreadable. */
 static uint32_t rtc_now(void)
@@ -552,6 +563,12 @@ static void worker_fn(void *context)
                     .worn = true,
                 };
                 (void)health_algorithm_feed(&input);
+                for (uint8_t i = 0u; i < s_fifo.count; i++)
+                {
+                    publish_imu_sample(s_fifo_xyz[3u * i + 0u],
+                                       s_fifo_xyz[3u * i + 1u],
+                                       s_fifo_xyz[3u * i + 2u]);
+                }
             }
             os_delay(HEALTH_GSENSOR_FIFO_POLL_MS);
         }
@@ -576,6 +593,7 @@ static void worker_fn(void *context)
                     .worn = true,
                 };
                 (void)health_algorithm_feed(&input);
+                publish_imu_sample(accs[0], accs[1], accs[2]);
             }
             os_delay(period_ms);
         }
@@ -655,6 +673,7 @@ int health_worker_start(void)
         key = os_lock();
         s_worker_running = false;
         os_unlock(key);
+        os_mem_peek_printf();
         APP_LOGE("health worker task creation failed");
         return -ENOMEM;
     }

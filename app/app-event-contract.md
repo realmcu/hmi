@@ -138,10 +138,12 @@ responses it needs for L2 replies.
 | app_protocol | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` (conn param) | Clear the cached parameters |
 | app_protocol | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` (sport) | Discard the sport sync session and reset the read cursor |
 | app_protocol | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` (xfer) | Abort the file transfer and reset it on the L2 task |
+| app_protocol | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` (debug) | Stop the 0x17 stream and drop the partial batch |
 | app_protocol | `EVT_POWER_VOLTAGE_RSP` (`0x0B03`) | `on_power_voltage_response` | Answer the factory voltage query |
 | app_protocol | `EVT_VOICE_PROMPT_RSP` (`0x0B05`) | `on_voice_prompt_response` | Answer the factory voice-prompt query |
 | app_protocol | `EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE` (`0x0D01`) | `on_god_done` | Free the session buffer and report the result to the phone |
 | app_protocol | `EVT_HEALTH_DATA_RSP` (`0x1101`) | `on_health_data_rsp` | Build the sport-sync pages |
+| app_protocol | `EVT_IMU_SAMPLE` (`0x1200`) | `on_imu_sample` | Fill the 0x17 20-sample window / stream batch |
 
 ## app_health
 
@@ -155,6 +157,7 @@ after both `EVT_TIME_SYNCED` and `EVT_USER_BOUND` have been seen.
 | app_health | `EVT_HEALTH_STEPS_UPDATED` (`0x0500`) | `uint32_t` steps | On worker start/reset, after each 15-minute TSDB append, and when the daily total is zeroed; steady-state updates are limited to 1 Hz |
 | app_health | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `uint8_t` bpm | Heart-rate service reports a changed valid value |
 | app_health | `EVT_HEALTH_DATA_RSP` (`0x1101`) | 26 bytes: `[0]` op, `[1:2]` status `int16`, `[3:6]` count `uint32`, `[7]` data length, `[8:25]` record / today rollup | Answering `EVT_HEALTH_DATA_REQ` |
+| app_health | `EVT_IMU_SAMPLE` (`0x1200`) | `int16_t[6]` accel x/y/z (512 LSB/g), gyro x/y/z (8.75 mdps/LSB) | Once per drained gsensor sample while the health worker is running; gyro axes are zero on the 3-axis SC7A20-A board |
 
 ### Subscribe
 

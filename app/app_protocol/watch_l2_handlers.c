@@ -11,6 +11,7 @@
 #include "watch_l2_cmd_conn_param.h"
 #include "watch_l2_cmd_record.h"
 #include "watch_l2_cmd_god_mode.h"
+#include "watch_l2_cmd_debug.h"
 
 /**
  * @brief  Register every L2 command handler in one place.
@@ -46,6 +47,7 @@ static int watch_l2_handlers_register(void)
     watch_l2_conn_param_register();
     watch_l2_record_register();
     watch_l2_god_mode_register();
+    watch_l2_debug_register();
     return 0;
 }
 
