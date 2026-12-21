@@ -27,6 +27,7 @@
 #include "posix.h"
 #include "posix_init.h"
 #include "ioctls/posix_ioctl_gsensor.h"
+#include "trace.h"
 
 /* ---------- Typed thin wrappers (forward to the framework's generic alias mechanism) ---------- */
 
@@ -52,6 +53,29 @@ int posix_gsensor_unbind(const char *alias)
 
 static int board_gsensor_init(void)
 {
+    /* The assembled watch responds as a QST QMA6100P (0x12 / ID 0x90) while
+     * the schematic route still has SC7A20, so probe the registered drivers
+     * in turn and mount whichever one answers on i2c0. */
+    static const char *const candidates[] =
+    {
+        "/dev/qma6100p",
+        BOARD_GSENSOR_CHIP_PATH,
+    };
+
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++)
+    {
+        posix_fd_t probe = posix_open(candidates[i]);
+        if (probe == POSIX_FD_NULL)
+        {
+            continue;
+        }
+        posix_close(probe);
+        int rc = posix_gsensor_bind("/dev/gsensor0", candidates[i]);
+        DBG_DIRECT("board_gsensor: /dev/gsensor0 -> %s rc=%d", candidates[i], rc);
+        return rc;
+    }
+
+    DBG_DIRECT("board_gsensor: no gsensor driver responded");
     return posix_gsensor_bind("/dev/gsensor0", BOARD_GSENSOR_CHIP_PATH);
 }
 POSIX_INIT_APP_EXPORT(board_gsensor_init);
