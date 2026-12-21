@@ -339,13 +339,16 @@ static int history_refill(void)
         .n   = 0u,
     };
 
-    /* synced_ts is the last record already handed out, so start one second
-     * past it. Skipping that second loses nothing: append_pedo() forces
-     * strictly increasing timestamps, so no two records share a second.
-     * Zero means nothing was ever synced — from == 0 then reads from the
-     * oldest record still in the TSDB, which after a rollover is not
-     * necessarily the oldest ever recorded. */
-    uint32_t from = (read_cursor.synced_ts == 0u) ? 0u : read_cursor.synced_ts + 1u;
+    /* Continue after the newest record handed out so far, not after the
+     * committed watermark: the phone only commits (0x42) once the whole
+     * session is done, so starting from synced_ts would hand out the same
+     * prefetch batch over and over. Skipping a second loses nothing:
+     * append_pedo() forces strictly increasing timestamps. Zero means
+     * nothing has been read yet. */
+    const uint32_t last_ts = read_cursor.has_pending
+                                 ? read_cursor.pending_ts
+                                 : read_cursor.synced_ts;
+    uint32_t from = (last_ts == 0u) ? 0u : last_ts + 1u;
     (void)health_db_iter(from, 0u, prefetch_fill_cb, &fill);
 
     read_cursor.n     = (uint8_t)fill.n;
