@@ -8,9 +8,9 @@
  *
  * Data flow, per iteration:
  *
- *   posix_read(/dev/gsensor0)
+ *   posix_ioctl(/dev/gsensor0, POSIX_GSENSOR_IOCTL_READ_FIFO)
  *     -> scale mg -> Q9 counts (1g ~ 512 in the 2g range)
- *     -> health_algorithm_feed()
+ *     -> health_algorithm_feed() per drained FIFO batch
  *        -> pedometer_update_cb accumulates into BOTH s_bucket_acc (what gets
  *           persisted) and s_today_acc (what a watch face reads). Feeding the
  *           day total here rather than at flush time is why "today" tracks a
@@ -449,6 +449,13 @@ static void worker_fn(void *context)
         posix_close(gs);
         goto done;
     }
+
+    /* The worker is the only FIFO consumer; keep the batch buffers off the
+     * 1536-byte task stack. */
+    static posix_gsensor_fifo_t s_fifo;
+    static int16_t s_fifo_xyz[POSIX_GSENSOR_FIFO_MAX * 3u];
+    bool use_fifo = true;
+    uint32_t read_errors = 0u;
 #else
     if (!health_algorithm_driver_init(HEALTH_ODR_HZ))
     {
@@ -491,30 +498,6 @@ static void worker_fn(void *context)
             s_sample_index = 0u;
             APP_LOGI("SD_001 sample restarted");
         }
-#else
-        posix_gsensor_axis_t axis = {0};
-        if (posix_read(gs, &axis, sizeof(axis)) == (posix_ssize_t)sizeof(axis))
-        {
-            int16_t accs[3] =
-            {
-                (int16_t)((axis.x * 512) / 1000),
-                (int16_t)((axis.y * 512) / 1000),
-                (int16_t)((axis.z * 512) / 1000),
-            };
-            health_input_t input =
-            {
-                .xyz = accs,
-                .count = 1,
-                .last_sample_ms = (uint32_t)os_sys_time_get(),
-                .hr_bpm = 0,
-                .hr_updated = false,
-                .worn = true,
-            };
-            (void)health_algorithm_feed(&input);
-        }
-#endif
-
-#if HEALTH_USE_SD001_SAMPLE
         health_input_t input =
         {
             .xyz = accs,
@@ -525,9 +508,78 @@ static void worker_fn(void *context)
             .worn = true,
         };
         (void)health_algorithm_feed(&input);
-#endif
-
         os_delay(period_ms);
+#else
+        if (use_fifo)
+        {
+            int rc = posix_ioctl(gs, POSIX_GSENSOR_IOCTL_READ_FIFO, &s_fifo);
+            if (rc == POSIX_ERR_NOSUPP)
+            {
+                APP_LOGW("gsensor FIFO unsupported; falling back to polling");
+                use_fifo = false;
+                continue;
+            }
+            if (rc != POSIX_OK)
+            {
+                if ((read_errors++ % 10u) == 0u)
+                {
+                    APP_LOGE("gsensor FIFO read failed rc=%d", rc);
+                }
+                os_delay(HEALTH_GSENSOR_FIFO_POLL_MS);
+                continue;
+            }
+            read_errors = 0u;
+
+            if (s_fifo.overrun)
+            {
+                APP_LOGW("gsensor FIFO overrun: oldest samples dropped");
+            }
+            if (s_fifo.count > 0u)
+            {
+                for (uint8_t i = 0u; i < s_fifo.count; i++)
+                {
+                    s_fifo_xyz[3u * i + 0u] = (int16_t)((s_fifo.samples[i].x * 512) / 1000);
+                    s_fifo_xyz[3u * i + 1u] = (int16_t)((s_fifo.samples[i].y * 512) / 1000);
+                    s_fifo_xyz[3u * i + 2u] = (int16_t)((s_fifo.samples[i].z * 512) / 1000);
+                }
+                health_input_t input =
+                {
+                    .xyz = s_fifo_xyz,
+                    .count = s_fifo.count,
+                    .last_sample_ms = (uint32_t)os_sys_time_get(),
+                    .hr_bpm = 0,
+                    .hr_updated = false,
+                    .worn = true,
+                };
+                (void)health_algorithm_feed(&input);
+            }
+            os_delay(HEALTH_GSENSOR_FIFO_POLL_MS);
+        }
+        else
+        {
+            posix_gsensor_axis_t axis = {0};
+            if (posix_read(gs, &axis, sizeof(axis)) == (posix_ssize_t)sizeof(axis))
+            {
+                int16_t accs[3] =
+                {
+                    (int16_t)((axis.x * 512) / 1000),
+                    (int16_t)((axis.y * 512) / 1000),
+                    (int16_t)((axis.z * 512) / 1000),
+                };
+                health_input_t input =
+                {
+                    .xyz = accs,
+                    .count = 1,
+                    .last_sample_ms = (uint32_t)os_sys_time_get(),
+                    .hr_bpm = 0,
+                    .hr_updated = false,
+                    .worn = true,
+                };
+                (void)health_algorithm_feed(&input);
+            }
+            os_delay(period_ms);
+        }
+#endif
     }
 
     if (discard_is_requested())

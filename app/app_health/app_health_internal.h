@@ -41,6 +41,9 @@ extern "C" {
 
 #define HEALTH_ODR_HZ            25u
 
+/* FIFO drain cadence: five samples per batch at 25 Hz. */
+#define HEALTH_GSENSOR_FIFO_POLL_MS  200u
+
 /* Debug input source: feed the embedded SD_001 Q9 trace into GSA instead of
  * live sensor data. Disabled: the 527 KB trace does not fit alongside the
  * KWS model in the application partition, so GSA runs on the live sensor. */
