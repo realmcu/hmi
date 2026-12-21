@@ -456,6 +456,14 @@ jobs:
             gh release upload "$TAG" "${assets[@]}" --clobber
             gh release edit "$TAG" --title "$TITLE" --notes-file RELEASE_NOTES.md
           else
+            # GitHub requires the "workflow" scope for release creation with
+            # target_commitish when newer commits touch .github/workflows,
+            # which GITHUB_TOKEN does not have. Make sure the tag points at
+            # SHA, then create the release without target_commitish.
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              git tag -a "$TAG" "$SHA" -m "$TITLE"
+              git push origin "refs/tags/$TAG"
+            fi
             gh release create "$TAG" "${assets[@]}" --title "$TITLE" \
-              --notes-file RELEASE_NOTES.md --target "$SHA"
+              --notes-file RELEASE_NOTES.md
           fi
