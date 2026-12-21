@@ -16,6 +16,11 @@
  * Polling mode (cfg.use_irq=0 default):
  *   posix_read directly issues I2C read without waiting for interrupt
  *
+ * FIFO mode:
+ *   The chip FIFO is always kept in stream mode; posix_ioctl(READ_FIFO)
+ *   drains the pending three-axis slots in batches. posix_read stays as the
+ *   single latest-sample read for callers that do not need the FIFO.
+ *
  * Actual SC7A20 direct-drive reference:
  *   board/evb/eBadge/app/driver/gsensor_sc7a20.[ch]
  * ================================================================ */
@@ -34,7 +39,10 @@
 #define SC7A20_REG_CTRL_REG1    0x20   /* ODR + LPen + Z/Y/X enable */
 #define SC7A20_REG_CTRL_REG3    0x22   /* INT1 routing: I1_DRDY1 = bit4 */
 #define SC7A20_REG_CTRL_REG4    0x23   /* BDU + FS + endianness */
+#define SC7A20_REG_CTRL_REG5    0x24   /* FIFO_EN = bit6 */
 #define SC7A20_REG_OUT_X_L      0x28
+#define SC7A20_REG_FIFO_CTRL    0x2E   /* FM[7:6] + TR + FTH[4:0] */
+#define SC7A20_REG_FIFO_SRC     0x2F   /* WTM, OVRN, EMPTY, FSS[4:0] */
 
 #define SC7A20_CHIP_ID          0x11
 
@@ -65,6 +73,19 @@
 #define SC7A20_FS_4G            (1u << 4)
 #define SC7A20_FS_8G            (2u << 4)
 #define SC7A20_FS_16G           (3u << 4)
+
+/* CTRL_REG5 fields */
+#define SC7A20_FIFO_EN          (1u << 6)
+
+/* FIFO_CTRL_REG fields: FM[1:0] = 10 selects stream mode */
+#define SC7A20_FIFO_MODE_BYPASS 0x00
+#define SC7A20_FIFO_MODE_STREAM 0x80
+
+/* FIFO_SRC_REG fields */
+#define SC7A20_FIFO_SRC_EMPTY   (1u << 5)
+#define SC7A20_FIFO_SRC_OVRN    (1u << 6)
+#define SC7A20_FIFO_SRC_FSS     0x1Fu
+#define SC7A20_FIFO_DEPTH       32u
 
 /* mg/digit after raw>>6 for each range */
 static const int s_sensitivity_mg[4] = { 4, 8, 16, 48 };
@@ -186,9 +207,16 @@ static int gsensor_apply_config(gsensor_file_t *file)
     uint8_t ctrl4 = SC7A20_BDU | range_to_fs(cfg->range);
 
     int r;
+    /* Bypass flushes stale FIFO slots before the data path is reprogrammed. */
+    if ((r = gsensor_write_reg(file, SC7A20_REG_FIFO_CTRL, SC7A20_FIFO_MODE_BYPASS)) != POSIX_OK) { return r; }
     if ((r = gsensor_write_reg(file, SC7A20_REG_CTRL_REG1, ctrl1)) != POSIX_OK) { return r; }
     if ((r = gsensor_write_reg(file, SC7A20_REG_CTRL_REG3, ctrl3)) != POSIX_OK) { return r; }
     if ((r = gsensor_write_reg(file, SC7A20_REG_CTRL_REG4, ctrl4)) != POSIX_OK) { return r; }
+    if ((r = gsensor_write_reg(file, SC7A20_REG_CTRL_REG5, SC7A20_FIFO_EN)) != POSIX_OK) { return r; }
+    if (cfg->odr_hz != 0u)
+    {
+        if ((r = gsensor_write_reg(file, SC7A20_REG_FIFO_CTRL, SC7A20_FIFO_MODE_STREAM)) != POSIX_OK) { return r; }
+    }
     return POSIX_OK;
 }
 
@@ -310,6 +338,7 @@ static int gsensor_close(void *d, void *fv)
     /* power down: CTRL_REG1 = POWERDOWN */
     if (f->i2c_fd != POSIX_FD_NULL)
     {
+        (void)gsensor_write_reg(f, SC7A20_REG_FIFO_CTRL, SC7A20_FIFO_MODE_BYPASS);
         (void)gsensor_write_reg(f, SC7A20_REG_CTRL_REG1, SC7A20_POWERDOWN);
     }
     gsensor_teardown_irq(f);
@@ -356,6 +385,44 @@ static posix_ssize_t gsensor_read(void *d, void *fv, void *buf, size_t count)
     axis->y = ((int32_t)ry >> 6) * sens;
     axis->z = ((int32_t)rz >> 6) * sens;
     return (posix_ssize_t)sizeof(posix_gsensor_axis_t);
+}
+
+/* Drain pending FIFO slots (in mg). The chip FIFO holds up to 32 three-axis
+ * samples; FSS is 5 bits, so a full FIFO is reported through OVRN instead. */
+static int gsensor_read_fifo(gsensor_file_t *file, posix_gsensor_fifo_t *fifo)
+{
+    if (!fifo) { return POSIX_ERR_INVAL; }
+    fifo->count = 0;
+    fifo->overrun = 0;
+
+    uint8_t src = 0;
+    int r = gsensor_read_regs(file, SC7A20_REG_FIFO_SRC, &src, 1);
+    if (r != POSIX_OK) { return POSIX_ERR_IO; }
+    if (src & SC7A20_FIFO_SRC_EMPTY) { return POSIX_OK; }
+
+    uint32_t pending = (src & SC7A20_FIFO_SRC_OVRN)
+                           ? SC7A20_FIFO_DEPTH
+                           : (uint32_t)(src & SC7A20_FIFO_SRC_FSS);
+    fifo->overrun = (src & SC7A20_FIFO_SRC_OVRN) ? 1u : 0u;
+    if (pending == 0u) { pending = 1u; }   /* not empty: pop at least one slot */
+    if (pending > POSIX_GSENSOR_FIFO_MAX) { pending = POSIX_GSENSOR_FIFO_MAX; }
+
+    const int sens = s_sensitivity_mg[file->cfg.range & 0x03];
+    for (uint32_t i = 0; i < pending; i++)
+    {
+        uint8_t raw[6];
+        r = gsensor_read_regs(file, SC7A20_REG_OUT_X_L | SC7A20_AUTO_INC, raw, 6);
+        if (r != POSIX_OK) { return POSIX_ERR_IO; }
+
+        int16_t rx = (int16_t)((uint16_t)raw[1] << 8 | raw[0]);
+        int16_t ry = (int16_t)((uint16_t)raw[3] << 8 | raw[2]);
+        int16_t rz = (int16_t)((uint16_t)raw[5] << 8 | raw[4]);
+        fifo->samples[i].x = ((int32_t)rx >> 6) * sens;
+        fifo->samples[i].y = ((int32_t)ry >> 6) * sens;
+        fifo->samples[i].z = ((int32_t)rz >> 6) * sens;
+    }
+    fifo->count = (uint8_t)pending;
+    return POSIX_OK;
 }
 
 static posix_ssize_t gsensor_write(void *d, void *f, const void *b, size_t c)
@@ -428,6 +495,9 @@ static int gsensor_ioctl(void *d, void *fv, unsigned long cmd, void *arg)
         if (!arg) { return POSIX_ERR_INVAL; }
         file->drdy_timeout_ms = *(uint32_t *)arg;
         return POSIX_OK;
+
+    case POSIX_GSENSOR_IOCTL_READ_FIFO:
+        return gsensor_read_fifo(file, (posix_gsensor_fifo_t *)arg);
 
     default:
         return POSIX_ERR_NOSUPP;

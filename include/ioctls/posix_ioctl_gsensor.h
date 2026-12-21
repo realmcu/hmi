@@ -18,6 +18,16 @@ typedef struct
     int32_t z;
 } posix_gsensor_axis_t;
 
+/* Batch drained from the chip FIFO in one call */
+#define POSIX_GSENSOR_FIFO_MAX    16u
+
+typedef struct
+{
+    posix_gsensor_axis_t samples[POSIX_GSENSOR_FIFO_MAX];
+    uint8_t count;              /* samples returned in this batch (0..FIFO_MAX) */
+    uint8_t overrun;            /* 1 = FIFO overran, oldest samples were dropped */
+} posix_gsensor_fifo_t;
+
 /* Config struct */
 typedef struct
 {
@@ -35,6 +45,10 @@ typedef struct
 #define POSIX_GSENSOR_IOCTL_READ_TEMP      POSIX_IOC(POSIX_DEVICE_MAGIC_GSENSOR, 5)
 /* Set interrupt wait timeout (ms); arg is uint32_t* */
 #define POSIX_GSENSOR_IOCTL_SET_TIMEOUT    POSIX_IOC(POSIX_DEVICE_MAGIC_GSENSOR, 6)
+/* Drain pending FIFO samples; arg is posix_gsensor_fifo_t*.
+ * Returns POSIX_OK with count == 0 when the FIFO is empty. Drivers that do
+ * not implement FIFO return POSIX_ERR_NOSUPP. */
+#define POSIX_GSENSOR_IOCTL_READ_FIFO      POSIX_IOC(POSIX_DEVICE_MAGIC_GSENSOR, 7)
 
 /* ================================================================
  * Gsensor binding API —— symmetric with the touch layer; both are "device table aliases"
