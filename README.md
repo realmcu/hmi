@@ -74,6 +74,49 @@ scripts/build.sh -p       # 全量重新编译（pristine）
 镜像、发布包和 release 标题仍使用 `mp.ini` 的完整 `Version`（如 `1.12.4.0`）。
 只验证构建、不发 release 时可以推 `watch-ci-*` 标签。
 
+### 1.2 发布流程
+
+Gerrit 是主流程：改动先走评审合入 `RTL8773GTP-WATCH-360X360` 分支，再由本机
+`sync-hmi.timer`（`/home/wh/workspace/.sync-hmi/sync.sh`）每分钟把分支和 tag 镜像到
+GitHub / Gitee；GitHub 收到新 tag 后触发 `release.yml` 创建 GitHub Release（Gitee 只做镜像，
+不发 release）。以下命令都在 `applications/` 下执行，以发布 `1.12.5.0` 为例：
+
+1. 修改 `mp.ini` 的 `Version=1.12.5.0`（四段），提交并推到 Gerrit 评审：
+
+   ```bash
+   git add mp.ini
+   git commit -m "chore(release): bump version to 1.12.5.0"
+   git push origin HEAD:refs/for/RTL8773GTP-WATCH-360X360
+   ```
+
+2. 等 Gerrit CI 通过后给 `Code-Review +2` 并 submit，然后同步到合并后的最新 HEAD：
+
+   ```bash
+   git fetch origin
+   git checkout RTL8773GTP-WATCH-360X360
+   git pull --ff-only origin RTL8773GTP-WATCH-360X360
+   ```
+
+3. 在最新 HEAD 上打 annotated tag（只用前三段），并推到 Gerrit：
+
+   ```bash
+   git tag -a watch-v1.12.5 -m "watch 1.12.5.0"
+   git push origin refs/tags/watch-v1.12.5
+   ```
+
+4. 等待自动流程：`sync-hmi` 把分支和 tag 同步到 GitHub / Gitee，GitHub 的
+   `watch-v1.12.5` tag 触发 `release.yml` 构建并创建 GitHub Release。
+
+5. 验收：确认 GitHub Release 标题为完整四段版本 `1.12.5.0`，附件
+   `watch-1.12.5.0-firmware.zip` 和 `.sha256` 齐全，且 Actions run 为 success。
+
+注意：
+
+- tag 必须打在包含 `mp.ini` 版本改动和最新 workflow 的合并后提交上，不要用旧 tag
+  `v3.7-rtk-*`。
+- tag 只推 Gerrit，GitHub / Gitee 由 `sync-hmi` 自动同步，不要直接推。
+- 本地有未提交改动时，tag 指向的是已提交的 HEAD，不会包含工作区内容。
+
 ## 2. 下载
 
 板子接在 Windows 工作机上，Linux 侧通过 SSH（默认 `main-win-pc`，串口默认 `COM4`）
