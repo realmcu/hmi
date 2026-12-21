@@ -46,6 +46,8 @@ scripts/build.sh -p       # 全量重新编译（pristine）
 
 - 产物在 `applications/build/`，烧录用固件是 `applications/bin/watch360.bin`（无 MP header）。
 - 输出文件基名由 `applications/cmake/app_post_build.cmake` 的 `APP_OUTPUT_NAME` 控制（当前为 `watch360`）。
+- `applications/VERSION` 由 `applications/cmake/version_gen.cmake` 按 `mp.ini` 的 `Version` 生成，
+  不再调用 SDK 的 `version_gen_config.sh`（其 `TAG_HEADER` 固定为 `v3.7-rtk-`，不认 `watch-v` tag）。
 - 改了 `prj.conf` / `Kconfig` 但不生效时，用 `-p` 全量编译。
 - 报 `west: command not found` 时先激活 Zephyr 虚拟环境。
 

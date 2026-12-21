@@ -23,8 +23,9 @@ get_filename_component(HMI_COMPONENT_ROOT ${HMI_APP_ROOT} DIRECTORY)
 set(REALTEK_APP_ROOT   $ENV{ZEPHYR_BASE}/../realtek-app)
 
 #===========version generation===========
-include(${REALTEK_APP_ROOT}/cmake/version_generate.cmake)
-generate_version()
+# cmake/version_gen.cmake derives VERSION from mp.ini instead of the SDK's
+# tag-based generator (which only knows v3.7-rtk- tags).
+include(${HMI_APP_ROOT}/cmake/version_gen.cmake)
 #===========version generation===========
 #===========post build===========
 # post build should be called before find_package
