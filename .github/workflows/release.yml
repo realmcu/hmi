@@ -6,9 +6,7 @@ name: Release firmware
 on:
   push:
     tags:
-      # Release tags use the SDK's TAG_HEADER ("v3.7-rtk-") so the SDK
-      # version generator (git describe) parses them on local builds.
-      - 'v3.7-rtk-*'
+      - 'watch-v*'
       # Build-only validation tags. They never create a release.
       - 'watch-ci-*'
   workflow_dispatch:
@@ -62,6 +60,17 @@ jobs:
           mp_version="$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*//p' mp.ini | head -n1 | tr -d '\r')"
           [ -n "$mp_version" ] || { echo "::error::cannot read Version from mp.ini"; exit 1; }
 
+          # Release tags must match the repo rule <prefix>-v<major>.<minor>.<patch>.
+          # mp.ini carries a fourth build component for the image version.
+          tag_version="$mp_version"
+          if [[ "$mp_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            tag_version="${mp_version%.*}"
+          fi
+          if [[ ! "$tag_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::mp.ini Version $mp_version does not yield a three-part release tag"
+            exit 1
+          fi
+
           version="${{ inputs.version }}"
           [ -n "$version" ] || version="$mp_version"
           if [ "$version" != "$mp_version" ]; then
@@ -73,25 +82,25 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             tag="${GITHUB_REF_NAME}"
             case "$tag" in
-              v3.7-rtk-*)
+              watch-v*)
                 mode=release
-                tag_version="${tag#v3.7-rtk-}"
+                ref_tag_version="${tag#watch-v}"
                 ;;
               watch-ci-*)
                 mode=build
-                tag_version="$version"
+                ref_tag_version="$tag_version"
                 ;;
               *)
                 echo "::error::unexpected tag $tag"
                 exit 1
                 ;;
             esac
-            if [ "$mode" = "release" ] && [ "$tag_version" != "$version" ]; then
-              echo "::error::tag $tag does not match mp.ini Version $version"
+            if [ "$mode" = "release" ] && [ "$ref_tag_version" != "$tag_version" ]; then
+              echo "::error::tag $tag does not match expected release tag watch-v${tag_version} (mp.ini Version $version)"
               exit 1
             fi
           else
-            tag="v3.7-rtk-${version}"
+            tag="watch-v${tag_version}"
           fi
 
           if [ "$mode" = "release" ] || [ "${{ inputs.publish }}" = "true" ]; then

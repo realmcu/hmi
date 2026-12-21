@@ -51,7 +51,7 @@ scripts/build.sh -p       # 全量重新编译（pristine）
 
 ### 1.1 自动发布
 
-`.github/workflows/release.yml` 在推送 `v3.7-rtk-<mp.ini 的 Version>` 标签时构建并发布：
+`.github/workflows/release.yml` 在推送 `watch-v<major>.<minor>.<patch>` 标签时构建并发布：
 
 - 构建：从公开 west manifest 取码，使用 Zephyr SDK 0.16.9，执行 `scripts/build.sh -p`。
 - 产物：`image/` 放新编译的版本化 `watch360_MP-*.bin`、由 `ui/generate.mjs` +
@@ -67,11 +67,10 @@ scripts/build.sh -p       # 全量重新编译（pristine）
 - 手动运行：Actions -> Release firmware -> Run workflow；未勾选 `publish` 时
   只构建、不创建 release。
 
-标签必须与 `mp.ini` 的 `Version` 一致，格式为 `v3.7-rtk-<Version>`，例如
-`Version=1.12.4.0` 对应 `v3.7-rtk-1.12.4.0`。前缀与 SDK
-`realtek-app/tools/Gadgets/version_gen_config.sh` 的 `TAG_HEADER="v3.7-rtk-"` 一致，
-本地构建时 `git describe` 生成的 `VERSION` 可以直接解析。发布版本号以 `mp.ini`
-为准。只验证构建、不发 release 时可以推 `watch-ci-*` 标签。
+标签必须匹配 `(\w+-)?v[0-9]+\.[0-9]+\.[0-9]+`，格式为 `watch-v<major>.<minor>.<patch>`，
+例如 `Version=1.12.4.0` 对应 `watch-v1.12.4`（`mp.ini` 的第 4 位 build 号不进标签）。
+镜像、发布包和 release 标题仍使用 `mp.ini` 的完整 `Version`（如 `1.12.4.0`）。
+只验证构建、不发 release 时可以推 `watch-ci-*` 标签。
 
 ## 2. 下载
 
