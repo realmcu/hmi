@@ -35,7 +35,7 @@ concurrency:
 env:
   BOARD: rtl87x3g_evb
   MANIFEST_REPO: https://github.com/realmcu/HMI-MANIFEST.git
-  MANIFEST_FILE: watch/rtl8773gtp-watch-360360-gitee.yml
+  MANIFEST_FILE: watch/rtl8773gtp-watch-360360-github.yml
   ZEPHYR_SDK_VERSION: 0.16.9
 
 jobs:
@@ -188,6 +188,9 @@ jobs:
           git config --global url."https://gitee.com/".insteadOf "ssh://git@gitee.com/"
           git config --global credential.https://gitee.com.helper \
             '!f() { echo username="${GITEE_USERNAME:-realmcu_admin}"; echo "password=${GITEE_TOKEN}"; }; f'
+          # Abort stalled Gitee transfers so the retry loops below can run.
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 60
 
           ws="$GITHUB_WORKSPACE/ws"
           mkdir -p "$ws"
@@ -202,6 +205,23 @@ jobs:
               exit 1
             fi
             echo "west update failed; retrying in 20s"
+            sleep 20
+          done
+
+          # gsensor-algorithm has no GitHub mirror and is not part of the
+          # public GitHub manifest; fetch it from Gitee next to watch_ui.
+          for attempt in 1 2 3; do
+            if git clone --depth 1 --branch master \
+                "https://gitee.com/realmcu_admin/gsensor-algorithm.git" \
+                "$ws/gsensor-algorithm"; then
+              break
+            fi
+            if [ "$attempt" = "3" ]; then
+              echo "::error::gsensor-algorithm clone failed after 3 attempts"
+              exit 1
+            fi
+            rm -rf "$ws/gsensor-algorithm"
+            echo "gsensor-algorithm clone failed; retrying in 20s"
             sleep 20
           done
 
