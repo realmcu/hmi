@@ -9,16 +9,29 @@
 #include "honey_protocol_log.h"
 #include <os_sched.h>
 
-#define HONEY_PROTOCOL_TASK_STACK_SIZE   4096
-#define HONEY_PROTOCOL_TASK_PRIORITY     3
+#define HONEY_PROTOCOL_RECEIVE_TASK_STACK_SIZE  4096
+#define HONEY_PROTOCOL_RECEIVE_TASK_PRIORITY    3
 
-#define HONEY_PROTOCOL_DISPATCH_TASK_STACK_SIZE  4096
-#define HONEY_PROTOCOL_DISPATCH_TASK_PRIORITY    3
-#define HONEY_PROTOCOL_QUEUE_SIZE                16
+#define HONEY_PROTOCOL_SEND_TASK_STACK_SIZE     4096
+#define HONEY_PROTOCOL_SEND_TASK_PRIORITY       3
 
-static void *s_honey_protocol_task_handle;
-static void *s_dispatch_task_handle;
-static void *s_queue_handle;
+#define HONEY_PROTOCOL_ACK_TASK_STACK_SIZE      2048
+#define HONEY_PROTOCOL_ACK_TASK_PRIORITY        3
+
+#define HONEY_PROTOCOL_HANDLER_TASK_STACK_SIZE  4096
+#define HONEY_PROTOCOL_HANDLER_TASK_PRIORITY    3
+
+#define HONEY_PROTOCOL_QUEUE_SIZE               16
+#define HONEY_PROTOCOL_TX_QUEUE_SIZE            16
+#define HONEY_PROTOCOL_ACK_QUEUE_SIZE           16
+
+static void *s_receive_task_handle;
+static void *s_send_task_handle;
+static void *s_ack_task_handle;
+static void *s_handler_task_handle;
+static void *s_handler_queue_handle;
+static void *s_tx_queue_handle;
+static void *s_ack_queue_handle;
 static honey_protocol_frame_cb_t s_frame_cb;
 
 typedef enum
@@ -52,7 +65,13 @@ typedef struct
     uint8_t data[];
 } honey_protocol_async_send_t;
 
-static void honey_protocol_task(void *p_param)
+typedef struct
+{
+    uint16_t seq;
+    bool     ok;
+} honey_protocol_ack_msg_t;
+
+static void honey_protocol_receive_task(void *p_param)
 {
     uint8_t buf[HONEY_PROTOCOL_MAX_PAYLOAD_LEN + 8]; /* max frame length */
 
@@ -68,13 +87,13 @@ static void honey_protocol_task(void *p_param)
     }
 }
 
-static void honey_protocol_dispatch_task(void *p_param)
+static void honey_protocol_handler_task(void *p_param)
 {
     honey_protocol_msg_t msg;
 
     while (true)
     {
-        if (os_msg_recv(s_queue_handle, &msg, 0xFFFFFFFF) != true)
+        if (os_msg_recv(s_handler_queue_handle, &msg, 0xFFFFFFFF) != true)
         {
             continue;
         }
@@ -102,6 +121,77 @@ static void honey_protocol_dispatch_task(void *p_param)
     }
 }
 
+static void honey_protocol_send_task(void *p_param)
+{
+    honey_protocol_async_send_t *send = NULL;
+
+    while (true)
+    {
+        if (os_msg_recv(s_tx_queue_handle, &send, 0xFFFFFFFF) != true)
+        {
+            continue;
+        }
+        if (send == NULL)
+        {
+            continue;
+        }
+
+        (void)honey_protocol_send_direct(send->data, send->len, send->ack_required);
+        free(send);
+    }
+}
+
+static bool honey_protocol_enqueue_ack(uint16_t seq, bool ok)
+{
+    honey_protocol_ack_msg_t msg;
+
+    if (s_ack_queue_handle == NULL)
+    {
+        HONEY_PROTOCOL_LOG("honey_protocol_enqueue_ack: ack queue not ready");
+        return false;
+    }
+
+    msg.seq = seq;
+    msg.ok = ok;
+    if (os_msg_send(s_ack_queue_handle, &msg, 0) != true)
+    {
+        HONEY_PROTOCOL_LOG("honey_protocol_enqueue_ack: ack queue full, seq=%u ok=%d",
+                           (unsigned)seq, (int)ok);
+        return false;
+    }
+    return true;
+}
+
+static void honey_protocol_ack_task(void *p_param)
+{
+    honey_protocol_ack_msg_t msg;
+
+    while (true)
+    {
+        if (os_msg_recv(s_ack_queue_handle, &msg, 0xFFFFFFFF) != true)
+        {
+            continue;
+        }
+
+        if (!honey_protocol_send_ack_direct(msg.seq, msg.ok))
+        {
+            HONEY_PROTOCOL_LOG("honey_protocol_ack_task: send failed seq=%u ok=%d",
+                               (unsigned)msg.seq, (int)msg.ok);
+        }
+    }
+}
+
+static bool honey_protocol_queue_create(void **handle, const char *name,
+                                        uint32_t depth, uint32_t size)
+{
+#ifdef REALTEK_OSIF_NO_NAME_ARGS
+    /* RTL8762D OSIF drops the debug-name argument. */
+    return os_msg_queue_create(handle, depth, size);
+#else
+    return os_msg_queue_create(handle, name, depth, size);
+#endif
+}
+
 static void honey_protocol_on_frame(const uint8_t *data, uint16_t len)
 {
     HONEY_PROTOCOL_LOG_HEX("honey_protocol_on_frame", data, len);
@@ -117,16 +207,16 @@ static void honey_protocol_on_frame(const uint8_t *data, uint16_t len)
     memcpy(msg.u.frame.p_data, data, len);
     msg.u.frame.len = len;
 
-    if (os_msg_send(s_queue_handle, &msg, 0) != true)
+    if (os_msg_send(s_handler_queue_handle, &msg, 0) != true)
     {
-        HONEY_PROTOCOL_LOG("honey_protocol_on_frame: protocol queue full, drop");
+        HONEY_PROTOCOL_LOG("honey_protocol_on_frame: handler queue full, drop");
         free(msg.u.frame.p_data);
     }
 }
 
 bool honey_protocol_run_on_dispatch(honey_protocol_dispatch_fn_t fn, void *arg)
 {
-    if (fn == NULL || s_queue_handle == NULL)
+    if (fn == NULL || s_handler_queue_handle == NULL)
     {
         return false;
     }
@@ -136,22 +226,12 @@ bool honey_protocol_run_on_dispatch(honey_protocol_dispatch_fn_t fn, void *arg)
     msg.u.call.fn = fn;
     msg.u.call.arg = arg;
 
-    if (os_msg_send(s_queue_handle, &msg, 0) != true)
+    if (os_msg_send(s_handler_queue_handle, &msg, 0) != true)
     {
-        HONEY_PROTOCOL_LOG("honey_protocol_run_on_dispatch: protocol queue full, drop");
+        HONEY_PROTOCOL_LOG("honey_protocol_run_on_dispatch: handler queue full, drop");
         return false;
     }
     return true;
-}
-
-static void honey_protocol_send_async_cb(void *arg)
-{
-    honey_protocol_async_send_t *send = arg;
-    if (send != NULL)
-    {
-        (void)honey_protocol_send_direct(send->data, send->len, send->ack_required);
-        free(send);
-    }
 }
 
 static bool honey_protocol_send_queue(const uint8_t *data, uint16_t len, bool ack_required)
@@ -168,8 +248,10 @@ static bool honey_protocol_send_queue(const uint8_t *data, uint16_t len, bool ac
     send->len = len;
     send->ack_required = ack_required;
     memcpy(send->data, data, len);
-    if (!honey_protocol_run_on_dispatch(honey_protocol_send_async_cb, send))
+    if (s_tx_queue_handle == NULL ||
+        os_msg_send(s_tx_queue_handle, &send, 0xFFFFFFFFUL) != true)
     {
+        HONEY_PROTOCOL_LOG("honey_protocol_send_queue: tx queue send failed");
         free(send);
         return false;
     }
@@ -180,10 +262,10 @@ static bool honey_protocol_send_with_policy(const uint8_t *data, uint16_t len,
                                    bool ack_required)
 {
     void *current = NULL;
-    bool on_dispatch = s_dispatch_task_handle != NULL &&
-                       os_task_handle_get(&current) &&
-                       current == s_dispatch_task_handle;
-    if (on_dispatch || s_dispatch_task_handle == NULL)
+    bool on_send_task = s_send_task_handle != NULL &&
+                        os_task_handle_get(&current) &&
+                        current == s_send_task_handle;
+    if (on_send_task || s_send_task_handle == NULL)
     {
         return honey_protocol_send_direct(data, len, ack_required);
     }
@@ -204,19 +286,57 @@ void honey_protocol_task_init(honey_protocol_send_fn_t send, honey_protocol_rece
                          honey_protocol_frame_cb_t frame_cb)
 {
     s_frame_cb = frame_cb;
-    honey_protocol_init(send, receive, honey_protocol_on_frame);
 
-#ifdef REALTEK_OSIF_NO_NAME_ARGS
-    /* RTL8762D OSIF drops the debug-name argument. */
-    os_msg_queue_create(&s_queue_handle,
-                        HONEY_PROTOCOL_QUEUE_SIZE, sizeof(honey_protocol_msg_t));
-#else
-    os_msg_queue_create(&s_queue_handle, "honeyQ",
-                        HONEY_PROTOCOL_QUEUE_SIZE, sizeof(honey_protocol_msg_t));
-#endif
+    if (!honey_protocol_queue_create(&s_handler_queue_handle, "honeyHdlQ",
+                                     HONEY_PROTOCOL_QUEUE_SIZE,
+                                     sizeof(honey_protocol_msg_t)))
+    {
+        HONEY_PROTOCOL_LOG("honey_protocol_task_init: handler queue create failed");
+        return;
+    }
+    if (!honey_protocol_queue_create(&s_tx_queue_handle, "honeyTxQ",
+                                     HONEY_PROTOCOL_TX_QUEUE_SIZE,
+                                     sizeof(honey_protocol_async_send_t *)))
+    {
+        HONEY_PROTOCOL_LOG("honey_protocol_task_init: tx queue create failed");
+        return;
+    }
+    if (!honey_protocol_queue_create(&s_ack_queue_handle, "honeyAckQ",
+                                     HONEY_PROTOCOL_ACK_QUEUE_SIZE,
+                                     sizeof(honey_protocol_ack_msg_t)))
+    {
+        HONEY_PROTOCOL_LOG("honey_protocol_task_init: ack queue create failed");
+        return;
+    }
 
-    os_task_create(&s_honey_protocol_task_handle, "honeyProto", honey_protocol_task,
-                   NULL, HONEY_PROTOCOL_TASK_STACK_SIZE, HONEY_PROTOCOL_TASK_PRIORITY);
-    os_task_create(&s_dispatch_task_handle, "honeyDispatch", honey_protocol_dispatch_task,
-                   NULL, HONEY_PROTOCOL_DISPATCH_TASK_STACK_SIZE, HONEY_PROTOCOL_DISPATCH_TASK_PRIORITY);
+    honey_protocol_init(send, receive, honey_protocol_on_frame, honey_protocol_enqueue_ack);
+
+    if (!os_task_create(&s_receive_task_handle, "honey_protocol_receive",
+                        honey_protocol_receive_task, NULL,
+                        HONEY_PROTOCOL_RECEIVE_TASK_STACK_SIZE,
+                        HONEY_PROTOCOL_RECEIVE_TASK_PRIORITY))
+    {
+        HONEY_PROTOCOL_LOG("honey_protocol_task_init: receive task create failed");
+    }
+    if (!os_task_create(&s_send_task_handle, "honey_protocol_send",
+                        honey_protocol_send_task, NULL,
+                        HONEY_PROTOCOL_SEND_TASK_STACK_SIZE,
+                        HONEY_PROTOCOL_SEND_TASK_PRIORITY))
+    {
+        HONEY_PROTOCOL_LOG("honey_protocol_task_init: send task create failed");
+    }
+    if (!os_task_create(&s_ack_task_handle, "honey_protocol_ack",
+                        honey_protocol_ack_task, NULL,
+                        HONEY_PROTOCOL_ACK_TASK_STACK_SIZE,
+                        HONEY_PROTOCOL_ACK_TASK_PRIORITY))
+    {
+        HONEY_PROTOCOL_LOG("honey_protocol_task_init: ack task create failed");
+    }
+    if (!os_task_create(&s_handler_task_handle, "honey_protocol_handler",
+                        honey_protocol_handler_task, NULL,
+                        HONEY_PROTOCOL_HANDLER_TASK_STACK_SIZE,
+                        HONEY_PROTOCOL_HANDLER_TASK_PRIORITY))
+    {
+        HONEY_PROTOCOL_LOG("honey_protocol_task_init: handler task create failed");
+    }
 }

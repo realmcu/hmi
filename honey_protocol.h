@@ -29,9 +29,9 @@ typedef void (*honey_protocol_frame_cb_t)(const uint8_t *data, uint16_t len);
 /**
  * @brief  Send a framed payload and request an L1 ACK.
  *
- * On the protocol dispatch task this sends synchronously and waits for ACK.
- * From any other task the payload is copied and queued to that task, so the
- * caller never blocks on ACK handling.
+ * On the protocol send task this sends synchronously and waits for ACK.
+ * From any other task the payload is copied and queued to the send task. If
+ * the send queue is full, the caller waits until the send task frees a slot.
  *
  * @param data  Payload pointer; must not exceed HONEY_PROTOCOL_MAX_PAYLOAD_LEN bytes.
  * @param len   Payload length.
@@ -43,10 +43,10 @@ bool honey_protocol_send_with_ack(const uint8_t *data, uint16_t len);
 /**
  * @brief  Send a framed payload without requesting an L1 ACK.
  *
- * Clears the ACK request bit (bit6) in the L1 header. On the protocol dispatch
+ * Clears the ACK request bit (bit6) in the L1 header. On the protocol send
  * task this returns after the transport send completes. From any other task
- * the payload is copied and queued to the dispatch task, so the caller never
- * blocks on transport I/O.
+ * the payload is copied and queued to the send task; if the send queue is full,
+ * the caller waits until the send task frees a slot.
  *
  * @param data  Payload pointer; must not exceed HONEY_PROTOCOL_MAX_PAYLOAD_LEN bytes.
  * @param len   Payload length.

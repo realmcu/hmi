@@ -44,6 +44,7 @@
 static honey_protocol_send_fn_t s_send    = NULL;
 static honey_protocol_receive_fn_t  s_receive     = NULL;
 static honey_protocol_frame_cb_t  s_frame_cb = NULL;
+static honey_protocol_ack_fn_t    s_ack_cb = NULL;
 static void            *s_ack_sem  = NULL;
 static bool     s_ack_ok       = false;
 static uint16_t s_seq_id       = 0;
@@ -111,16 +112,17 @@ static uint16_t build_frame(uint8_t *buf, uint8_t flags,
     return HONEY_PROTOCOL_HDR_LEN + len;
 }
 
-static void honey_protocol_send_ack(uint16_t seq, bool ok)
+bool honey_protocol_send_ack_direct(uint16_t seq, bool ok)
 {
     uint8_t  ack_buf[HONEY_PROTOCOL_HDR_LEN];
     uint8_t  flags = ok ? HONEY_PROTOCOL_FLAG_ACK : (HONEY_PROTOCOL_FLAG_ACK | HONEY_PROTOCOL_FLAG_ERR);
     uint16_t len   = build_frame(ack_buf, flags, seq, NULL, 0);
 
-    if (s_send)
+    if (!s_send)
     {
-        s_send(ack_buf, len);
+        return false;
     }
+    return s_send(ack_buf, len) >= 0;
 }
 
 void honey_protocol_handle(const uint8_t *data, uint16_t len)
@@ -211,14 +213,20 @@ void honey_protocol_handle(const uint8_t *data, uint16_t len)
                 {
                     if (flags & HONEY_PROTOCOL_FLAG_ACK_REQUEST)
                     {
-                        honey_protocol_send_ack(seq, false);
+                        if (s_ack_cb != NULL)
+                        {
+                            (void)s_ack_cb(seq, false);
+                        }
                     }
                 }
                 else
                 {
                     if (flags & HONEY_PROTOCOL_FLAG_ACK_REQUEST)
                     {
-                        honey_protocol_send_ack(seq, true);
+                        if (s_ack_cb != NULL)
+                        {
+                            (void)s_ack_cb(seq, true);
+                        }
                     }
                     if (s_frame_cb && payload_len > 0)
                     {
@@ -236,11 +244,13 @@ void honey_protocol_handle(const uint8_t *data, uint16_t len)
 
 void honey_protocol_init(honey_protocol_send_fn_t send,
                          honey_protocol_receive_fn_t receive,
-                         honey_protocol_frame_cb_t frame_cb)
+                         honey_protocol_frame_cb_t frame_cb,
+                         honey_protocol_ack_fn_t ack_cb)
 {
     s_send        = send;
     s_receive     = receive;
     s_frame_cb    = frame_cb;
+    s_ack_cb      = ack_cb;
     s_seq_id       = 0;
     s_tx_frame_len = 0;
     s_rx_active    = false;
