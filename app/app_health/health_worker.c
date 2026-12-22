@@ -234,6 +234,7 @@ static bool health_algorithm_driver_init(uint32_t odr_hz)
     };
     sensor.odr_q10 = odr_hz * 1024u;
     health_result_t result = health_algorithm_init(&profile, &sensor, &callbacks);
+    APP_LOGI("health_algorithm_init result=%d", (int)result);
     return result == HEALTH_OK || result == HEALTH_SLEEP_ONLY;
 }
 
@@ -467,13 +468,16 @@ static void worker_fn(void *context)
     static int16_t s_fifo_xyz[POSIX_GSENSOR_FIFO_MAX * 3u];
     bool use_fifo = true;
     uint32_t read_errors = 0u;
-#else
+#endif
+
     if (!health_algorithm_driver_init(HEALTH_ODR_HZ))
     {
         APP_LOGE("health_algorithm_init failed");
+#if !HEALTH_USE_SD001_SAMPLE
+        posix_close(gs);
+#endif
         goto done;
     }
-#endif
     /* Start the bucket clean; the today total is seeded by start() and must
      * survive a worker restart within the same day. */
     mutex_take(s_state_mutex);
