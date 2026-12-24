@@ -1,0 +1,19 @@
+menu "RTL8783G Wi-Fi demo"
+
+config WIFI_DEMO_SSID
+	string "Demo AP SSID"
+	default "rtk-wifi-demo"
+
+config WIFI_DEMO_PASSWORD
+	string "Demo AP password"
+	default "12345678"
+
+config WIFI_DEMO_SERVER_IP
+	string "TCP/UDP test peer IP"
+	default "10.42.0.1"
+
+endmenu
+
+menu "Zephyr Kernel"
+source "Kconfig.zephyr"
+endmenu
