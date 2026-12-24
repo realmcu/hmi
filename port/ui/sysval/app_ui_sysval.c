@@ -9,6 +9,7 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_setting.h"
 #if __has_include("app_health.h")
 #include "app_health.h"
 #define SYSVAL_HAVE_HEALTH 1
@@ -180,6 +181,54 @@ static void publish_health_hr(void)
         publish_int(GUI_SYSVAL_KEY_HEALTH_HEART_RATE, bpm);
     }
 #endif
+}
+
+static void publish_setting_state(void)
+{
+    app_setting_display_format_t format;
+    app_setting_get_display_format(&format);
+    publish_int(GUI_SYSVAL_KEY_SYSTEM_TIME_FORMAT,
+                format.hour_format == APP_SETTING_HOUR_FORMAT_12H ? 12 : 24);
+    publish_str(GUI_SYSVAL_KEY_SYSTEM_LANGUAGE,
+                app_setting_language_tag(app_setting_get_language()));
+}
+
+static void on_setting_changed(app_event_id_t id, const void *payload,
+                               size_t len, void *user)
+{
+    (void)id;
+    (void)user;
+    if (payload == NULL || len != sizeof(uint8_t))
+    {
+        return;
+    }
+
+    const uint8_t setting_id = *(const uint8_t *)payload;
+    if (setting_id == APP_SETTING_ID_LANGUAGE ||
+        setting_id == APP_SETTING_ID_DISPLAY_FORMAT)
+    {
+        publish_setting_state();
+    }
+}
+
+static void on_bind_confirm_request(app_event_id_t id, const void *payload,
+                                    size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+    publish_str("system/bind_request", "1");
+}
+
+static void on_bind_confirm_cleared(app_event_id_t id, const void *payload,
+                                    size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+    publish_str("system/bind_request", "");
 }
 
 static void on_power_level(app_event_id_t id, const void *payload,
@@ -372,6 +421,7 @@ void app_ui_sysval_publish_all(void)
     }
     publish_health_today();
     publish_health_hr();
+    publish_setting_state();
     publish_media_state();
 #if SYSVAL_HAVE_MEDIA
     publish_int(GUI_SYSVAL_KEY_MEDIA_MUSIC_VOLUME, app_media_volume_get());
@@ -388,6 +438,9 @@ static int app_ui_sysval_init(void)
         app_event_subscribe(EVT_POWER_CHARGING, on_power_charging, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_STEPS_UPDATED, on_health_updated, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_HR_UPDATED, on_health_hr_updated, NULL) != 0 ||
+        app_event_subscribe(EVT_SETTING_CHANGED, on_setting_changed, NULL) != 0 ||
+        app_event_subscribe(EVT_BIND_CONFIRM_REQUEST, on_bind_confirm_request, NULL) != 0 ||
+        app_event_subscribe(EVT_BIND_CONFIRM_CLEARED, on_bind_confirm_cleared, NULL) != 0 ||
         app_event_subscribe(EVT_BLE_CONNECTED, on_ble_connected, NULL) != 0 ||
         app_event_subscribe(EVT_BLE_DISCONNECTED, on_ble_disconnected, NULL) != 0 ||
         app_event_subscribe(EVT_MEDIA_STATE_CHANGED, on_media_state, NULL) != 0 ||

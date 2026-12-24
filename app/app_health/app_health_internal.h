@@ -74,6 +74,10 @@ int  health_db_init(void);
  * Returns 0 on success, negative on failure. */
 int  health_db_append_pedo(health_pedo_record_t *rec);
 
+/* Factory-reset the pedometer TSDB and sync watermark. The worker must be
+ * stopped by the caller before this runs. */
+int  health_db_clear_all(void);
+
 /* The sequential read cursor is NOT declared here: health_db.c defines
  * app_health_history_read() directly, since the batch cursor and the persisted
  * watermark it advances are both file-static there. See app_health.h. */

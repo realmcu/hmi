@@ -412,6 +412,35 @@ void app_health_history_reset_uncommitted(void)
     read_cursor.has_pending = false;
 }
 
+int health_db_clear_all(void)
+{
+    if (health_db_init() != 0)
+    {
+        return -EIO;
+    }
+
+    fdb_tsdb_t tsdb = flashdb_registry_get_pedo_tsdb();
+    fdb_kvdb_t kvdb = flashdb_registry_get_env_kvdb();
+    if (tsdb == NULL || kvdb == NULL)
+    {
+        APP_LOGE("factory reset: health store unavailable");
+        return -EIO;
+    }
+
+    db_lock();
+    fdb_tsl_clean(tsdb);
+    fdb_err_t kv_rc = fdb_kv_del(kvdb, HEALTH_SYNCED_KEY);
+    db_unlock();
+
+    memset(&read_cursor, 0, sizeof(read_cursor));
+    if (kv_rc != FDB_NO_ERR && kv_rc != FDB_KV_NAME_ERR)
+    {
+        APP_LOGE("factory reset: delete sync watermark err=%d", (int)kv_rc);
+        return -EIO;
+    }
+    return 0;
+}
+
 typedef struct
 {
     uint32_t count;

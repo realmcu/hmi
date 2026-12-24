@@ -47,6 +47,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <os_sched.h>
 
 APP_LOG_MODULE_REGISTER(app_health);
 
@@ -117,6 +118,35 @@ void app_health_get_today(health_daily_rollup_t *out)
 {
     if (out == NULL) { return; }
     health_worker_get_today(out);
+}
+
+#define HEALTH_FACTORY_STOP_POLLS   50u
+#define HEALTH_FACTORY_STOP_MS      10u
+
+int app_health_factory_reset(void)
+{
+    s_user_bound = false;
+    if (health_worker_init() != 0)
+    {
+        APP_LOGE("factory reset: health worker init failed");
+        return -EBUSY;
+    }
+    health_worker_stop(HEALTH_STOP_DISCARD);
+
+    /* The worker observes stop at its next 200 ms poll. Wait on app_task so
+     * no bucket can be flushed into the TSDB after it is cleared. */
+    for (uint32_t i = 0u;
+         i < HEALTH_FACTORY_STOP_POLLS && health_worker_is_running(); i++)
+    {
+        os_delay(HEALTH_FACTORY_STOP_MS);
+    }
+    if (health_worker_is_running())
+    {
+        APP_LOGE("factory reset: health worker did not stop");
+        return -EBUSY;
+    }
+
+    return health_db_clear_all();
 }
 
 /* Steady-state pedometer updates are limited to 1 Hz by health_worker, while

@@ -25,6 +25,7 @@
 #define FACTORY_TCAL_KEY     "fac.tcal"
 
 #define FACTORY_RSP_MAX      128u
+#define FACTORY_SN_MAX       32u
 
 static bool s_aging;
 static bool s_tp_test;
@@ -153,27 +154,54 @@ static bool ascii_value(const uint8_t *value, size_t length)
 static size_t default_sn(char *out, size_t capacity)
 {
     uint8_t bd_addr[6] = {0};
-    (void)gap_get_param(GAP_PARAM_BD_ADDR, bd_addr);
+    if (gap_get_param(GAP_PARAM_BD_ADDR, bd_addr) != GAP_CAUSE_SUCCESS)
+    {
+        return 0u;
+    }
+
+    bool non_zero = false;
+    for (size_t i = 0u; i < sizeof(bd_addr); i++)
+    {
+        non_zero = non_zero || bd_addr[i] != 0u;
+    }
+    if (!non_zero)
+    {
+        return 0u;
+    }
+
     int written = snprintf(out, capacity, "8773G%02X%02X%02X",
                            bd_addr[0], bd_addr[1], bd_addr[2]);
     return written > 0 && (size_t)written < capacity ? (size_t)written : 0u;
 }
 
-static void read_sn(void)
+size_t watch_l2_factory_get_serial(char *out, size_t capacity)
 {
-    uint8_t stored[16];
+    if (out == NULL || capacity == 0u)
+    {
+        return 0u;
+    }
+    out[0] = '\0';
+
+    uint8_t stored[FACTORY_SN_MAX];
     size_t stored_length = 0u;
     if (kv_get(FACTORY_SN_KEY, stored, sizeof(stored), &stored_length) &&
+        stored_length > 0u && stored_length <= FACTORY_SN_MAX &&
+        stored_length < capacity &&
         ascii_value(stored, stored_length))
     {
-        (void)send_factory(0x2E, stored, (uint16_t)stored_length);
-        return;
+        memcpy(out, stored, stored_length);
+        out[stored_length] = '\0';
+        return stored_length;
     }
 
-    char generated[16];
-    size_t generated_length = default_sn(generated, sizeof(generated));
-    (void)send_factory(0x2E, (const uint8_t *)generated,
-                       (uint16_t)generated_length);
+    return default_sn(out, capacity);
+}
+
+static void read_sn(void)
+{
+    char serial[FACTORY_SN_MAX + 1u];
+    const size_t serial_length = watch_l2_factory_get_serial(serial, sizeof(serial));
+    (void)send_factory(0x2E, (const uint8_t *)serial, (uint16_t)serial_length);
 }
 
 static void read_pid(void)

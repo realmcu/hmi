@@ -89,6 +89,11 @@ static uint8_t s_page_count;
 static uint8_t s_page[3u + WATCH_L2_SPORT_RECS_MAX * WATCH_L2_SPORT_REC_SIZE];
 static bool s_today_pending;
 
+bool watch_l2_sport_sync_is_active(void)
+{
+    return s_sync_state != SPORT_SYNC_IDLE;
+}
+
 static bool sport_send(uint8_t key, const uint8_t *val, uint16_t val_len)
 {
     uint8_t buf[2u + 3u + 3u +

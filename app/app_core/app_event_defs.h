@@ -98,6 +98,10 @@ enum
      */
     EVT_USER_BOUND           = 0x0A00, /* payload: none */
     EVT_USER_UNBOUND         = 0x0A01, /* payload: none */
+    EVT_BIND_CONFIRM_REQUEST = 0x0A02, /* payload: uint8_t, 1 = super bind */
+    EVT_BIND_CONFIRM_CLEARED = 0x0A03, /* payload: none */
+    EVT_BIND_USER_RESPONSE   = 0x0A04, /* payload: uint8_t, 1 = accept, 0 = reject */
+    EVT_BIND_CONFIRM_TIMEOUT = 0x0A05, /* payload: uint8_t pending generation */
 
     /* Haptic / health on-demand requests (0xB00~) */
     EVT_HAPTIC_REQUEST       = 0x0B00, /* payload: uint32_t packed
@@ -162,6 +166,14 @@ enum
      * gyro axes are reported as zero until a 6-axis sensor is fitted.
      */
     EVT_IMU_SAMPLE           = 0x1200, /* payload: int16_t[6] */
+
+    /* Device control (0x1300~)
+     *
+     * The L2 0x02/0x34 handler arms a one-shot delay and publishes this from
+     * the timer ISR. Storage cleanup and reset/power-off then run on app_task,
+     * never on the protocol handler task and never in ISR context.
+     */
+    EVT_DEVICE_CONTROL_EXECUTE = 0x1300, /* payload: uint8_t action */
 };
 
 #ifdef __cplusplus

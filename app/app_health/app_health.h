@@ -99,6 +99,15 @@ int app_health_history_commit(void);
  *  watermark. Called on disconnect or a failed transfer. */
 void app_health_history_reset_uncommitted(void);
 
+/**
+ * @brief  Clear all persisted and in-memory health user data for factory reset.
+ *
+ * Stops the acquisition worker, discards today's RAM rollup, clears the
+ * pedometer TSDB and removes the sync watermark. Returns -EBUSY without
+ * clearing storage if the worker does not stop in time.
+ */
+int app_health_factory_reset(void);
+
 #ifdef __cplusplus
 }
 #endif

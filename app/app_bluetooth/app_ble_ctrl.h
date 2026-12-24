@@ -12,6 +12,8 @@ extern "C" {
 
 void app_ble_ctrl_init(void);
 bool app_ble_ctrl_is_connected(void);
+/** Request a disconnect of the active BLE control link. */
+bool app_ble_ctrl_disconnect(void);
 int  app_ble_ctrl_send(const uint8_t *data, uint16_t len);
 int  app_ble_ctrl_receive(uint8_t *data, uint16_t max_len);
 

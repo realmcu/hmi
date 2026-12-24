@@ -55,6 +55,22 @@ bool app_ble_ctrl_is_connected(void)
     return app_ble_conn_handle != APP_BLE_CONN_HANDLE_INVALID;
 }
 
+bool app_ble_ctrl_disconnect(void)
+{
+    const uint16_t conn_handle = app_ble_conn_handle;
+    if (conn_handle == APP_BLE_CONN_HANDLE_INVALID)
+    {
+        return false;
+    }
+
+    uint8_t conn_id = 0xFFu;
+    if (!le_get_conn_id_by_handle(conn_handle, &conn_id))
+    {
+        return false;
+    }
+    return le_disconnect(conn_id) == GAP_CAUSE_SUCCESS;
+}
+
 static void app_app_bt_send_data_cb(T_EXT_SEND_DATA_RESULT result)
 {
     if (result.cause == GAP_SUCCESS)
