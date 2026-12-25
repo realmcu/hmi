@@ -87,6 +87,11 @@ static void rtc_second_cb(posix_fd_t fd, void *arg)
     {
         (void)app_event_publish_isr(EVT_TIME_TICK_15MIN, &now, sizeof now);
     }
+
+    if ((now % 60u) == 0u)
+    {
+        (void)app_event_publish_isr(EVT_TIME_TICK_1MIN, &now, sizeof now);
+    }
 }
 
 static int tick_start(void)

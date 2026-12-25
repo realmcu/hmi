@@ -128,6 +128,14 @@ void health_worker_on_bucket_boundary(uint32_t boundary_sec);
 /* Local day rolled over: zero today's running totals. */
 void health_worker_on_day_changed(void);
 
+/* Wall-clock minute boundary reached (on app_task): close the current
+ * minute's activity window and update the day's active-minute count. */
+void health_worker_on_minute_tick(void);
+
+/* Record the latest valid heart-rate sample into today's rollup. Called
+ * from the HR measurement task; a zero bpm or an unreadable RTC is ignored. */
+void health_worker_note_hr(uint8_t bpm);
+
 /* Publish that today's health rollup changed. The event payload is the step
  * total for compatibility, but consumers may snapshot all today metrics.
  * Implemented in app_health.c and callable from app_task or the worker task. */

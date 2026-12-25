@@ -34,8 +34,9 @@ module only re-publishes the boundaries.
 | --- | --- | --- | --- |
 | app_period | `EVT_TIME_DAY_CHANGED` (`0x0303`) | `uint32_t` wall clock sec | RTC 1 Hz callback when `now % 86400 == 0`; published before the 15-minute tick at midnight |
 | app_period | `EVT_TIME_TICK_15MIN` (`0x0302`) | `uint32_t` wall clock sec | RTC 1 Hz callback when `now % 900 == 0` (:00/:15/:30/:45) |
+| app_period | `EVT_TIME_TICK_1MIN` (`0x0304`) | `uint32_t` wall clock sec | RTC 1 Hz callback when `now % 60 == 0` (:00 of each minute) |
 
-Both are published from ISR context via `app_event_publish_isr()`. The payload
+All are published from ISR context via `app_event_publish_isr()`. The payload
 is the boundary second itself, not the moment of delivery.
 
 ### Subscribe
@@ -135,6 +136,7 @@ responses it needs for L2 replies.
 | Module | Subscribed event | Callback | Purpose |
 | --- | --- | --- | --- |
 | app_protocol | `EVT_BLE_CONN_PARAM` (`0x0102`) | `on_ble_conn_param` | Cache the latest parameters for L2 conn-param replies |
+| app_protocol | `EVT_BLE_CONNECTED` (`0x0100`) | `on_ble_connected` (sport) | Mark the link up so the 0x61 minute push can run |
 | app_protocol | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` (conn param) | Clear the cached parameters |
 | app_protocol | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` (sport) | Discard the sport sync session and reset the read cursor |
 | app_protocol | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` (xfer) | Abort the file transfer and reset it on the L2 task |
@@ -143,6 +145,7 @@ responses it needs for L2 replies.
 | app_protocol | `EVT_VOICE_PROMPT_RSP` (`0x0B05`) | `on_voice_prompt_response` | Answer the factory voice-prompt query |
 | app_protocol | `EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE` (`0x0D01`) | `on_god_done` | Free the session buffer and report the result to the phone |
 | app_protocol | `EVT_HEALTH_DATA_RSP` (`0x1101`) | `on_health_data_rsp` | Build the sport-sync pages |
+| app_protocol | `EVT_TIME_TICK_1MIN` (`0x0304`) | `on_time_tick_1min` (sport) | Push the 0x61 today aggregate while connected |
 | app_protocol | `EVT_IMU_SAMPLE` (`0x1200`) | `on_imu_sample` | Fill the 0x17 20-sample window / stream batch |
 
 ## app_health
@@ -156,7 +159,7 @@ after both `EVT_TIME_SYNCED` and `EVT_USER_BOUND` have been seen.
 | --- | --- | --- | --- |
 | app_health | `EVT_HEALTH_STEPS_UPDATED` (`0x0500`) | `uint32_t` steps | On worker start/reset, after each 15-minute TSDB append, and when the daily total is zeroed; steady-state updates are limited to 1 Hz |
 | app_health | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `uint8_t` bpm, 0 when no valid result | Any health state change: HR value, wear state, reading status, sensor state |
-| app_health | `EVT_HEALTH_DATA_RSP` (`0x1101`) | 26 bytes: `[0]` op, `[1:2]` status `int16`, `[3:6]` count `uint32`, `[7]` data length, `[8:25]` record / today rollup | Answering `EVT_HEALTH_DATA_REQ` |
+| app_health | `EVT_HEALTH_DATA_RSP` (`0x1101`) | 28 bytes: `[0]` op, `[1:2]` status `int16`, `[3:6]` count `uint32`, `[7]` data length, `[8:25]` record, or today `[8:11]` steps / `[12:15]` distance / `[16:19]` calories / `[20:21]` active minutes / `[22]` HR bpm / `[23:26]` HR ts | Answering `EVT_HEALTH_DATA_REQ` |
 | app_health | `EVT_IMU_SAMPLE` (`0x1200`) | `int16_t[6]` accel x/y/z (512 LSB/g), gyro x/y/z (8.75 mdps/LSB) | Once per drained gsensor sample while the health worker is running; gyro axes are zero on the 3-axis SC7A20-A board |
 
 ### Subscribe
@@ -168,6 +171,7 @@ after both `EVT_TIME_SYNCED` and `EVT_USER_BOUND` have been seen.
 | app_health | `EVT_USER_UNBOUND` (`0x0A01`) | `on_evt_user_unbound` | Stop the worker (discard) and clear today's total |
 | app_health | `EVT_POWER_LOW` (`0x0201`) | `on_evt_power_low` | Flush, stop the worker, and suspend HR measurement |
 | app_health | `EVT_TIME_TICK_15MIN` (`0x0302`) | `on_evt_time_tick_15min` | Advance the 15-minute bucket using the boundary time in the payload |
+| app_health | `EVT_TIME_TICK_1MIN` (`0x0304`) | `on_evt_time_tick_1min` | Close the minute activity window and update today's active minutes |
 | app_health | `EVT_TIME_DAY_CHANGED` (`0x0303`) | `on_evt_time_day_changed` | Zero the day's cumulative total |
 | app_health | `EVT_HEALTH_MEASURE_REQ` (`0x0B01`) | `on_evt_health_measure_req` | Start/stop the heart-rate service |
 | app_health | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `on_health_data_req` | Serve history records / today's rollup over the bus |

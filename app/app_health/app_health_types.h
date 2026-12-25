@@ -109,6 +109,9 @@ typedef struct
     uint32_t steps;
     uint32_t distance_m;
     uint32_t calories_dkcal;
+    uint16_t active_minutes; /* minutes with >= HEALTH_ACTIVE_MINUTE_STEPS steps */
+    uint8_t  hr_bpm;         /* latest valid HR today, HEALTH_ROLLUP_HR_NONE if none */
+    uint32_t hr_ts;          /* wall-clock seconds of that HR, HEALTH_ROLLUP_HR_TS_NONE if none */
 } health_daily_rollup_t;
 
 /* Sensor assembly / runtime state, exposed as sensor/<name>/state (int). */
@@ -135,6 +138,9 @@ typedef enum
     APP_HEALTH_READING_SUSPENDED   = 7,
     APP_HEALTH_READING_UNSUPPORTED = 8, /* SpO2 wear ok, no % algorithm yet */
 } app_health_reading_status_t;
+
+#define HEALTH_ROLLUP_HR_NONE      0xFFu
+#define HEALTH_ROLLUP_HR_TS_NONE   UINT32_MAX
 
 /* EVT_HEALTH_MEASURE_REQ value. */
 #define APP_HEALTH_REQ_HR_START  EVT_HEALTH_REQ_HR_START

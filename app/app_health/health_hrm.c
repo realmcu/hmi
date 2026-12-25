@@ -11,6 +11,7 @@
  */
 
 #include "health_hrm.h"
+#include "app_health_internal.h"
 
 #include <errno.h>
 #include <string.h>
@@ -244,6 +245,11 @@ static void publish_hr(uint8_t bpm, bool valid)
     s_state.bpm = valid ? bpm : 0u;
     s_state.hr_sample_ms = valid ? now : 0u;
     os_unlock(key);
+
+    if (valid)
+    {
+        health_worker_note_hr(bpm);
+    }
 
     if (changed)
     {

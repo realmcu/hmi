@@ -16,10 +16,11 @@ extern "C" {
  * and writers use POSIX_RTC_IOCTL_GET/SET_EPOCH directly. This module only
  * turns the RTC 1 Hz update callback into:
  *
+ *   EVT_TIME_TICK_1MIN    at every wall-clock minute (:00)
  *   EVT_TIME_TICK_15MIN   at :00/:15/:30/:45
  *   EVT_TIME_DAY_CHANGED  at midnight
  *
- * Both events carry uint32_t wall clock seconds as payload.
+ * All events carry uint32_t wall clock seconds as payload.
  */
 extern const app_module_t app_period_module;
 

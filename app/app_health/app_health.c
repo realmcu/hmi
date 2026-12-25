@@ -374,6 +374,17 @@ static void on_evt_time_tick_15min(app_event_id_t id, const void *payload,
     health_worker_on_bucket_boundary(*(const uint32_t *)payload);
 }
 
+static void on_evt_time_tick_1min(app_event_id_t id, const void *payload,
+                                  size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+
+    health_worker_on_minute_tick();
+}
+
 static void on_evt_time_day_changed(app_event_id_t id, const void *payload,
                                     size_t len, void *user)
 {
@@ -397,7 +408,7 @@ static void on_evt_power_low(app_event_id_t id, const void *payload,
 /* Data service used by the L2 protocol: the caller keeps the read cursor by
  * asking for one record at a time, so no module-to-module API call is needed.
  * The response is a raw byte envelope, see EVT_HEALTH_DATA_RSP above. */
-#define HEALTH_RSP_LEN 26u
+#define HEALTH_RSP_LEN 28u
 _Static_assert(HEALTH_RSP_LEN <= APP_EVENT_MAX_PAYLOAD,
                "health response must fit one event queue slot");
 
@@ -451,6 +462,11 @@ static void on_health_data_req(app_event_id_t id, const void *payload,
             memcpy(&rsp[12], &today.distance_m, sizeof(today.distance_m));
             memcpy(&rsp[16], &today.calories_dkcal,
                    sizeof(today.calories_dkcal));
+            memcpy(&rsp[20], &today.active_minutes,
+                   sizeof(today.active_minutes));
+            rsp[22] = today.hr_bpm;
+            memcpy(&rsp[23], &today.hr_ts, sizeof(today.hr_ts));
+            data_len = 19u;
         }
         break;
     default:
@@ -524,6 +540,11 @@ static int health_init(void)
         APP_LOGE("subscribe EVT_TIME_TICK_15MIN failed");
         /* Fatal for recording: without the tick nothing ever reaches flash. */
         return -1;
+    }
+    if (app_event_subscribe(EVT_TIME_TICK_1MIN, on_evt_time_tick_1min, NULL) != 0)
+    {
+        APP_LOGE("subscribe EVT_TIME_TICK_1MIN failed");
+        /* Not fatal — only active-minute accounting is affected. */
     }
     if (app_event_subscribe(EVT_TIME_DAY_CHANGED, on_evt_time_day_changed, NULL) != 0)
     {

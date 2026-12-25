@@ -58,6 +58,7 @@ enum
      * with this value rather than re-reading the clock. */
     EVT_TIME_TICK_15MIN      = 0x0302, /* payload: uint32_t sec, at wall-clock :00/:15/:30/:45 */
     EVT_TIME_DAY_CHANGED     = 0x0303, /* payload: uint32_t sec, at wall-clock midnight */
+    EVT_TIME_TICK_1MIN       = 0x0304, /* payload: uint32_t sec, at wall-clock :00 of each minute */
 
     /* Setting (0x400~) */
     EVT_SETTING_CHANGED      = 0x0400, /* payload: uint8_t setting key id */
@@ -150,7 +151,7 @@ enum
      * the next record.
      */
     EVT_HEALTH_DATA_REQ      = 0x1100, /* payload: uint8_t op (EVT_HEALTH_OP_*) */
-    EVT_HEALTH_DATA_RSP      = 0x1101, /* payload: uint8_t[26]
+    EVT_HEALTH_DATA_RSP      = 0x1101, /* payload: uint8_t[28]
                                         *   [0]      op
                                         *   [1:2]    status, int16
                                         *   [3:6]    count, uint32
@@ -158,7 +159,10 @@ enum
                                         *   [8:25]   18-byte pedometer record,
                                         *            or for TODAY:
                                         *            [8:11] steps, [12:15] distance_m,
-                                        *            [16:19] calories_dkcal */
+                                        *            [16:19] calories_dkcal,
+                                        *            [20:21] active_minutes,
+                                        *            [22] latest hr bpm (0xFF none),
+                                        *            [23:26] latest hr ts (UINT32_MAX none) */
 
     /* IMU debug stream (0x1200~)
      *

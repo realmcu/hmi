@@ -6,7 +6,8 @@
  * Implemented here:
  *   - 0x00/0x01 history request -> 0x40 snapshot counts, 0x21 activity pages,
  *     0x41 completion, 0x42 phone acknowledgement.
- *   - 0x60 today request -> 0x61 23-byte aggregate.
+ *   - 0x60 today request -> 0x61 23-byte aggregate; 0x61 is also pushed
+ *     every wall-clock minute while connected (default policy).
  *
  * Sleep and other health types are not stored by this firmware yet, so they do
  * not appear in the 0x40 snapshot. The response format is the golden protocol,
@@ -29,6 +30,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <time.h>
+#include <os_sched.h>
 
 /* 18-byte pedometer record carried in EVT_HEALTH_DATA_RSP bytes [8:25].
  * This is the L2 wire layout; it intentionally mirrors the health store
@@ -87,7 +89,15 @@ static bool s_sync_failed;
 static uint16_t s_page_pos;
 static uint8_t s_page_count;
 static uint8_t s_page[3u + WATCH_L2_HEALTH_RECS_MAX * WATCH_L2_HEALTH_REC_SIZE];
-static bool s_today_pending;
+static bool s_ble_connected;
+
+/* Requests waiting for EVT_HEALTH_DATA_RSP, in publish order. The response
+ * carries no request tag, so a small FIFO keeps a timer push and a phone
+ * query from overwriting each other when they land in the same window. */
+#define TODAY_PENDING_MAX 4u
+static uint32_t s_today_pending_ts[TODAY_PENDING_MAX];
+static uint8_t  s_today_pending_head;
+static uint8_t  s_today_pending_count;
 
 bool watch_l2_health_sync_is_active(void)
 {
@@ -275,12 +285,31 @@ static void send_history_sync(void)
     }
 }
 
-static void send_today_data(void)
+/* minute_ts == 0: phone-initiated query (timestamp = current wall clock).
+ * minute_ts != 0: periodic push (timestamp = the whole-minute boundary). */
+static void send_today_data(uint32_t minute_ts)
 {
-    s_today_pending = true;
+    uint32_t key = os_lock();
+    if (s_today_pending_count >= TODAY_PENDING_MAX)
+    {
+        os_unlock(key);
+        HONEY_PROTOCOL_LOG("L2 HEALTH today pending full, drop");
+        return;
+    }
+    const uint8_t tail = (uint8_t)((s_today_pending_head +
+                                    s_today_pending_count) % TODAY_PENDING_MAX);
+    s_today_pending_ts[tail] = minute_ts;
+    s_today_pending_count++;
+    os_unlock(key);
+
     if (!health_req(EVT_HEALTH_OP_TODAY))
     {
-        s_today_pending = false;
+        key = os_lock();
+        if (s_today_pending_count > 0u)
+        {
+            s_today_pending_count--;
+        }
+        os_unlock(key);
         HONEY_PROTOCOL_LOG("L2 HEALTH today request publish failed");
     }
 }
@@ -292,7 +321,7 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
     (void)user;
 
     /* EVT_HEALTH_DATA_RSP layout (see app_event_defs.h). */
-    if (payload == NULL || len < 26u)
+    if (payload == NULL || len < 28u)
     {
         return;
     }
@@ -376,29 +405,62 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
         break;
 
     case EVT_HEALTH_OP_TODAY:
-        if (!s_today_pending)
         {
-            return;
-        }
-        s_today_pending = false;
-        {
+            uint32_t key = os_lock();
+            const bool pending = s_today_pending_count > 0u;
+            uint32_t minute_ts = 0u;
+            if (pending)
+            {
+                minute_ts = s_today_pending_ts[s_today_pending_head];
+                s_today_pending_head = (uint8_t)((s_today_pending_head + 1u) %
+                                                 TODAY_PENDING_MAX);
+                s_today_pending_count--;
+            }
+            os_unlock(key);
+            if (!pending)
+            {
+                return;
+            }
+
             uint32_t steps;
             uint32_t distance_m;
             uint32_t calories_dkcal;
+            uint16_t active_minutes;
+            uint32_t hr_ts;
             memcpy(&steps, &rsp[8], sizeof(steps));
             memcpy(&distance_m, &rsp[12], sizeof(distance_m));
             memcpy(&calories_dkcal, &rsp[16], sizeof(calories_dkcal));
+            memcpy(&active_minutes, &rsp[20], sizeof(active_minutes));
+            memcpy(&hr_ts, &rsp[23], sizeof(hr_ts));
+            const uint8_t hr_bpm = (rsp[22] != 0u) ? rsp[22] : 0xFFu;
+
+            const uint32_t ts = (minute_ts != 0u) ? minute_ts : rtc_now();
+            if (ts == 0u)
+            {
+                HONEY_PROTOCOL_LOG("L2 HEALTH today-data skipped: RTC invalid");
+                return;
+            }
+
             uint8_t value[23];
-            put_u32(&value[0], rtc_now());
+            put_u32(&value[0], ts);
             put_u32(&value[4], steps);
             put_u32(&value[8], distance_m);
             put_u32(&value[12], calories_dkcal);
-            put_u16(&value[16], 0u);
-            value[18] = 0xFFu;
-            put_u32(&value[19], UINT32_MAX);
+            put_u16(&value[16], active_minutes);
+            value[18] = hr_bpm;
+            put_u32(&value[19], hr_ts);
             if (!health_send(WATCH_L2_HEALTH_KEY_TODAY_DATA, value, sizeof(value)))
             {
                 HONEY_PROTOCOL_LOG("L2 HEALTH today-data send failed");
+            }
+            else
+            {
+                HONEY_PROTOCOL_LOG(
+                    "L2 HEALTH 0x61 %s ts=%u steps=%u dist=%u cal=%u active=%u hr=%u@%u",
+                    (minute_ts != 0u) ? "push" : "query",
+                    (unsigned)ts, (unsigned)steps, (unsigned)distance_m,
+                    (unsigned)calories_dkcal, (unsigned)active_minutes,
+                    (unsigned)hr_bpm, (unsigned)hr_ts);
             }
         }
         break;
@@ -454,7 +516,15 @@ static void on_cmd_health(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
             }
             break;
         case WATCH_L2_HEALTH_KEY_TODAY_REQ:
-            if (kv->val_len == 0u) send_today_data();
+            if (kv->val_len == 0u)
+            {
+                send_today_data(0u);
+            }
+            else
+            {
+                HONEY_PROTOCOL_LOG("L2 HEALTH today request bad len=%u",
+                                   (unsigned)kv->val_len);
+            }
             break;
         default:
             break;
@@ -471,14 +541,53 @@ static void on_ble_disconnected(app_event_id_t id, const void *payload,
     (void)user;
     s_sync_state = HEALTH_SYNC_IDLE;
     s_history_commit_ready = false;
-    s_today_pending = false;
+    s_ble_connected = false;
+    const uint32_t key = os_lock();
+    s_today_pending_head = 0u;
+    s_today_pending_count = 0u;
+    os_unlock(key);
     (void)health_req(EVT_HEALTH_OP_RESET);
+}
+
+static void on_ble_connected(app_event_id_t id, const void *payload,
+                             size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+    s_ble_connected = true;
+}
+
+/* HoneyProtocol 0x05 rule 4: default push policy is enabled, all day,
+ * every 1 minute. Only while connected; missed pushes are not backfilled.
+ * 0x62/0x63 will make the policy configurable in its own task. */
+static void on_time_tick_1min(app_event_id_t id, const void *payload,
+                              size_t len, void *user)
+{
+    (void)id;
+    (void)user;
+
+    if (!s_ble_connected || payload == NULL || len < sizeof(uint32_t))
+    {
+        return;
+    }
+
+    uint32_t boundary;
+    memcpy(&boundary, payload, sizeof(boundary));
+    if (boundary == 0u)
+    {
+        return;
+    }
+    send_today_data(boundary);
 }
 
 void watch_l2_health_register(void)
 {
     watch_l2_register(WATCH_L2_CMD_HEALTH, on_cmd_health);
+    (void)app_event_subscribe(EVT_BLE_CONNECTED, on_ble_connected, NULL);
     (void)app_event_subscribe(EVT_BLE_DISCONNECTED, on_ble_disconnected, NULL);
+    (void)app_event_subscribe(EVT_TIME_TICK_1MIN, on_time_tick_1min, NULL);
     if (app_event_subscribe(EVT_HEALTH_DATA_RSP, on_health_data_rsp, NULL) != 0)
     {
         HONEY_PROTOCOL_LOG("L2 HEALTH EVT_HEALTH_DATA_RSP subscribe failed");

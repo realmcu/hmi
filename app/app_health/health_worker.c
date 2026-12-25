@@ -123,6 +123,17 @@ static uint32_t     s_last_today_publish_ms;
  * "the wall-clock day rolled over", so no day index is tracked here. */
 static health_acc_t s_today_acc;
 
+/* A wall-clock minute counts as "active" when the pedometer accumulates at
+ * least this many steps during it. HoneyProtocol leaves the exact activity
+ * duration algorithm to firmware; 60 steps/min is a moderate walking cadence
+ * and is the single tunable constant if product defines a different rule. */
+#define HEALTH_ACTIVE_MINUTE_STEPS  60u
+
+static uint32_t s_minute_steps;
+static uint32_t s_active_minutes;
+static uint8_t  s_today_hr_bpm;
+static uint32_t s_today_hr_ts;
+
 static bool s_stop_requested;
 static bool s_discard_requested;
 static bool s_worker_running;
@@ -164,10 +175,58 @@ void health_worker_on_day_changed(void)
 {
     mutex_take(s_state_mutex);
     memset(&s_today_acc, 0, sizeof(s_today_acc));
+    s_minute_steps   = 0u;
+    s_active_minutes = 0u;
+    s_today_hr_bpm   = 0u;
+    s_today_hr_ts    = 0u;
     s_last_today_publish_ms = (uint32_t)os_sys_time_get();
     mutex_give(s_state_mutex);
     app_health_publish_steps_updated(0);
     APP_LOGI("wall-clock day changed: today totals reset");
+}
+
+void health_worker_on_minute_tick(void)
+{
+    uint32_t minute_steps;
+    uint32_t active_minutes = 0u;
+
+    mutex_take(s_state_mutex);
+    minute_steps = s_minute_steps;
+    s_minute_steps = 0u;
+    if (minute_steps >= HEALTH_ACTIVE_MINUTE_STEPS)
+    {
+        if (s_active_minutes < UINT16_MAX)
+        {
+            s_active_minutes++;
+        }
+        active_minutes = s_active_minutes;
+    }
+    mutex_give(s_state_mutex);
+
+    if (active_minutes != 0u)
+    {
+        APP_LOGI("active minute: steps=%u today_active_min=%u",
+                 (unsigned)minute_steps, (unsigned)active_minutes);
+    }
+}
+
+void health_worker_note_hr(uint8_t bpm)
+{
+    if (bpm == 0u || s_state_mutex == NULL)
+    {
+        return;
+    }
+
+    const uint32_t ts = rtc_now();
+    if (ts == 0u)
+    {
+        return;
+    }
+
+    mutex_take(s_state_mutex);
+    s_today_hr_bpm = bpm;
+    s_today_hr_ts  = ts;
+    mutex_give(s_state_mutex);
 }
 
 static void pedometer_update_cb(const health_pedometer_t *info, void *context)
@@ -195,6 +254,7 @@ static void pedometer_update_cb(const health_pedometer_t *info, void *context)
     s_today_acc.steps         += info->steps;
     s_today_acc.distance_cm   += dist_cm;
     s_today_acc.calories_x100 += cal_x100;
+    s_minute_steps            += info->steps;
 
     uint32_t bucket_steps = s_bucket_acc.steps;
     uint32_t today_steps  = s_today_acc.steps;
@@ -266,6 +326,13 @@ static void today_snapshot(health_daily_rollup_t *out)
     out->steps          = s_today_acc.steps;
     out->distance_m     = s_today_acc.distance_cm / 100u;
     out->calories_dkcal = s_today_acc.calories_x100 / 10000u;
+    out->active_minutes = (s_active_minutes > UINT16_MAX)
+                              ? UINT16_MAX
+                              : (uint16_t)s_active_minutes;
+    out->hr_bpm = (s_today_hr_bpm != 0u) ? s_today_hr_bpm
+                                         : HEALTH_ROLLUP_HR_NONE;
+    out->hr_ts  = (s_today_hr_ts != 0u) ? s_today_hr_ts
+                                        : HEALTH_ROLLUP_HR_TS_NONE;
 }
 
 /* --------------------------------------------------------------
@@ -423,6 +490,10 @@ static void discard_today(void)
     s_bucket_last_mode = 0u;
     s_bucket_samples   = 0u;
     memset(&s_today_acc, 0, sizeof(s_today_acc));
+    s_minute_steps   = 0u;
+    s_active_minutes = 0u;
+    s_today_hr_bpm   = 0u;
+    s_today_hr_ts    = 0u;
     s_last_today_publish_ms = (uint32_t)os_sys_time_get();
     mutex_give(s_state_mutex);
     mutex_give(s_flush_mutex);
@@ -683,6 +754,10 @@ int health_worker_start(void)
      * per-bucket records already in the TSDB remain the durable history. */
     mutex_take(s_state_mutex);
     memset(&s_today_acc, 0, sizeof(s_today_acc));
+    s_minute_steps   = 0u;
+    s_active_minutes = 0u;
+    s_today_hr_bpm   = 0u;
+    s_today_hr_ts    = 0u;
     s_last_today_publish_ms = (uint32_t)os_sys_time_get();
     mutex_give(s_state_mutex);
 
