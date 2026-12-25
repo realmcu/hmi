@@ -96,6 +96,12 @@ static struct sdio_func wifi_sdio_func;
 static struct gpio_callback wifi_int_cb_data;
 static K_SEM_DEFINE(sdio_int_sem, 0, UINT_MAX);
 
+/*
+ * NOTE: known SDIO D-cache bug - the SDH driver does not maintain the
+ * D-cache around SDIO (CMD53) data transfers, so a buffer in cacheable
+ * SRAM/PSRAM can be read back stale after the controller's DMA write.
+ * Keep this buffer static so it is linked into DTCM (not cached).
+ */
 static uint32_t sdio_read_buf[SDIO_RX_BUF_SIZE / sizeof(uint32_t)];
 
 static struct wifi_sdio_stats stats;
