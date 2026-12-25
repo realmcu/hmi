@@ -430,10 +430,20 @@ static void on_cmd_health(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
         {
         case WATCH_L2_HEALTH_KEY_REQUEST_ALL:
         case WATCH_L2_HEALTH_KEY_ACTIVITY_REQ:
-            if (kv->val_len == 0u)
+            if (kv->val_len != 0u)
             {
-                send_history_sync();
+                HONEY_PROTOCOL_LOG("L2 HEALTH bad request len=%u",
+                                   (unsigned)kv->val_len);
+                (void)send_sync_end(0x04u, 0u);
+                break;
             }
+            if (s_sync_state != HEALTH_SYNC_IDLE)
+            {
+                HONEY_PROTOCOL_LOG("L2 HEALTH busy, reject request");
+                (void)send_sync_end(0x02u, 0u);
+                break;
+            }
+            send_history_sync();
             break;
         case WATCH_L2_HEALTH_KEY_SYNC_ACK:
             if (s_history_commit_ready)
