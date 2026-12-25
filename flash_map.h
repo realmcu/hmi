@@ -33,10 +33,10 @@
 #define USER_DATA1_SIZE                 0x0092F000  //9404K Bytes
 #define USER_DATA1_WITH_HEADER          1
 #define USER_DATA2_ADDR                 0x70E00000
-#define USER_DATA2_SIZE                 0x00200000  //2048K Bytes
+#define USER_DATA2_SIZE                 0x00180000  //1536K Bytes (1.5M)
 #define USER_DATA2_WITH_HEADER          1
-#define USER_DATA3_ADDR                 0x00000000
-#define USER_DATA3_SIZE                 0x00000000  //0K Bytes
+#define USER_DATA3_ADDR                 0x70F80000
+#define USER_DATA3_SIZE                 0x00080000  //512K Bytes (FlashDB)
 #define USER_DATA3_WITH_HEADER          0
 #define USER_DATA4_ADDR                 0x00000000
 #define USER_DATA4_SIZE                 0x00000000  //0K Bytes
