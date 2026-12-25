@@ -15,6 +15,7 @@
 
 #include "at_uart.h"
 #include "wifi_sdio.h"
+#include "wifi_update_firmware.h"
 
 /* z2plus Wi-Fi module power enable and RF switch pins. */
 #define WIFI_EN_PIN     P6_4
@@ -71,6 +72,38 @@ static void demo_info(void)
     APP_PRINT_INFO1("wifi info: %s", TRACE_STRING(ret == 0 ? "ok" : "failed"));
 }
 
+/* The z2plus AT firmware answers ATW? with a "STA,<ssid>,..." line. */
+static bool z2_is_alive(void)
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        if (at_uart_cmd("ATW?", "STA,", NULL, 1500) == 0)
+        {
+            return true;
+        }
+        k_msleep(200);
+    }
+
+    return false;
+}
+
+/* Wait for the freshly reflashed z2plus AT firmware to come up. */
+static bool z2_wait_ready(int timeout_ms)
+{
+    int64_t deadline = k_uptime_get() + timeout_ms;
+
+    while (k_uptime_get() < deadline)
+    {
+        if (at_uart_cmd("ATW?", "STA,", NULL, 800) == 0)
+        {
+            return true;
+        }
+        k_msleep(200);
+    }
+
+    return false;
+}
+
 /* SDIO data path: put the chip into file-transfer mode and start its TCP
  * server on DEMO_DATA_PORT; data then flows TCP <-> SDIO <-> this MCU. */
 #define DEMO_DATA_PORT 5001
@@ -102,6 +135,25 @@ int main(void)
     }
     else
     {
+#if CONFIG_WIFI_DEMO_FW_UPDATE_FORCE
+        bool need_download = true;
+#else
+        bool need_download = !z2_is_alive();
+#endif
+
+        /* A bricked z2plus does not answer AT commands; recover it through
+         * the ROM UART download mode over the internal uart3 link. */
+        if (need_download)
+        {
+            int ret = wifi_update_firmware();
+
+            APP_PRINT_INFO1("wifi fw update: %s", TRACE_STRING(ret == 0 ? "ok" : "failed"));
+            if (ret == 0)
+            {
+                z2_wait_ready(8000);
+            }
+        }
+
         if (wifi_sdio_init() != 0)
         {
             APP_PRINT_ERROR0("wifi_sdio_init failed");

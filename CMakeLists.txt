@@ -9,4 +9,5 @@ target_sources(app PRIVATE
     main.c
     at_uart.c
     wifi_sdio.c
+    wifi_update_firmware.c
 )

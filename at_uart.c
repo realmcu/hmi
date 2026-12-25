@@ -19,6 +19,7 @@
 #define UART_RX_BUF_LEN   128
 #define UART_LINE_MAX     200
 #define UART_TX_BUF_LEN   96
+#define UART_RAW_RING_LEN  512
 
 static const struct device *const uart_dev = DEVICE_DT_GET(DT_ALIAS(uart3));
 
@@ -37,6 +38,13 @@ static const char *wait_ok;
 static const char *wait_err;
 static bool wait_active;
 static bool wait_ok_hit;
+
+/* Raw byte mode for the z2plus firmware update protocol. */
+static uint8_t raw_ring[UART_RAW_RING_LEN];
+static uint16_t raw_ring_head;
+static uint16_t raw_ring_tail;
+static bool raw_mode;
+static K_SEM_DEFINE(raw_rx_sem, 0, 1);
 
 static void handle_line(const char *line)
 {
@@ -109,7 +117,31 @@ static void uart_async_callback(const struct device *dev, struct uart_event *evt
         break;
 
     case UART_RX_RDY:
-        consume_rx(&evt->data.rx.buf[evt->data.rx.offset], evt->data.rx.len);
+        if (raw_mode)
+        {
+            const uint8_t *data = &evt->data.rx.buf[evt->data.rx.offset];
+            size_t len = evt->data.rx.len;
+
+            for (size_t i = 0; i < len; ++i)
+            {
+                uint16_t next = (uint16_t)((raw_ring_head + 1U) % UART_RAW_RING_LEN);
+
+                if (next != raw_ring_tail)
+                {
+                    raw_ring[raw_ring_head] = data[i];
+                    raw_ring_head = next;
+                }
+            }
+
+            if (len > 0U)
+            {
+                k_sem_give(&raw_rx_sem);
+            }
+        }
+        else
+        {
+            consume_rx(&evt->data.rx.buf[evt->data.rx.offset], evt->data.rx.len);
+        }
         break;
 
     case UART_RX_BUF_REQUEST:
@@ -196,4 +228,136 @@ int at_uart_cmd(const char *cmd, const char *ok_token, const char *err_token, in
     }
 
     return wait_ok_hit ? 0 : -EIO;
+}
+
+static int uart_set_baudrate(uint32_t baud)
+{
+    struct uart_config cfg;
+    int ret;
+
+    ret = uart_config_get(uart_dev, &cfg);
+    if (ret != 0)
+    {
+        APP_PRINT_ERROR1("uart config get failed: %d", ret);
+        return ret;
+    }
+
+    cfg.baudrate = baud;
+    ret = uart_configure(uart_dev, &cfg);
+    if (ret != 0)
+    {
+        APP_PRINT_ERROR1("uart configure failed: %d", ret);
+        return ret;
+    }
+
+    (void)uart_rx_disable(uart_dev);
+    rx_buf_index = 0;
+    return uart_rx_enable(uart_dev, rx_dma_buf, UART_RX_BUF_LEN, 0);
+}
+
+void at_uart_raw_flush(void)
+{
+    raw_ring_head = 0;
+    raw_ring_tail = 0;
+    k_sem_reset(&raw_rx_sem);
+}
+
+int at_uart_raw_begin(uint32_t baud)
+{
+    raw_mode = true;
+    line_len = 0;
+    wait_active = false;
+    at_uart_raw_flush();
+
+    return uart_set_baudrate(baud);
+}
+
+int at_uart_raw_set_baud(uint32_t baud)
+{
+    int ret = uart_set_baudrate(baud);
+
+    at_uart_raw_flush();
+    return ret;
+}
+
+void at_uart_raw_end(void)
+{
+    raw_mode = false;
+    line_len = 0;
+    at_uart_raw_flush();
+    (void)uart_set_baudrate(115200U);
+}
+
+int at_uart_raw_send(const uint8_t *data, size_t len)
+{
+    int ret;
+
+    if (tx_busy)
+    {
+        (void)k_sem_take(&tx_done_sem, K_MSEC(1000));
+    }
+    k_sem_reset(&tx_done_sem);
+
+    tx_busy = true;
+    ret = uart_tx(uart_dev, data, len, SYS_FOREVER_US);
+    if (ret != 0)
+    {
+        tx_busy = false;
+        APP_PRINT_ERROR1("uart mp tx failed: %d", ret);
+        return ret;
+    }
+
+    if (k_sem_take(&tx_done_sem, K_MSEC(2000)) != 0)
+    {
+        return -ETIMEDOUT;
+    }
+
+    return 0;
+}
+
+int at_uart_raw_recv(uint8_t *buf, size_t max_len, int timeout_ms)
+{
+    size_t n = 0;
+    int64_t deadline = k_uptime_get() + timeout_ms;
+
+    if (max_len == 0U)
+    {
+        return 0;
+    }
+
+    for (;;)
+    {
+        while ((raw_ring_tail != raw_ring_head) && (n < max_len))
+        {
+            buf[n++] = raw_ring[raw_ring_tail];
+            raw_ring_tail = (uint16_t)((raw_ring_tail + 1U) % UART_RAW_RING_LEN);
+        }
+
+        if (n >= max_len)
+        {
+            break;
+        }
+
+        int32_t left = (int32_t)(deadline - k_uptime_get());
+
+        if (left <= 0)
+        {
+            break;
+        }
+
+        if ((n > 0U) && (left > 20))
+        {
+            /* Data already arrived: only wait briefly for trailing bytes. */
+            left = 20;
+        }
+
+        k_sem_reset(&raw_rx_sem);
+        if (raw_ring_tail != raw_ring_head)
+        {
+            continue;
+        }
+        (void)k_sem_take(&raw_rx_sem, K_MSEC(left));
+    }
+
+    return (int)n;
 }

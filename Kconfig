@@ -12,6 +12,13 @@ config WIFI_DEMO_SERVER_IP
 	string "TCP/UDP test peer IP"
 	default "10.42.0.1"
 
+config WIFI_DEMO_FW_UPDATE_FORCE
+	bool "Force Wi-Fi firmware update at boot"
+	default n
+	help
+	  Skip the AT probe and always run the z2plus UART firmware update
+	  (from the image stored in partition_userdata1) at boot.
+
 endmenu
 
 menu "Zephyr Kernel"

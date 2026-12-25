@@ -43,6 +43,27 @@ The demo AP and TCP peer are Kconfig symbols:
 Override them in `prj.conf` or with `west build -- -DCONFIG_WIFI_DEMO_SSID=...`.
 The TCP peer listens on port 5001.
 
+## Wi-Fi firmware update
+
+If the z2plus module does not answer AT commands at boot (bricked), the demo
+calls `wifi_update_firmware()` (see `wifi_update_firmware.c`): it drives
+P5_6 (Z2 GPIO_0 strap) high, power-cycles the module through P6_4, and then
+runs the ROM UART download protocol (ping, `ucfg` to 1 Mbaud, `floader`,
+`pkt`/`fwd`, 1 K XMODEM blocks) over the same `uart3` link (P5_4/P5_5) used
+for AT commands.
+
+The firmware image lives in the 8783's `partition_userdata1` (0x704D1000):
+a 32-byte header (`magic "WIFIFW01"`, length, flash offset, CRC32) followed
+by the raw z2plus image. Pack it with `scripts/pack-wifi-firmware.py`:
+
+```bash
+python3 scripts/pack-wifi-firmware.py firmware_is.bin --offset 0xC000 -o wifi_fw_img.bin
+ADDR=0x704D1000 scripts/flash-linux-app.sh wifi_fw_img.bin /dev/ttyUSB0
+```
+
+Set `CONFIG_WIFI_DEMO_FW_UPDATE_FORCE=y` to run the update unconditionally
+at boot instead of only when the AT probe fails.
+
 ## Flash and run
 
 On the RTL8783GBF EVB the single FT232 is shared between download and log
