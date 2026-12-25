@@ -133,6 +133,12 @@ void health_worker_on_day_changed(void);
  * Implemented in app_health.c and callable from app_task or the worker task. */
 void app_health_publish_steps_updated(uint32_t steps);
 
+/* Report the accelerometer I2C state; callable from the worker task. */
+void app_health_set_accel_fault(bool fault);
+
+/* Re-notify health state after worker start/stop changes the accel state. */
+void app_health_notify_accel(void);
+
 #ifdef __cplusplus
 }
 #endif

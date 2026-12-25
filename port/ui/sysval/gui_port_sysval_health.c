@@ -142,6 +142,46 @@ static void get_wearing(gui_sysval_request_t *request)
 #endif
 }
 
+static void get_accel_state(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    gui_port_sysval_respond_int(request,
+                                (int32_t)app_health_get_accel_state());
+#else
+    gui_port_sysval_respond_int(request, 0); /* unsupported */
+#endif
+}
+
+static void get_ppg_state(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    gui_port_sysval_respond_int(request,
+                                (int32_t)app_health_get_ppg_state());
+#else
+    gui_port_sysval_respond_int(request, 0); /* unsupported */
+#endif
+}
+
+static void get_heart_rate_status(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    gui_port_sysval_respond_int(
+        request, (int32_t)app_health_get_heart_rate_status());
+#else
+    gui_port_sysval_respond_int(request, 0); /* no result */
+#endif
+}
+
+static void get_spo2_status(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    gui_port_sysval_respond_int(request,
+                                (int32_t)app_health_get_spo2_status());
+#else
+    gui_port_sysval_respond_int(request, 0); /* no result */
+#endif
+}
+
 static void get_spo2_measuring(gui_sysval_request_t *request)
 {
 #if SYSVAL_HAVE_HEALTH
@@ -250,6 +290,30 @@ static gui_sysval_adapter_t sleep_light_adapter = {
     .get_request = get_unavailable,
 };
 
+static gui_sysval_adapter_t accel_state_adapter = {
+    .key = APP_UI_SYSVAL_KEY_SENSOR_ACCELEROMETER_STATE,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_accel_state,
+};
+
+static gui_sysval_adapter_t ppg_state_adapter = {
+    .key = APP_UI_SYSVAL_KEY_SENSOR_PPG_STATE,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_ppg_state,
+};
+
+static gui_sysval_adapter_t heart_rate_status_adapter = {
+    .key = APP_UI_SYSVAL_KEY_HEALTH_HEART_RATE_STATUS,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_heart_rate_status,
+};
+
+static gui_sysval_adapter_t spo2_status_adapter = {
+    .key = APP_UI_SYSVAL_KEY_HEALTH_SPO2_STATUS,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_spo2_status,
+};
+
 static int gui_port_sysval_health_init(void)
 {
     gui_sysval_adapter_t *const adapters[] = {
@@ -266,6 +330,10 @@ static int gui_port_sysval_health_init(void)
         &spo2_measuring_adapter,
         &sleep_deep_adapter,
         &sleep_light_adapter,
+        &accel_state_adapter,
+        &ppg_state_adapter,
+        &heart_rate_status_adapter,
+        &spo2_status_adapter,
     };
     return gui_port_sysval_register_adapters(
         adapters, sizeof(adapters) / sizeof(adapters[0]));

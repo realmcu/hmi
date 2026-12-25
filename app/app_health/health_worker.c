@@ -89,6 +89,9 @@ static uint32_t rtc_now(void)
 
 APP_LOG_MODULE_REGISTER(health_worker);
 
+/* Consecutive failed FIFO reads before the accelerometer reads as faulted. */
+#define HEALTH_ACCEL_FAULT_ERRORS  3u
+
 /* --------------------------------------------------------------
  * Accumulators, both fed directly by gsa's pedo_cb.
  *
@@ -445,6 +448,7 @@ static void worker_fn(void *context)
     if (gs == POSIX_FD_NULL)
     {
         APP_LOGE("open /dev/gsensor0 failed");
+        app_health_set_accel_fault(true);
         goto done;
     }
 
@@ -458,6 +462,7 @@ static void worker_fn(void *context)
     if (posix_ioctl(gs, POSIX_GSENSOR_IOCTL_SET_CONFIG, &cfg) != 0)
     {
         APP_LOGE("gsensor SET_CONFIG failed");
+        app_health_set_accel_fault(true);
         posix_close(gs);
         goto done;
     }
@@ -540,10 +545,15 @@ static void worker_fn(void *context)
                 {
                     APP_LOGE("gsensor FIFO read failed rc=%d", rc);
                 }
+                if (read_errors >= HEALTH_ACCEL_FAULT_ERRORS)
+                {
+                    app_health_set_accel_fault(true);
+                }
                 os_delay(HEALTH_GSENSOR_FIFO_POLL_MS);
                 continue;
             }
             read_errors = 0u;
+            app_health_set_accel_fault(false);
 
             if (s_fifo.overrun)
             {
@@ -581,6 +591,8 @@ static void worker_fn(void *context)
             posix_gsensor_axis_t axis = {0};
             if (posix_read(gs, &axis, sizeof(axis)) == (posix_ssize_t)sizeof(axis))
             {
+                read_errors = 0u;
+                app_health_set_accel_fault(false);
                 int16_t accs[3] =
                 {
                     (int16_t)((axis.x * 512) / 1000),
@@ -598,6 +610,13 @@ static void worker_fn(void *context)
                 };
                 (void)health_algorithm_feed(&input);
                 publish_imu_sample(accs[0], accs[1], accs[2]);
+            }
+            else
+            {
+                if (++read_errors >= HEALTH_ACCEL_FAULT_ERRORS)
+                {
+                    app_health_set_accel_fault(true);
+                }
             }
             os_delay(period_ms);
         }
@@ -626,6 +645,7 @@ done:
     s_discard_requested = false;
     s_worker_running = false;
     os_unlock(key);
+    app_health_notify_accel();
     (void)os_task_delete(task_handle);
 }
 
@@ -682,6 +702,7 @@ int health_worker_start(void)
         return -ENOMEM;
     }
     app_health_publish_steps_updated(0);
+    app_health_notify_accel();
     return 0;
 }
 

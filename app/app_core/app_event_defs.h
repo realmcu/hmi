@@ -64,7 +64,9 @@ enum
 
     /* Health (0x500~) */
     EVT_HEALTH_STEPS_UPDATED = 0x0500, /* payload: uint32_t steps */
-    EVT_HEALTH_HR_UPDATED    = 0x0501, /* payload: uint8_t  bpm */
+    /* Published on any health state change (HR value, wear, reading status,
+     * sensor state); payload is the current valid bpm, 0 when none. */
+    EVT_HEALTH_HR_UPDATED    = 0x0501, /* payload: uint8_t  bpm (0 = invalid) */
     EVT_HEALTH_SPO2_UPDATED  = 0x0502, /* payload: uint8_t  percent */
 
     /* Media (0x600~) */

@@ -50,10 +50,20 @@ APP_LOG_MODULE_REGISTER(health_hrm);
 #define HRM_P2P_WINDOW           5u
 #define HRM_P2P_VOTES            3u
 
+/* SpO2 wear gate: polls in HR mode, ~800 ms apart, before switching mode. */
+#define HRM_SPO2_GATE_POLLS      4u
+
+/* The driver calls it not worn below ps=128. Watched: off-wrist ps<=12,
+ * strong light drops ps to ~86, so a mid PS means partial contact. */
+#define HRM_CONTACT_PS_MIN       40u
+/* Worn but no pulse this long after one was seen: contact lost. */
+#define HRM_CONTACT_LOST_MS      8000u
+
 typedef struct
 {
     uint32_t started_ms;
     uint32_t first_hr_ms;
+    uint32_t last_pulse_ms;
     uint16_t last_p2p;
     uint8_t pulse_hist;
     uint8_t pulse_frames;
@@ -67,8 +77,10 @@ static void *s_task;
 static volatile bool s_suspended;
 static volatile bool s_hr_requested;
 static volatile bool s_stop_hr;
+static volatile bool s_hr_active;
 static volatile bool s_spo2_requested;
 static volatile bool s_stop_spo2;
+static volatile bool s_spo2_active;
 static app_health_hrm_state_t s_state;
 static uint32_t s_next_hr_ms;
 static uint32_t s_next_spo2_ms;
@@ -78,45 +90,149 @@ static bool time_reached(uint32_t now, uint32_t due)
     return (int32_t)(now - due) >= 0;
 }
 
+static void notify_health_changed(void)
+{
+    uint8_t bpm = 0u;
+    uint32_t key = os_lock();
+    if (s_state.hr_valid)
+    {
+        bpm = s_state.bpm;
+    }
+    os_unlock(key);
+    (void)app_event_publish(EVT_HEALTH_HR_UPDATED, &bpm, sizeof(bpm));
+}
+
 static void state_set_error(int error)
 {
     uint32_t key = os_lock();
+    bool changed = s_state.last_error != error;
     s_state.last_error = error;
     if (error != 0)
     {
+        changed = changed || s_state.hr_valid || s_state.spo2_raw_valid;
+        if (s_state.hr_valid)
+        {
+            s_state.hr_status = (uint8_t)APP_HEALTH_READING_FAULT;
+        }
+        if (s_state.spo2_raw_valid)
+        {
+            s_state.spo2_status = (uint8_t)APP_HEALTH_READING_FAULT;
+        }
         s_state.hr_valid = false;
         s_state.spo2_raw_valid = false;
     }
     os_unlock(key);
+    if (changed)
+    {
+        notify_health_changed();
+    }
 }
 
 static void state_set_present(bool present)
 {
     uint32_t key = os_lock();
+    bool changed = !s_state.probed || s_state.sensor_present != present;
+    s_state.probed = true;
     s_state.sensor_present = present;
     os_unlock(key);
+    if (changed)
+    {
+        notify_health_changed();
+    }
 }
 
 static void state_set_hr_measuring(bool measuring)
 {
     uint32_t key = os_lock();
+    bool changed = s_state.hr_measuring != measuring;
     s_state.hr_measuring = measuring;
     os_unlock(key);
+    if (changed)
+    {
+        notify_health_changed();
+    }
 }
 
 static void state_set_spo2_measuring(bool measuring)
 {
     uint32_t key = os_lock();
+    bool changed = s_state.spo2_measuring != measuring;
     s_state.spo2_measuring = measuring;
     os_unlock(key);
+    if (changed)
+    {
+        notify_health_changed();
+    }
 }
 
 static void state_set_wear(bool known, bool worn)
 {
     uint32_t key = os_lock();
+    bool changed = s_state.wear_known != known ||
+                   (known && s_state.worn != worn);
     s_state.wear_known = known;
     s_state.worn = worn;
     os_unlock(key);
+    if (changed)
+    {
+        notify_health_changed();
+    }
+}
+
+static void state_set_hr_status(app_health_reading_status_t status)
+{
+    uint32_t key = os_lock();
+    bool changed = s_state.hr_status != (uint8_t)status;
+    s_state.hr_status = (uint8_t)status;
+    os_unlock(key);
+    if (changed)
+    {
+        notify_health_changed();
+    }
+}
+
+static void state_set_spo2_status(app_health_reading_status_t status)
+{
+    uint32_t key = os_lock();
+    bool changed = s_state.spo2_status != (uint8_t)status;
+    s_state.spo2_status = (uint8_t)status;
+    os_unlock(key);
+    if (changed)
+    {
+        notify_health_changed();
+    }
+}
+
+static bool state_hr_status_is(app_health_reading_status_t status)
+{
+    uint32_t key = os_lock();
+    bool match = s_state.hr_status == (uint8_t)status;
+    os_unlock(key);
+    return match;
+}
+
+static bool state_spo2_status_is(app_health_reading_status_t status)
+{
+    uint32_t key = os_lock();
+    bool match = s_state.spo2_status == (uint8_t)status;
+    os_unlock(key);
+    return match;
+}
+
+static bool hr_has_result(void)
+{
+    uint32_t key = os_lock();
+    bool valid = s_state.hr_valid;
+    os_unlock(key);
+    return valid;
+}
+
+static bool spo2_has_raw(void)
+{
+    uint32_t key = os_lock();
+    bool valid = s_state.spo2_raw_valid;
+    os_unlock(key);
+    return valid;
 }
 
 static void publish_hr(uint8_t bpm, bool valid)
@@ -129,9 +245,9 @@ static void publish_hr(uint8_t bpm, bool valid)
     s_state.hr_sample_ms = valid ? now : 0u;
     os_unlock(key);
 
-    if (changed && valid)
+    if (changed)
     {
-        (void)app_event_publish(EVT_HEALTH_HR_UPDATED, &bpm, sizeof(bpm));
+        notify_health_changed();
     }
 }
 
@@ -143,6 +259,7 @@ static void publish_spo2_raw(uint16_t red, uint16_t ir)
     s_state.spo2_raw_valid = (red != 0u || ir != 0u);
     s_state.last_error = 0;
     os_unlock(key);
+    notify_health_changed();
 }
 
 static bool get_ioctl_state(posix_hrm_status_t *status)
@@ -159,6 +276,7 @@ static bool probe_sensor(void)
     posix_hrm_status_t status;
     if (get_ioctl_state(&status) && status.link_ok)
     {
+        state_set_error(0);
         state_set_present(true);
         return true;
     }
@@ -171,8 +289,8 @@ static bool probe_sensor(void)
         return false;
     }
 
-    state_set_present(true);
     state_set_error(0);
+    state_set_present(true);
     APP_LOGI("VC30x present: chip=0x%02x version=0x%02x hr=%d spo2=%d",
              status.chip_id, status.version, (int)status.hr_ok, (int)status.spo2_ok);
     return true;
@@ -246,9 +364,13 @@ static void close_sensor(void)
 
 static void hr_spot(void)
 {
+    s_hr_active = true;
     if (open_mode(POSIX_HRM_MODE_HR) != 0)
     {
         state_set_error(-EIO);
+        state_set_hr_status(APP_HEALTH_READING_FAULT);
+        s_stop_hr = false;
+        s_hr_active = false;
         APP_LOGW("HR open failed");
         return;
     }
@@ -257,8 +379,10 @@ static void hr_spot(void)
     session.started_ms = (uint32_t)os_sys_time_get();
     session.worn = true;
     Algo_Init();
-    state_set_hr_measuring(true);
     state_set_error(0);
+    state_set_hr_measuring(true);
+    state_set_hr_status(hr_has_result() ? APP_HEALTH_READING_VALID
+                                        : APP_HEALTH_READING_PENDING);
     APP_LOGI("HR spot started");
 
     bool first_publish = true;
@@ -275,6 +399,7 @@ static void hr_spot(void)
         if (posix_ioctl(s_fd, POSIX_HRM_IOCTL_READ_FRAME, &frame) != POSIX_OK)
         {
             state_set_error(-EIO);
+            state_set_hr_status(APP_HEALTH_READING_FAULT);
             APP_LOGW("HR frame read failed");
             break;
         }
@@ -288,10 +413,24 @@ static void hr_spot(void)
                 publish_hr(0u, false);
                 APP_LOGI("HR sensor not worn (ps=%u env=%u)", frame.ps, frame.env);
             }
+            else
+            {
+                /* Re-worn: give the pulse vote a fresh window before contact fails. */
+                session.last_pulse_ms = now;
+                state_set_hr_status(hr_has_result() ? APP_HEALTH_READING_VALID
+                                                    : APP_HEALTH_READING_PENDING);
+            }
         }
         if (frame.wear_changed || session.polls >= HRM_WEAR_SETTLE_POLLS)
         {
             state_set_wear(true, session.worn);
+        }
+        if (!session.worn &&
+            (frame.wear_changed || session.polls >= HRM_WEAR_SETTLE_POLLS))
+        {
+            state_set_hr_status(frame.ps >= HRM_CONTACT_PS_MIN
+                                    ? APP_HEALTH_READING_BAD_CONTACT
+                                    : APP_HEALTH_READING_NOT_WORN);
         }
 
         if (session.worn && frame.count > 0u)
@@ -301,10 +440,15 @@ static void hr_spot(void)
             const int32_t hr = out.hrData;
             session.last_p2p = frame_p2p(&frame);
             session.pulse = pulse_vote(&session, session.last_p2p);
+            if (session.pulse)
+            {
+                session.last_pulse_ms = now;
+            }
 
             if (session.pulse && hr > 0 && hr < 256)
             {
                 publish_hr((uint8_t)hr, true);
+                state_set_hr_status(APP_HEALTH_READING_VALID);
                 if (session.first_hr_ms == 0u)
                 {
                     session.first_hr_ms = now;
@@ -317,6 +461,10 @@ static void hr_spot(void)
             else if (!first_publish)
             {
                 publish_hr(0u, false);
+                state_set_hr_status(
+                    (now - session.last_pulse_ms >= HRM_CONTACT_LOST_MS)
+                        ? APP_HEALTH_READING_BAD_CONTACT
+                        : APP_HEALTH_READING_PENDING);
             }
         }
 
@@ -336,48 +484,166 @@ static void hr_spot(void)
     {
         publish_hr(0u, false);
     }
+    const bool has_result = hr_has_result();
+    if (s_suspended)
+    {
+        state_set_hr_status(has_result ? APP_HEALTH_READING_VALID
+                                       : APP_HEALTH_READING_SUSPENDED);
+    }
+    else if (s_stop_hr)
+    {
+        state_set_hr_status(has_result ? APP_HEALTH_READING_VALID
+                                       : APP_HEALTH_READING_NONE);
+    }
+    else if (!has_result && !state_hr_status_is(APP_HEALTH_READING_NOT_WORN) &&
+             !state_hr_status_is(APP_HEALTH_READING_BAD_CONTACT) &&
+             !state_hr_status_is(APP_HEALTH_READING_FAULT))
+    {
+        state_set_hr_status(APP_HEALTH_READING_TIMEOUT);
+    }
     state_set_wear(false, false);
     state_set_hr_measuring(false);
+    s_hr_active = false;
     s_stop_hr = false;
     s_next_hr_ms = (uint32_t)os_sys_time_get() + HRM_SPOT_PERIOD_MS;
     APP_LOGI("HR spot stopped, next in %u s", (unsigned)(HRM_SPOT_PERIOD_MS / 1000u));
 }
 
-static void spo2_spot(void)
+typedef enum
 {
-    if (open_mode(POSIX_HRM_MODE_SPO2) != 0)
+    SPO2_GATE_WORN = 0,
+    SPO2_GATE_NOT_WORN,
+    SPO2_GATE_FAULT,
+    SPO2_GATE_ABORTED,
+} spo2_gate_t;
+
+/* Probe wear in HR mode before powering both SpO2 LEDs. */
+static spo2_gate_t spo2_wear_gate(void)
+{
+    if (open_mode(POSIX_HRM_MODE_HR) != 0)
     {
         state_set_error(-EIO);
-        APP_LOGW("SpO2 open failed");
-        return;
+        state_set_spo2_status(APP_HEALTH_READING_FAULT);
+        APP_LOGW("SpO2 wear check open failed");
+        return SPO2_GATE_FAULT;
     }
 
-    state_set_spo2_measuring(true);
-    posix_hrm_spo2_t sample = {0};
-    bool ok = false;
-    for (uint8_t i = 0; i < 10u && !s_suspended && !s_stop_spo2; i++)
+    bool known = false;
+    bool worn = false;
+    bool fault = false;
+    uint8_t worn_ps = 0u;
+    for (uint8_t polls = 0u; polls < HRM_SPO2_GATE_POLLS; polls++)
     {
-        if (posix_ioctl(s_fd, POSIX_HRM_IOCTL_READ_SPO2, &sample) == POSIX_OK &&
-            (sample.red != 0u || sample.ir != 0u))
+        if (s_suspended || s_stop_spo2)
         {
-            ok = true;
             break;
         }
-        os_delay(100u);
+        posix_hrm_frame_t frame;
+        if (posix_ioctl(s_fd, POSIX_HRM_IOCTL_READ_FRAME, &frame) != POSIX_OK)
+        {
+            state_set_error(-EIO);
+            state_set_spo2_status(APP_HEALTH_READING_FAULT);
+            APP_LOGW("SpO2 wear check frame read failed");
+            fault = true;
+            break;
+        }
+        if (frame.wear_changed || polls >= HRM_WEAR_SETTLE_POLLS)
+        {
+            worn = frame.worn;
+            worn_ps = frame.ps;
+            known = true;
+            state_set_wear(true, worn);
+            break;
+        }
+        os_delay(800u);
     }
     close_sensor();
 
-    if (ok)
+    if (fault)
     {
-        publish_spo2_raw(sample.red, sample.ir);
-        APP_LOGI("SpO2 raw red=%u ir=%u", sample.red, sample.ir);
+        return SPO2_GATE_FAULT;
     }
-    else
+    if (s_suspended || s_stop_spo2 || !known)
     {
-        state_set_error(-EIO);
-        APP_LOGW("SpO2 raw acquisition failed");
+        return SPO2_GATE_ABORTED;
     }
+    if (!worn)
+    {
+        state_set_spo2_status(worn_ps >= HRM_CONTACT_PS_MIN
+                                  ? APP_HEALTH_READING_BAD_CONTACT
+                                  : APP_HEALTH_READING_NOT_WORN);
+        APP_LOGI("SpO2 skipped: not worn");
+        return SPO2_GATE_NOT_WORN;
+    }
+    return SPO2_GATE_WORN;
+}
+
+static void spo2_spot(void)
+{
+    s_spo2_active = true;
+    state_set_error(0);
+    state_set_spo2_measuring(true);
+    state_set_spo2_status(APP_HEALTH_READING_PENDING);
+
+    const spo2_gate_t gate = spo2_wear_gate();
+    bool ok = false;
+    if (gate == SPO2_GATE_WORN)
+    {
+        if (open_mode(POSIX_HRM_MODE_SPO2) != 0)
+        {
+            state_set_error(-EIO);
+            state_set_spo2_status(APP_HEALTH_READING_FAULT);
+            APP_LOGW("SpO2 open failed");
+        }
+        else
+        {
+            posix_hrm_spo2_t sample = {0};
+            for (uint8_t i = 0; i < 10u && !s_suspended && !s_stop_spo2; i++)
+            {
+                if (posix_ioctl(s_fd, POSIX_HRM_IOCTL_READ_SPO2, &sample) == POSIX_OK &&
+                    (sample.red != 0u || sample.ir != 0u))
+                {
+                    ok = true;
+                    break;
+                }
+                os_delay(100u);
+            }
+            close_sensor();
+
+            if (ok)
+            {
+                publish_spo2_raw(sample.red, sample.ir);
+                APP_LOGI("SpO2 raw red=%u ir=%u", sample.red, sample.ir);
+                /* No calibrated percentage yet; IL5BYO switches this to VALID. */
+                state_set_spo2_status(APP_HEALTH_READING_UNSUPPORTED);
+            }
+            else if (!s_suspended && !s_stop_spo2)
+            {
+                state_set_error(-EIO);
+                state_set_spo2_status(APP_HEALTH_READING_FAULT);
+                APP_LOGW("SpO2 raw acquisition failed");
+            }
+        }
+    }
+
+    const bool has_raw = spo2_has_raw();
+    if (s_suspended)
+    {
+        state_set_spo2_status(has_raw ? APP_HEALTH_READING_UNSUPPORTED
+                                      : APP_HEALTH_READING_SUSPENDED);
+    }
+    else if (s_stop_spo2)
+    {
+        state_set_spo2_status(has_raw ? APP_HEALTH_READING_UNSUPPORTED
+                                      : APP_HEALTH_READING_NONE);
+    }
+    else if (!ok && state_spo2_status_is(APP_HEALTH_READING_PENDING))
+    {
+        state_set_spo2_status(APP_HEALTH_READING_TIMEOUT);
+    }
+    state_set_wear(false, false);
     state_set_spo2_measuring(false);
+    s_spo2_active = false;
     s_stop_spo2 = false;
     s_next_spo2_ms = (uint32_t)os_sys_time_get() + HRM_SPOT_PERIOD_MS;
 }
@@ -406,12 +672,30 @@ static void hrm_task(void *param)
         {
             s_hr_requested = false;
             s_spo2_requested = false;
+            if (state_hr_status_is(APP_HEALTH_READING_PENDING))
+            {
+                state_set_hr_status(APP_HEALTH_READING_SUSPENDED);
+            }
+            if (state_spo2_status_is(APP_HEALTH_READING_PENDING))
+            {
+                state_set_spo2_status(APP_HEALTH_READING_SUSPENDED);
+            }
             os_delay(200u);
             continue;
         }
 
         if (!s_state.sensor_present && !probe_sensor())
         {
+            s_hr_requested = false;
+            s_spo2_requested = false;
+            if (state_hr_status_is(APP_HEALTH_READING_PENDING))
+            {
+                state_set_hr_status(APP_HEALTH_READING_FAULT);
+            }
+            if (state_spo2_status_is(APP_HEALTH_READING_PENDING))
+            {
+                state_set_spo2_status(APP_HEALTH_READING_FAULT);
+            }
             s_next_hr_ms = (uint32_t)os_sys_time_get() + 30000u;
             s_next_spo2_ms = s_next_hr_ms;
             os_delay(500u);
@@ -456,10 +740,13 @@ int health_hrm_start(void)
 void health_hrm_set_suspended(bool suspended)
 {
     s_suspended = suspended;
-    if (suspended)
+    uint32_t key = os_lock();
+    bool changed = s_state.suspended != suspended;
+    s_state.suspended = suspended;
+    os_unlock(key);
+    if (changed)
     {
-        s_stop_hr = true;
-        s_stop_spo2 = true;
+        notify_health_changed();
     }
     APP_LOGI("sensor %s", TRACE_STRING(suspended ? "suspended" : "resumed"));
 }
@@ -468,26 +755,65 @@ void health_hrm_start_heart_rate(void)
 {
     /* A result from before this request must not read as the new one. */
     publish_hr(0u, false);
+    if (s_suspended)
+    {
+        state_set_hr_status(APP_HEALTH_READING_SUSPENDED);
+        return;
+    }
+    state_set_hr_status(APP_HEALTH_READING_PENDING);
     s_hr_requested = true;
     s_stop_hr = false;
 }
 
 void health_hrm_stop_heart_rate(void)
 {
-    s_stop_hr = true;
+    uint32_t key = os_lock();
+    bool active = s_state.hr_measuring || s_hr_active;
+    bool requested = s_hr_requested;
     s_hr_requested = false;
+    if (active)
+    {
+        s_stop_hr = true;
+    }
+    os_unlock(key);
+
+    if (!active && requested)
+    {
+        state_set_hr_status(hr_has_result() ? APP_HEALTH_READING_VALID
+                                            : APP_HEALTH_READING_NONE);
+    }
 }
 
 void health_hrm_start_spo2(void)
 {
+    if (s_suspended)
+    {
+        state_set_spo2_status(spo2_has_raw() ? APP_HEALTH_READING_UNSUPPORTED
+                                             : APP_HEALTH_READING_SUSPENDED);
+        return;
+    }
+    state_set_spo2_status(APP_HEALTH_READING_PENDING);
     s_spo2_requested = true;
     s_stop_spo2 = false;
 }
 
 void health_hrm_stop_spo2(void)
 {
-    s_stop_spo2 = true;
+    uint32_t key = os_lock();
+    bool active = s_state.spo2_measuring || s_spo2_active;
+    bool requested = s_spo2_requested;
     s_spo2_requested = false;
+    if (active)
+    {
+        s_stop_spo2 = true;
+    }
+    os_unlock(key);
+
+    if (!active && requested)
+    {
+        state_set_spo2_status(spo2_has_raw() ? APP_HEALTH_READING_UNSUPPORTED
+                                             : APP_HEALTH_READING_NONE);
+    }
 }
 
 void health_hrm_get_state(app_health_hrm_state_t *out)

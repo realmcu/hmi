@@ -155,7 +155,7 @@ after both `EVT_TIME_SYNCED` and `EVT_USER_BOUND` have been seen.
 | Module | Published event | Payload | Publish timing |
 | --- | --- | --- | --- |
 | app_health | `EVT_HEALTH_STEPS_UPDATED` (`0x0500`) | `uint32_t` steps | On worker start/reset, after each 15-minute TSDB append, and when the daily total is zeroed; steady-state updates are limited to 1 Hz |
-| app_health | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `uint8_t` bpm | Heart-rate service reports a changed valid value |
+| app_health | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `uint8_t` bpm, 0 when no valid result | Any health state change: HR value, wear state, reading status, sensor state |
 | app_health | `EVT_HEALTH_DATA_RSP` (`0x1101`) | 26 bytes: `[0]` op, `[1:2]` status `int16`, `[3:6]` count `uint32`, `[7]` data length, `[8:25]` record / today rollup | Answering `EVT_HEALTH_DATA_REQ` |
 | app_health | `EVT_IMU_SAMPLE` (`0x1200`) | `int16_t[6]` accel x/y/z (512 LSB/g), gyro x/y/z (8.75 mdps/LSB) | Once per drained gsensor sample while the health worker is running; gyro axes are zero on the 3-axis SC7A20-A board |
 
@@ -357,7 +357,7 @@ None.
 | ui_sysval | `EVT_POWER_LEVEL` (`0x0200`) | `on_power_level` | Battery level key |
 | ui_sysval | `EVT_POWER_CHARGING` (`0x0202`) | `on_power_charging` | Charging key |
 | ui_sysval | `EVT_HEALTH_STEPS_UPDATED` (`0x0500`) | `on_health_updated` | Steps/distance/calories keys |
-| ui_sysval | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `on_health_hr_updated` | Heart-rate key |
+| ui_sysval | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `on_health_hr_updated` | Re-reads and publishes heart-rate, wearing, reading-status and sensor-state keys |
 | ui_sysval | `EVT_BLE_CONNECTED` (`0x0100`) | `on_ble_connected` | Connectivity key |
 | ui_sysval | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` | Connectivity key |
 | ui_sysval | `EVT_MEDIA_STATE_CHANGED` (`0x0600`) | `on_media_state` | Playback state key |

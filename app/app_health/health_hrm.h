@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "app_health_types.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -11,13 +13,17 @@ extern "C" {
 typedef struct
 {
     bool sensor_present;
+    bool probed;           /* probe has run at least once */
+    bool suspended;
     bool hr_measuring;
     bool hr_valid;
     uint8_t bpm;
+    uint8_t hr_status;     /* app_health_reading_status_t */
     uint32_t hr_sample_ms; /* OS tick of the sample in bpm */
     bool wear_known;       /* worn is meaningful only while this is set */
     bool worn;
     bool spo2_measuring;
+    uint8_t spo2_status;   /* app_health_reading_status_t */
     bool spo2_raw_valid;
     uint16_t spo2_red;
     uint16_t spo2_ir;

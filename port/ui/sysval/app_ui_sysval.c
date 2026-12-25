@@ -172,7 +172,7 @@ static void publish_health_today(void)
 #endif
 }
 
-static void publish_health_hr(void)
+static void publish_health_state(void)
 {
 #if SYSVAL_HAVE_HEALTH
     uint8_t bpm = 0;
@@ -180,6 +180,19 @@ static void publish_health_hr(void)
     {
         publish_int(GUI_SYSVAL_KEY_HEALTH_HEART_RATE, bpm);
     }
+    bool wearing = false;
+    if (app_health_get_wearing(&wearing))
+    {
+        publish_bool(GUI_SYSVAL_KEY_HEALTH_WEARING, wearing);
+    }
+    publish_int(APP_UI_SYSVAL_KEY_HEALTH_HEART_RATE_STATUS,
+                (int32_t)app_health_get_heart_rate_status());
+    publish_int(APP_UI_SYSVAL_KEY_HEALTH_SPO2_STATUS,
+                (int32_t)app_health_get_spo2_status());
+    publish_int(APP_UI_SYSVAL_KEY_SENSOR_PPG_STATE,
+                (int32_t)app_health_get_ppg_state());
+    publish_int(APP_UI_SYSVAL_KEY_SENSOR_ACCELEROMETER_STATE,
+                (int32_t)app_health_get_accel_state());
 #endif
 }
 
@@ -264,11 +277,8 @@ static void on_health_updated(app_event_id_t id, const void *payload,
 static void on_health_hr_updated(app_event_id_t id, const void *payload,
                                  size_t len, void *user)
 {
-    (void)id; (void)user;
-    if (payload != NULL && len == sizeof(uint8_t) && *(const uint8_t *)payload != 0u)
-    {
-        publish_int(GUI_SYSVAL_KEY_HEALTH_HEART_RATE, *(const uint8_t *)payload);
-    }
+    (void)id; (void)payload; (void)len; (void)user;
+    publish_health_state();
 }
 
 static void on_media_state(app_event_id_t id, const void *payload,
@@ -420,7 +430,7 @@ void app_ui_sysval_publish_all(void)
         publish_bool(GUI_SYSVAL_KEY_CONNECTIVITY_BLUETOOTH_CONNECTED, connected);
     }
     publish_health_today();
-    publish_health_hr();
+    publish_health_state();
     publish_setting_state();
     publish_media_state();
 #if SYSVAL_HAVE_MEDIA

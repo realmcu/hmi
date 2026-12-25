@@ -25,6 +25,15 @@ bool app_health_get_wearing(bool *wearing);
  * validated SpO2 algorithm. */
 bool app_health_get_spo2_raw(uint16_t *red, uint16_t *ir, bool *measuring);
 
+/** Accelerometer and PPG assembly / runtime state (app_health_sensor_state_t). */
+app_health_sensor_state_t app_health_get_accel_state(void);
+app_health_sensor_state_t app_health_get_ppg_state(void);
+
+/** Why the current heart-rate / SpO2 reading exists or not
+ * (app_health_reading_status_t). Kept until the next measurement. */
+app_health_reading_status_t app_health_get_heart_rate_status(void);
+app_health_reading_status_t app_health_get_spo2_status(void);
+
 void app_health_start_heart_rate(void);
 void app_health_stop_heart_rate(void);
 void app_health_start_spo2(void);

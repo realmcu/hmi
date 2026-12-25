@@ -42,18 +42,111 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_log.h"
+#include "posix.h"
+#include "posix_port.h"
+#include "ioctls/posix_ioctl_gsensor.h"
 
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <os_sched.h>
+#include <os_sync.h>
 
 APP_LOG_MODULE_REGISTER(app_health);
 
 /* Both events land on app_task, so these lifecycle flags are serialised. */
 static bool s_time_synced;
 static bool s_user_bound;
+static bool s_low_power;
+static bool s_accel_fault;
+
+static void publish_health_changed(void)
+{
+    uint8_t bpm = 0u;
+    if (!app_health_get_heart_rate(&bpm, NULL))
+    {
+        bpm = 0u;
+    }
+    int rc = app_event_publish(EVT_HEALTH_HR_UPDATED, &bpm, sizeof(bpm));
+    if (rc != 0)
+    {
+        APP_LOGW("publish EVT_HEALTH_HR_UPDATED rc=%d", rc);
+    }
+}
+
+void app_health_set_accel_fault(bool fault)
+{
+    uint32_t key = os_lock();
+    bool changed = s_accel_fault != fault;
+    s_accel_fault = fault;
+    os_unlock(key);
+    if (changed)
+    {
+        publish_health_changed();
+    }
+}
+
+void app_health_notify_accel(void)
+{
+    publish_health_changed();
+}
+
+app_health_sensor_state_t app_health_get_accel_state(void)
+{
+    uint32_t key = os_lock();
+    const bool fault = s_accel_fault;
+    const bool suspended = s_low_power;
+    os_unlock(key);
+
+    if (suspended)
+    {
+        return APP_HEALTH_SENSOR_SUSPENDED;
+    }
+    if (fault)
+    {
+        return APP_HEALTH_SENSOR_FAULT;
+    }
+    if (health_worker_is_running())
+    {
+        return APP_HEALTH_SENSOR_ACQUIRING;
+    }
+    return APP_HEALTH_SENSOR_NOT_STARTED;
+}
+
+app_health_sensor_state_t app_health_get_ppg_state(void)
+{
+    app_health_hrm_state_t state;
+    health_hrm_get_state(&state);
+
+    if (state.suspended)
+    {
+        return APP_HEALTH_SENSOR_SUSPENDED;
+    }
+    if (state.hr_measuring || state.spo2_measuring)
+    {
+        return APP_HEALTH_SENSOR_ACQUIRING;
+    }
+    if (state.probed && (!state.sensor_present || state.last_error != 0))
+    {
+        return APP_HEALTH_SENSOR_FAULT;
+    }
+    return APP_HEALTH_SENSOR_NOT_STARTED;
+}
+
+app_health_reading_status_t app_health_get_heart_rate_status(void)
+{
+    app_health_hrm_state_t state;
+    health_hrm_get_state(&state);
+    return (app_health_reading_status_t)state.hr_status;
+}
+
+app_health_reading_status_t app_health_get_spo2_status(void)
+{
+    app_health_hrm_state_t state;
+    health_hrm_get_state(&state);
+    return (app_health_reading_status_t)state.spo2_status;
+}
 
 bool app_health_get_heart_rate(uint8_t *bpm, bool *measuring)
 {
@@ -186,7 +279,8 @@ void app_health_publish_steps_updated(uint32_t steps)
 
 static void try_start_worker(void)
 {
-    if (health_worker_is_running() || !s_time_synced || !s_user_bound)
+    if (health_worker_is_running() || !s_time_synced || !s_user_bound ||
+        s_low_power)
     {
         return;
     }
@@ -294,6 +388,9 @@ static void on_evt_power_low(app_event_id_t id, const void *payload,
     (void)id; (void)payload; (void)len; (void)user;
     APP_LOGW("EVT_POWER_LOW — stopping health worker");
     health_worker_stop(HEALTH_STOP_FLUSH);
+    uint32_t key = os_lock();
+    s_low_power = true;
+    os_unlock(key);
     health_hrm_set_suspended(true);
 }
 
@@ -371,6 +468,25 @@ static void on_health_data_req(app_event_id_t id, const void *payload,
     }
 }
 
+static void probe_accelerometer(void)
+{
+    (void)posix_port_init_all();
+    posix_fd_t fd = posix_open("/dev/gsensor0");
+    if (fd == POSIX_FD_NULL)
+    {
+        APP_LOGW("gsensor not available");
+        app_health_set_accel_fault(true);
+        return;
+    }
+    const int rc = posix_ioctl(fd, POSIX_GSENSOR_IOCTL_SELF_TEST, NULL);
+    (void)posix_close(fd);
+    if (rc != POSIX_OK)
+    {
+        APP_LOGW("gsensor self-test failed rc=%d", rc);
+        app_health_set_accel_fault(true);
+    }
+}
+
 static int health_init(void)
 {
     /* The PPG sensor is independent of the persisted step pipeline. Start it
@@ -379,6 +495,7 @@ static int health_init(void)
     {
         APP_LOGE("heart-rate service not started");
     }
+    probe_accelerometer();
 
     /* The worker must not start without a usable, synchronized store. */
     if (health_db_init() != 0)

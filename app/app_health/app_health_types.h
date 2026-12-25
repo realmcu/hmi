@@ -111,6 +111,31 @@ typedef struct
     uint32_t calories_dkcal;
 } health_daily_rollup_t;
 
+/* Sensor assembly / runtime state, exposed as sensor/<name>/state (int). */
+typedef enum
+{
+    APP_HEALTH_SENSOR_UNSUPPORTED = 0,
+    APP_HEALTH_SENSOR_NOT_STARTED = 1,
+    APP_HEALTH_SENSOR_ACQUIRING   = 2,
+    APP_HEALTH_SENSOR_SUSPENDED   = 3,
+    APP_HEALTH_SENSOR_FAULT       = 4,
+} app_health_sensor_state_t;
+
+/* Why the latest reading exists or not, exposed as
+ * health/heart_rate/status and health/spo2/status (int). */
+typedef enum
+{
+    APP_HEALTH_READING_NONE        = 0,
+    APP_HEALTH_READING_PENDING     = 1, /* measuring, no value yet */
+    APP_HEALTH_READING_VALID       = 2,
+    APP_HEALTH_READING_NOT_WORN    = 3,
+    APP_HEALTH_READING_BAD_CONTACT = 4,
+    APP_HEALTH_READING_TIMEOUT     = 5,
+    APP_HEALTH_READING_FAULT       = 6,
+    APP_HEALTH_READING_SUSPENDED   = 7,
+    APP_HEALTH_READING_UNSUPPORTED = 8, /* SpO2 wear ok, no % algorithm yet */
+} app_health_reading_status_t;
+
 /* EVT_HEALTH_MEASURE_REQ value. */
 #define APP_HEALTH_REQ_HR_START  EVT_HEALTH_REQ_HR_START
 #define APP_HEALTH_REQ_HR_STOP   EVT_HEALTH_REQ_HR_STOP
