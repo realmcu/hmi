@@ -39,6 +39,12 @@
 #define APP_KWS_USE_SAMPLE_PCM 0
 #endif
 
+/* Temporary bring-up switch: 0 disables the wake-word task and all KWS
+ * bring-up (event subscriptions, audio callback, model arena). */
+#ifndef APP_KWS_ENABLE
+#define APP_KWS_ENABLE 0
+#endif
+
 /* OSIF priority: larger value = more urgent. 0 maps to Zephyr priority 6,
  * the lowest OSIF priority, so inference never preempts audio/app tasks. */
 #define KWS_TASK_PRIORITY        0
@@ -323,6 +329,9 @@ static void kws_queue_purge(void)
 
 void app_kws_suspend(void)
 {
+#if !APP_KWS_ENABLE
+    return;
+#endif
     if (s_lock == NULL)
     {
         return;
@@ -345,6 +354,9 @@ void app_kws_suspend(void)
 
 void app_kws_resume(void)
 {
+#if !APP_KWS_ENABLE
+    return;
+#endif
     if (s_lock == NULL)
     {
         return;
@@ -544,6 +556,10 @@ static void on_audio_ready(app_event_id_t id, const void *payload,
 
 static int app_kws_init(void)
 {
+#if !APP_KWS_ENABLE
+    APP_PRINT_INFO0("kws: disabled (temporary)");
+    return 0;
+#else
     if (s_inited)
     {
         return 0;
@@ -580,10 +596,14 @@ static int app_kws_init(void)
     s_inited = true;
     APP_PRINT_INFO0("kws: module ready");
     return 0;
+#endif
 }
 
 void app_kws_audio_ready(void)
 {
+#if !APP_KWS_ENABLE
+    return;
+#else
     if (!s_inited || s_audio_ready)
     {
         return;
@@ -622,6 +642,7 @@ void app_kws_audio_ready(void)
     }
 
     app_kws_resume();
+#endif
 }
 
 const app_module_t app_kws_module =
