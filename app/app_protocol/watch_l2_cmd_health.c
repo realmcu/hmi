@@ -13,7 +13,7 @@
  * not the deprecated single-type dialect.
  */
 
-#include "watch_l2_cmd_sport.h"
+#include "watch_l2_cmd_health.h"
 #include "watch_l2.h"
 #include "honey_protocol.h"
 #include "honey_protocol_log.h"
@@ -73,12 +73,12 @@ static uint32_t rtc_now(void)
 
 typedef enum
 {
-    SPORT_SYNC_IDLE = 0,
-    SPORT_SYNC_COUNTING,
-    SPORT_SYNC_READING,
-} sport_sync_state_t;
+    HEALTH_SYNC_IDLE = 0,
+    HEALTH_SYNC_COUNTING,
+    HEALTH_SYNC_READING,
+} health_sync_state_t;
 
-static sport_sync_state_t s_sync_state;
+static health_sync_state_t s_sync_state;
 static bool s_history_commit_ready;
 static uint32_t s_sync_pending;
 static uint32_t s_sync_read;
@@ -86,22 +86,22 @@ static uint32_t s_sync_sent;
 static bool s_sync_failed;
 static uint16_t s_page_pos;
 static uint8_t s_page_count;
-static uint8_t s_page[3u + WATCH_L2_SPORT_RECS_MAX * WATCH_L2_SPORT_REC_SIZE];
+static uint8_t s_page[3u + WATCH_L2_HEALTH_RECS_MAX * WATCH_L2_HEALTH_REC_SIZE];
 static bool s_today_pending;
 
-bool watch_l2_sport_sync_is_active(void)
+bool watch_l2_health_sync_is_active(void)
 {
-    return s_sync_state != SPORT_SYNC_IDLE;
+    return s_sync_state != HEALTH_SYNC_IDLE;
 }
 
-static bool sport_send(uint8_t key, const uint8_t *val, uint16_t val_len)
+static bool health_send(uint8_t key, const uint8_t *val, uint16_t val_len)
 {
     uint8_t buf[2u + 3u + 3u +
-                WATCH_L2_SPORT_RECS_MAX * WATCH_L2_SPORT_REC_SIZE];
+                WATCH_L2_HEALTH_RECS_MAX * WATCH_L2_HEALTH_REC_SIZE];
     uint16_t pos = 0;
 
-    buf[pos++] = WATCH_L2_CMD_SPORT;
-    buf[pos++] = WATCH_L2_SPORT_VER;
+    buf[pos++] = WATCH_L2_CMD_HEALTH;
+    buf[pos++] = WATCH_L2_HEALTH_VER;
     buf[pos++] = key;
     buf[pos++] = (uint8_t)(val_len >> 8);
     buf[pos++] = (uint8_t)(val_len & 0xFFu);
@@ -127,7 +127,7 @@ static void put_u32(uint8_t *out, uint32_t value)
     out[3] = (uint8_t)value;
 }
 
-static uint16_t sport_encode_record(uint8_t *out,
+static uint16_t health_encode_record(uint8_t *out,
                                     const l2_health_record_t *record)
 {
     uint16_t pos = 0;
@@ -155,7 +155,7 @@ static bool send_sync_end(uint8_t result, uint32_t actual_count)
     uint8_t value[5];
     value[0] = result;
     put_u32(&value[1], actual_count);
-    return sport_send(WATCH_L2_SPORT_KEY_SYNC_END, value, sizeof(value));
+    return health_send(WATCH_L2_HEALTH_KEY_SYNC_END, value, sizeof(value));
 }
 
 static bool health_req(uint8_t op)
@@ -163,15 +163,15 @@ static bool health_req(uint8_t op)
     return app_event_publish(EVT_HEALTH_DATA_REQ, &op, sizeof(op)) == 0;
 }
 
-static bool sport_flush_page(void)
+static bool health_flush_page(void)
 {
     if (s_page_count == 0u)
     {
         return true;
     }
-    s_page[0] = WATCH_L2_SPORT_REC_SIZE;
+    s_page[0] = WATCH_L2_HEALTH_REC_SIZE;
     put_u16(&s_page[1], s_page_count);
-    const bool ok = sport_send(WATCH_L2_SPORT_KEY_ACTIVITY, s_page, s_page_pos);
+    const bool ok = health_send(WATCH_L2_HEALTH_KEY_ACTIVITY, s_page, s_page_pos);
     if (!ok)
     {
         APP_LOGE("HEALTH page send failed sent=%u read=%u pending=%u",
@@ -185,7 +185,7 @@ static bool sport_flush_page(void)
     return true;
 }
 
-static void sport_sync_finish(uint8_t result, uint32_t actual)
+static void health_sync_finish(uint8_t result, uint32_t actual)
 {
     const bool end_sent = send_sync_end(result, actual);
     APP_LOGI("HEALTH sync finish result=%u sent=%u read=%u pending=%u end_sent=%d",
@@ -201,47 +201,47 @@ static void sport_sync_finish(uint8_t result, uint32_t actual)
     }
     HONEY_PROTOCOL_LOG("L2 HEALTH sync complete sent=%u pending=%u result=0x%02x",
               (unsigned)actual, (unsigned)s_sync_pending, (unsigned)result);
-    s_sync_state = SPORT_SYNC_IDLE;
+    s_sync_state = HEALTH_SYNC_IDLE;
 }
 
 /* Advance the history read by flushing a full page or requesting the next
  * record. The protocol send queue provides backpressure when it is full. */
-static void sport_sync_step(void)
+static void health_sync_step(void)
 {
-    if (s_sync_state != SPORT_SYNC_READING)
+    if (s_sync_state != HEALTH_SYNC_READING)
     {
         return;
     }
 
-    if (s_page_count >= WATCH_L2_SPORT_RECS_MAX)
+    if (s_page_count >= WATCH_L2_HEALTH_RECS_MAX)
     {
-        if (!sport_flush_page())
+        if (!health_flush_page())
         {
-            sport_sync_finish(0x03u, s_sync_sent);
+            health_sync_finish(0x03u, s_sync_sent);
             return;
         }
         if (s_sync_read >= s_sync_pending)
         {
-            sport_sync_finish(s_sync_failed ? 0x03u : 0x00u, s_sync_sent);
+            health_sync_finish(s_sync_failed ? 0x03u : 0x00u, s_sync_sent);
             return;
         }
         if (!health_req(EVT_HEALTH_OP_NEXT))
         {
             APP_LOGE("HEALTH next request failed read=%u pending=%u",
                      (unsigned)s_sync_read, (unsigned)s_sync_pending);
-            sport_sync_finish(0x03u, s_sync_sent);
+            health_sync_finish(0x03u, s_sync_sent);
         }
         return;
     }
 
     if (s_sync_read >= s_sync_pending)
     {
-        if (s_page_count > 0u && !sport_flush_page())
+        if (s_page_count > 0u && !health_flush_page())
         {
-            sport_sync_finish(0x03u, s_sync_sent);
+            health_sync_finish(0x03u, s_sync_sent);
             return;
         }
-        sport_sync_finish(s_sync_failed ? 0x03u : 0x00u, s_sync_sent);
+        health_sync_finish(s_sync_failed ? 0x03u : 0x00u, s_sync_sent);
         return;
     }
 
@@ -249,18 +249,18 @@ static void sport_sync_step(void)
     {
         APP_LOGE("HEALTH next request failed read=%u pending=%u",
                  (unsigned)s_sync_read, (unsigned)s_sync_pending);
-        sport_sync_finish(0x03u, s_sync_sent);
+        health_sync_finish(0x03u, s_sync_sent);
     }
 }
 
 static void send_history_sync(void)
 {
-    if (s_sync_state != SPORT_SYNC_IDLE)
+    if (s_sync_state != HEALTH_SYNC_IDLE)
     {
         HONEY_PROTOCOL_LOG("L2 HEALTH sync already active, discard request");
         return;
     }
-    s_sync_state = SPORT_SYNC_COUNTING;
+    s_sync_state = HEALTH_SYNC_COUNTING;
     s_history_commit_ready = false;
     s_sync_pending = 0u;
     s_sync_read = 0u;
@@ -271,7 +271,7 @@ static void send_history_sync(void)
     if (!health_req(EVT_HEALTH_OP_RESET) || !health_req(EVT_HEALTH_OP_COUNT))
     {
         HONEY_PROTOCOL_LOG("L2 HEALTH request publish failed");
-        s_sync_state = SPORT_SYNC_IDLE;
+        s_sync_state = HEALTH_SYNC_IDLE;
     }
 }
 
@@ -307,48 +307,48 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
     switch (op)
     {
     case EVT_HEALTH_OP_COUNT:
-        if (s_sync_state != SPORT_SYNC_COUNTING)
+        if (s_sync_state != HEALTH_SYNC_COUNTING)
         {
             return;
         }
         if (status != 0)
         {
             HONEY_PROTOCOL_LOG("L2 HEALTH pending count failed rc=%d", (int)status);
-            sport_sync_finish(0x03u, 0u);
+            health_sync_finish(0x03u, 0u);
             return;
         }
 
         s_sync_pending = count;
         {
             uint8_t start[3];
-            start[0] = WATCH_L2_SPORT_KEY_ACTIVITY_REQ;
+            start[0] = WATCH_L2_HEALTH_KEY_ACTIVITY_REQ;
             put_u16(&start[1], (uint16_t)((s_sync_pending > UINT16_MAX) ?
                                           UINT16_MAX : s_sync_pending));
-            if (!sport_send(WATCH_L2_SPORT_KEY_SYNC_START,
+            if (!health_send(WATCH_L2_HEALTH_KEY_SYNC_START,
                             s_sync_pending == 0u ? NULL : start,
                             s_sync_pending == 0u ? 0u : sizeof(start)))
             {
                 HONEY_PROTOCOL_LOG("L2 HEALTH sync-start send failed");
-                s_sync_state = SPORT_SYNC_IDLE;
+                s_sync_state = HEALTH_SYNC_IDLE;
                 return;
             }
         }
         if (s_sync_pending == 0u)
         {
-            sport_sync_finish(0x00u, 0u);
+            health_sync_finish(0x00u, 0u);
             return;
         }
-        s_sync_state = SPORT_SYNC_READING;
+        s_sync_state = HEALTH_SYNC_READING;
         if (!health_req(EVT_HEALTH_OP_NEXT))
         {
             APP_LOGE("HEALTH next request failed read=%u pending=%u",
                      (unsigned)s_sync_read, (unsigned)s_sync_pending);
-            sport_sync_finish(0x03u, s_sync_sent);
+            health_sync_finish(0x03u, s_sync_sent);
         }
         break;
 
     case EVT_HEALTH_OP_NEXT:
-        if (s_sync_state != SPORT_SYNC_READING)
+        if (s_sync_state != HEALTH_SYNC_READING)
         {
             return;
         }
@@ -361,18 +361,18 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
         else if (status == 0 || data_len != sizeof(l2_health_record_t))
         {
             /* Nothing unread left: stop at the snapshot count so the tail
-             * page and SYNC_END still go out through sport_sync_step(). */
+             * page and SYNC_END still go out through health_sync_step(). */
             s_sync_read = s_sync_pending;
         }
         else
         {
             l2_health_record_t record;
             memcpy(&record, &rsp[8], sizeof(record));
-            s_page_pos += sport_encode_record(&s_page[s_page_pos], &record);
+            s_page_pos += health_encode_record(&s_page[s_page_pos], &record);
             s_page_count++;
             s_sync_read++;
         }
-        sport_sync_step();
+        health_sync_step();
         break;
 
     case EVT_HEALTH_OP_TODAY:
@@ -396,7 +396,7 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
             put_u16(&value[16], 0u);
             value[18] = 0xFFu;
             put_u32(&value[19], UINT32_MAX);
-            if (!sport_send(WATCH_L2_SPORT_KEY_TODAY_DATA, value, sizeof(value)))
+            if (!health_send(WATCH_L2_HEALTH_KEY_TODAY_DATA, value, sizeof(value)))
             {
                 HONEY_PROTOCOL_LOG("L2 HEALTH today-data send failed");
             }
@@ -428,14 +428,14 @@ static void on_cmd_health(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
 
         switch (kv->key)
         {
-        case WATCH_L2_SPORT_KEY_REQUEST_ALL:
-        case WATCH_L2_SPORT_KEY_ACTIVITY_REQ:
+        case WATCH_L2_HEALTH_KEY_REQUEST_ALL:
+        case WATCH_L2_HEALTH_KEY_ACTIVITY_REQ:
             if (kv->val_len == 0u)
             {
                 send_history_sync();
             }
             break;
-        case WATCH_L2_SPORT_KEY_SYNC_ACK:
+        case WATCH_L2_HEALTH_KEY_SYNC_ACK:
             if (s_history_commit_ready)
             {
                 HONEY_PROTOCOL_LOG("L2 HEALTH phone acknowledged history sync");
@@ -443,7 +443,7 @@ static void on_cmd_health(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
                 s_history_commit_ready = false;
             }
             break;
-        case WATCH_L2_SPORT_KEY_TODAY_REQ:
+        case WATCH_L2_HEALTH_KEY_TODAY_REQ:
             if (kv->val_len == 0u) send_today_data();
             break;
         default:
@@ -459,15 +459,15 @@ static void on_ble_disconnected(app_event_id_t id, const void *payload,
     (void)payload;
     (void)len;
     (void)user;
-    s_sync_state = SPORT_SYNC_IDLE;
+    s_sync_state = HEALTH_SYNC_IDLE;
     s_history_commit_ready = false;
     s_today_pending = false;
     (void)health_req(EVT_HEALTH_OP_RESET);
 }
 
-void watch_l2_sport_register(void)
+void watch_l2_health_register(void)
 {
-    watch_l2_register(WATCH_L2_CMD_SPORT, on_cmd_health);
+    watch_l2_register(WATCH_L2_CMD_HEALTH, on_cmd_health);
     (void)app_event_subscribe(EVT_BLE_DISCONNECTED, on_ble_disconnected, NULL);
     if (app_event_subscribe(EVT_HEALTH_DATA_RSP, on_health_data_rsp, NULL) != 0)
     {

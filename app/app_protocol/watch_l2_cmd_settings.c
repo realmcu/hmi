@@ -1,6 +1,6 @@
 #include "watch_l2_cmd_settings.h"
 #include "watch_l2_cmd_factory.h"
-#include "watch_l2_cmd_sport.h"
+#include "watch_l2_cmd_health.h"
 #include "watch_l2.h"
 #include "honey_protocol.h"
 #include "honey_protocol_log.h"
@@ -392,7 +392,7 @@ static void on_user_bound(app_event_id_t id, const void *payload,
 
 static bool device_control_busy(void)
 {
-    if (watch_l2_sport_sync_is_active())
+    if (watch_l2_health_sync_is_active())
     {
         return true;
     }

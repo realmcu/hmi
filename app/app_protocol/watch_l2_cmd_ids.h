@@ -6,7 +6,7 @@
 #define WATCH_L2_CMD_SETTINGS     0x02u   /* device settings */
 #define WATCH_L2_CMD_BIND         0x03u   /* bind / login */
 #define WATCH_L2_CMD_NOTIFY       0x04u   /* notifications (call, message, etc.) */
-#define WATCH_L2_CMD_SPORT        0x05u   /* sport / health data */
+#define WATCH_L2_CMD_HEALTH        0x05u   /* health & sport data */
 #define WATCH_L2_CMD_FACTORY      0x06u   /* factory test */
 #define WATCH_L2_CMD_CONTROL      0x07u   /* device control */
 #define WATCH_L2_CMD_DUMP_STACK   0x08u   /* dump stack (not yet implemented) */
