@@ -30,6 +30,10 @@
 #include <string.h>
 #include <os_sync.h>
 
+#include "posix.h"
+#include "posix_port.h"
+#include "ioctls/posix_ioctl_rtc.h"
+
 APP_LOG_MODULE_REGISTER(health_db);
 
 _Static_assert(sizeof(fdb_time_t) >= sizeof(int64_t),
@@ -43,6 +47,7 @@ typedef struct
     app_health_domain_t domain;
     const char *name;
     const char *synced_key;
+    const char *last_sync_key;
     fdb_tsdb_t (*get_tsdb)(void);
     size_t record_size;
 } health_domain_desc_t;
@@ -53,6 +58,7 @@ static const health_domain_desc_t s_domain_desc[] =
         APP_HEALTH_DOMAIN_PEDO,
         "pedo",
         "health.pedo.synced",
+        "health.pedo.last_sync",
         flashdb_registry_get_pedo_tsdb,
         sizeof(health_pedo_record_t),
     },
@@ -60,6 +66,7 @@ static const health_domain_desc_t s_domain_desc[] =
         APP_HEALTH_DOMAIN_SLEEP,
         "sleep",
         "health.sleep.synced",
+        "health.sleep.last_sync",
         flashdb_registry_get_sleep_tsdb,
         sizeof(health_sleep_record_t),
     },
@@ -67,6 +74,7 @@ static const health_domain_desc_t s_domain_desc[] =
         APP_HEALTH_DOMAIN_HR,
         "hr",
         "health.hr.synced",
+        "health.hr.last_sync",
         flashdb_registry_get_hr_tsdb,
         sizeof(health_hr_record_t),
     },
@@ -74,6 +82,7 @@ static const health_domain_desc_t s_domain_desc[] =
         APP_HEALTH_DOMAIN_SPO2,
         "spo2",
         "health.spo2.synced",
+        "health.spo2.last_sync",
         flashdb_registry_get_spo2_tsdb,
         sizeof(health_spo2_record_t),
     },
@@ -95,6 +104,30 @@ static inline int domain_index(app_health_domain_t domain)
 
 static void *s_health_db_lock;
 
+/* Pending counts are iterated from the TSDB; cache them until an append or
+ * commit changes the domain so the UI overview can poll cheaply. */
+static uint32_t s_pending_cache[HEALTH_DOMAIN_COUNT];
+static bool     s_pending_cache_valid[HEALTH_DOMAIN_COUNT];
+
+static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
+
+static uint32_t health_db_rtc_now(void)
+{
+    if (s_rtc_fd == POSIX_FD_NULL)
+    {
+        (void)posix_port_init_all();
+        s_rtc_fd = posix_open("/dev/rtc0");
+    }
+
+    uint32_t sec = 0u;
+    if (s_rtc_fd == POSIX_FD_NULL ||
+        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
+    {
+        return 0u;
+    }
+    return sec;
+}
+
 static void db_lock(void)
 {
     (void)os_mutex_take(s_health_db_lock, 0xFFFFFFFFu);
@@ -103,6 +136,17 @@ static void db_lock(void)
 static void db_unlock(void)
 {
     (void)os_mutex_give(s_health_db_lock);
+}
+
+static void health_db_pending_invalidate(int idx)
+{
+    if (idx < 0 || (size_t)idx >= HEALTH_DOMAIN_COUNT)
+    {
+        return;
+    }
+    db_lock();
+    s_pending_cache_valid[idx] = false;
+    db_unlock();
 }
 
 int health_db_init(void)
@@ -179,6 +223,7 @@ static int health_db_append_record(app_health_domain_t domain, const void *rec)
         APP_LOGE("fdb_tsl_append(%s) err=%d", desc->name, (int)e);
         return -EIO;
     }
+    health_db_pending_invalidate(idx);
     return 0;
 }
 
@@ -371,7 +416,10 @@ static bool prefetch_fill_cb(const uint8_t *rec, size_t len, void *user)
     {
         return true;
     }
-    memcpy(fill->buf + fill->n * fill->record_size, rec, len);
+    /* s_prefetch_buf is a fixed-stride [HISTORY_PREFETCH][18] table; index
+     * rows by the table stride, not by the domain's (possibly smaller)
+     * record size, or the reader sees stale bytes from a previous domain. */
+    memcpy(fill->buf + fill->n * HEALTH_HISTORY_MAX_RECORD_SIZE, rec, len);
     fill->n++;
     return fill->n >= HISTORY_PREFETCH;
 }
@@ -473,14 +521,21 @@ int app_health_history_commit_domain(app_health_domain_t domain)
     {
         return 0;
     }
-    cursor->synced_ts = cursor->pending_ts;
-    cursor->has_pending = false;
-    if (health_db_save_synced_ts(s_domain_desc[idx].synced_key,
-                                 cursor->synced_ts) != 0)
+    const uint32_t new_ts = cursor->pending_ts;
+    if (health_db_save_synced_ts(s_domain_desc[idx].synced_key, new_ts) != 0)
     {
-        APP_LOGW("%s synced watermark save failed (will re-send on reboot)",
+        APP_LOGE("%s synced watermark save failed; commit not applied",
                  s_domain_desc[idx].name);
         return -EIO;
+    }
+    cursor->synced_ts = new_ts;
+    cursor->has_pending = false;
+    health_db_pending_invalidate(idx);
+
+    const uint32_t now = health_db_rtc_now();
+    if (now != 0u)
+    {
+        (void)health_db_save_synced_ts(s_domain_desc[idx].last_sync_key, now);
     }
     return 0;
 }
@@ -554,10 +609,19 @@ int health_db_clear_all(void)
                      s_domain_desc[i].synced_key, (int)kv_rc);
             rc = -EIO;
         }
+        kv_rc = fdb_kv_del(kvdb, s_domain_desc[i].last_sync_key);
+        if (kv_rc != FDB_NO_ERR && kv_rc != FDB_KV_NAME_ERR)
+        {
+            APP_LOGE("factory reset: delete %s err=%d",
+                     s_domain_desc[i].last_sync_key, (int)kv_rc);
+            rc = -EIO;
+        }
     }
     db_unlock();
 
     memset(s_cursors, 0, sizeof(s_cursors));
+    memset(s_pending_cache, 0, sizeof(s_pending_cache));
+    memset(s_pending_cache_valid, 0, sizeof(s_pending_cache_valid));
     s_prefetch_domain = -1;
     return rc;
 }
@@ -595,6 +659,16 @@ int app_health_history_pending_count_domain(app_health_domain_t domain,
         return -EIO;
     }
 
+    db_lock();
+    const bool cached = s_pending_cache_valid[idx];
+    const uint32_t cached_count = s_pending_cache[idx];
+    db_unlock();
+    if (cached)
+    {
+        *out_count = cached_count;
+        return 0;
+    }
+
     uint32_t synced_ts = 0u;
     int rc = health_db_load_synced_ts(s_domain_desc[idx].synced_key,
                                       &synced_ts);
@@ -609,7 +683,112 @@ int app_health_history_pending_count_domain(app_health_domain_t domain,
         const uint32_t from = (synced_ts == 0u) ? 0u : synced_ts + 1u;
         (void)health_db_iter_domain(idx, from, 0u, pending_count_cb, &ctx);
     }
+
+    db_lock();
+    s_pending_cache[idx] = ctx.count;
+    s_pending_cache_valid[idx] = true;
+    db_unlock();
     *out_count = ctx.count;
+    return 0;
+}
+
+size_t app_health_history_record_size(app_health_domain_t domain)
+{
+    const int idx = domain_index(domain);
+    return (idx < 0) ? 0u : s_domain_desc[idx].record_size;
+}
+
+typedef struct
+{
+    uint32_t ts;
+} first_ts_ctx_t;
+
+static bool first_ts_cb(const uint8_t *rec, size_t len, void *user)
+{
+    if (len < sizeof(uint32_t))
+    {
+        return true;
+    }
+    memcpy(&((first_ts_ctx_t *)user)->ts, rec, sizeof(uint32_t));
+    return true; /* stop after the first matching record */
+}
+
+static bool sleep_flags_cb(const uint8_t *rec, size_t len, void *user)
+{
+    if (len >= 6u)
+    {
+        *(uint8_t *)user = rec[5]; /* health_sleep_record_t.flags */
+    }
+    return false;
+}
+
+int app_health_history_get_domain_overview(app_health_domain_t domain,
+                                           health_domain_overview_t *out)
+{
+    if (out == NULL)
+    {
+        return -EINVAL;
+    }
+    memset(out, 0, sizeof(*out));
+
+    const int idx = domain_index(domain);
+    if (idx < 0)
+    {
+        return -EINVAL;
+    }
+    if (health_db_init() != 0)
+    {
+        return -EIO;
+    }
+    const health_domain_desc_t *desc = &s_domain_desc[idx];
+    fdb_tsdb_t tsdb = desc->get_tsdb();
+    if (tsdb == NULL)
+    {
+        return -EIO;
+    }
+
+    int rc = health_db_load_synced_ts(desc->synced_key, &out->confirmed_ts);
+    if (rc != 0)
+    {
+        return rc;
+    }
+    (void)health_db_load_synced_ts(desc->last_sync_key, &out->last_success_ts);
+
+    fdb_time_t last = 0;
+    db_lock();
+    fdb_tsdb_control(tsdb, FDB_TSDB_CTRL_GET_LAST_TIME, &last);
+    db_unlock();
+    if (last > 0 && last <= (fdb_time_t)UINT32_MAX)
+    {
+        out->retained_last_ts = (uint32_t)last;
+    }
+    if (out->retained_last_ts != 0u)
+    {
+        first_ts_ctx_t first = { .ts = 0u };
+        (void)health_db_iter_domain(idx, 0u, 0u, first_ts_cb, &first);
+        out->retained_first_ts = first.ts;
+    }
+
+    if (app_health_history_pending_count_domain(domain,
+                                                &out->pending_count) == 0 &&
+        out->pending_count > 0u && out->confirmed_ts != UINT32_MAX)
+    {
+        first_ts_ctx_t first = { .ts = 0u };
+        const uint32_t from = (out->confirmed_ts == 0u)
+                                  ? 0u
+                                  : out->confirmed_ts + 1u;
+        (void)health_db_iter_domain(idx, from, 0u, first_ts_cb, &first);
+        out->first_pending_ts = first.ts;
+    }
+
+    if (domain == APP_HEALTH_DOMAIN_SLEEP && out->retained_last_ts != 0u)
+    {
+        uint8_t flags = 0u;
+        (void)health_db_iter_domain(idx, out->retained_last_ts, 0u,
+                                    sleep_flags_cb, &flags);
+        out->whole_night_complete =
+            (flags & HEALTH_SLEEP_FLAG_WHOLE_NIGHT_COMPLETE) != 0u;
+    }
     return 0;
 }
 

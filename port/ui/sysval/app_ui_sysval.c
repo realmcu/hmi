@@ -375,6 +375,16 @@ static void on_ble_disconnected(app_event_id_t id, const void *payload,
     set_connected(false);
 }
 
+static void on_health_sync_status(app_event_id_t id, const void *payload,
+                                  size_t len, void *user)
+{
+    (void)id;
+    (void)payload;
+    (void)len;
+    (void)user;
+    app_ui_sysval_publish_health_sync();
+}
+
 bool app_ui_sysval_get_battery(uint8_t *percent)
 {
 #if SYSVAL_HAVE_POWER
@@ -431,6 +441,7 @@ void app_ui_sysval_publish_all(void)
     }
     publish_health_today();
     publish_health_state();
+    app_ui_sysval_publish_health_sync();
     publish_setting_state();
     publish_media_state();
 #if SYSVAL_HAVE_MEDIA
@@ -448,6 +459,7 @@ static int app_ui_sysval_init(void)
         app_event_subscribe(EVT_POWER_CHARGING, on_power_charging, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_STEPS_UPDATED, on_health_updated, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_HR_UPDATED, on_health_hr_updated, NULL) != 0 ||
+        app_event_subscribe(EVT_HEALTH_SYNC_STATUS, on_health_sync_status, NULL) != 0 ||
         app_event_subscribe(EVT_SETTING_CHANGED, on_setting_changed, NULL) != 0 ||
         app_event_subscribe(EVT_BIND_CONFIRM_REQUEST, on_bind_confirm_request, NULL) != 0 ||
         app_event_subscribe(EVT_BIND_CONFIRM_CLEARED, on_bind_confirm_cleared, NULL) != 0 ||

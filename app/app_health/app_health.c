@@ -423,7 +423,10 @@ static void on_health_data_req(app_event_id_t id, const void *payload,
         return;
     }
 
-    const uint8_t op = *(const uint8_t *)payload;
+    const uint8_t *req = (const uint8_t *)payload;
+    const uint8_t op = req[0];
+    const app_health_domain_t domain =
+        (len >= 2u) ? (app_health_domain_t)req[1] : APP_HEALTH_DOMAIN_PEDO;
     uint8_t rsp[HEALTH_RSP_LEN] = {0};
     int16_t status = 0;
     uint32_t count = 0u;
@@ -434,25 +437,39 @@ static void on_health_data_req(app_event_id_t id, const void *payload,
     switch (op)
     {
     case APP_HEALTH_OP_RESET:
-        app_health_history_reset_uncommitted();
+        app_health_history_reset_uncommitted_domain(APP_HEALTH_DOMAIN_PEDO);
+        app_health_history_reset_uncommitted_domain(APP_HEALTH_DOMAIN_SLEEP);
+        app_health_history_reset_uncommitted_domain(APP_HEALTH_DOMAIN_HR);
+        app_health_history_reset_uncommitted_domain(APP_HEALTH_DOMAIN_SPO2);
         break;
     case APP_HEALTH_OP_COUNT:
-        status = (int16_t)app_health_history_pending_count(&count);
+        status = (int16_t)app_health_history_pending_count_domain(domain,
+                                                                 &count);
         break;
     case APP_HEALTH_OP_NEXT:
         {
-            health_pedo_record_t record;
-            const int rc = app_health_history_read(&record);
+            uint8_t record[18];
+            const int rc = app_health_history_read_domain(domain, record,
+                                                         sizeof(record));
             status = (int16_t)rc;
             if (rc > 0)
             {
-                memcpy(&rsp[8], &record, sizeof(record));
-                data_len = (uint8_t)sizeof(record);
+                const size_t record_size =
+                    app_health_history_record_size(domain);
+                if (record_size == 0u || record_size > sizeof(record))
+                {
+                    status = -EINVAL;
+                }
+                else
+                {
+                    memcpy(&rsp[8], record, record_size);
+                    data_len = (uint8_t)record_size;
+                }
             }
         }
         break;
     case APP_HEALTH_OP_COMMIT:
-        status = (int16_t)app_health_history_commit();
+        status = (int16_t)app_health_history_commit_domain(domain);
         break;
     case APP_HEALTH_OP_TODAY:
         {

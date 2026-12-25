@@ -129,7 +129,8 @@ responses it needs for L2 replies.
 | app_protocol | `EVT_RECORD_START_REQ` (`0x0C00`) | none | Phone requests recording |
 | app_protocol | `EVT_RECORD_STOP_REQ` (`0x0C01`) | `uint8_t` (`APP_RECORD_STOP_CANCELLED_BY_PHONE`) | Phone cancels recording |
 | app_protocol | `EVT_GOD_SYSTEM_CONFIG_UPDATE_END` (`0x0D00`) | `[const uint8_t *buf][uint32_t size]` | God-mode config image fully received and CRC-checked; `app_god` owns `buf` until DONE |
-| app_protocol | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `uint8_t` op (`APP_HEALTH_OP_*`) | Sport sync / factory code needs one health record or today's rollup |
+| app_protocol | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `uint8_t[2]`: `[0]` op (`APP_HEALTH_OP_*`), `[1]` `app_health_domain_t` (COUNT/NEXT/COMMIT; omitted means PEDO) | Health sync / factory code needs one multi-domain history record or today's rollup |
+| app_protocol | `EVT_HEALTH_SYNC_STATUS` (`0x1102`) | `uint8_t` `watch_l2_health_sync_state_t` | Sync session state changed (count / transfer / wait-ACK / commit / idle) |
 
 ### Subscribe
 
@@ -145,6 +146,7 @@ responses it needs for L2 replies.
 | app_protocol | `EVT_VOICE_PROMPT_RSP` (`0x0B05`) | `on_voice_prompt_response` | Answer the factory voice-prompt query |
 | app_protocol | `EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE` (`0x0D01`) | `on_god_done` | Free the session buffer and report the result to the phone |
 | app_protocol | `EVT_HEALTH_DATA_RSP` (`0x1101`) | `on_health_data_rsp` | Build the sport-sync pages |
+| app_protocol | `EVT_HEALTH_SYNC_TIMEOUT` (`0x1103`) | `on_sync_timeout_event` | Abandon a 0x42 wait-ACK session after the protocol timeout |
 | app_protocol | `EVT_TIME_TICK_1MIN` (`0x0304`) | `on_time_tick_1min` (sport) | Push the 0x61 today aggregate while connected |
 | app_protocol | `EVT_IMU_SAMPLE` (`0x1200`) | `on_imu_sample` | Fill the 0x17 20-sample window / stream batch |
 
@@ -174,7 +176,7 @@ after both `EVT_TIME_SYNCED` and `EVT_USER_BOUND` have been seen.
 | app_health | `EVT_TIME_TICK_1MIN` (`0x0304`) | `on_evt_time_tick_1min` | Close the minute activity window and update today's active minutes |
 | app_health | `EVT_TIME_DAY_CHANGED` (`0x0303`) | `on_evt_time_day_changed` | Zero the day's cumulative total |
 | app_health | `EVT_HEALTH_MEASURE_REQ` (`0x0B01`) | `on_evt_health_measure_req` | Start/stop the heart-rate service |
-| app_health | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `on_health_data_req` | Serve history records / today's rollup over the bus |
+| app_health | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `on_health_data_req` | Serve multi-domain history records / today's rollup over the bus |
 
 ## app_media
 

@@ -4,14 +4,17 @@
  * Wire authority: HoneyProtocol docs/protocol/0x05-data.rst.
  *
  * Implemented here:
- *   - 0x00/0x01 history request -> 0x40 snapshot counts, 0x21 activity pages,
- *     0x41 completion, 0x42 phone acknowledgement.
+ *   - 0x00/0x01/0x02/0x03/0x05 history request -> 0x40 snapshot counts,
+ *     data pages 0x21 activity / 0x22 sleep / 0x23 heart rate / 0x25 SpO2,
+ *     0x41 completion, 0x42 phone acknowledgement and per-domain commit.
+ *   - Multi-domain sync session state (count / transfer / wait-ACK / commit)
+ *     exposed through watch_l2_health_get_sync_overview().
  *   - 0x60 today request -> 0x61 23-byte aggregate; 0x61 is also pushed
  *     every wall-clock minute while connected (default policy).
  *
- * Sleep and other health types are not stored by this firmware yet, so they do
- * not appear in the 0x40 snapshot. The response format is the golden protocol,
- * not the deprecated single-type dialect.
+ * Unsupported history domains (blood pressure, HRV, stress, temperature,
+ * glucose, sport summary) are not stored by this firmware and return an
+ * empty 0x40 followed by 0x41 result 0x00 count 0.
  */
 
 #include "watch_l2_cmd_health.h"
@@ -21,6 +24,8 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_health.h"
+#include "app_health_types.h"
 #include "app_log.h"
 #include "posix.h"
 #include "posix_port.h"
@@ -31,27 +36,53 @@
 #include <string.h>
 #include <time.h>
 #include <os_sched.h>
+#include <os_timer.h>
 
-/* 18-byte pedometer record carried in EVT_HEALTH_DATA_RSP bytes [8:25].
- * This is the L2 wire layout; it intentionally mirrors the health store
- * layout instead of including the health module's types. */
+#define HEALTH_SYNC_DOMAIN_COUNT  WATCH_L2_HEALTH_DOMAIN_COUNT
+#define HEALTH_SYNC_REC_MAX_SIZE  18u
+#define HEALTH_SYNC_PAGE_MAX      \
+    (3u + WATCH_L2_HEALTH_RECS_MAX * HEALTH_SYNC_REC_MAX_SIZE)
+#define HEALTH_SYNC_ACK_TIMEOUT_MS 10000u
+#define HEALTH_SYNC_ACK_TIMER_ID   0x04u
+#define HEALTH_SYNC_NONE_DOMAIN    0xFFu
+
+#define L2_HEALTH_FLAG_HAS_HR      (1u << 0)
+
 typedef struct
 {
-    uint32_t ts;
-    uint16_t steps;
-    uint16_t distance_m;
-    uint16_t calories_dkcal;
-    uint8_t  hr_avg;
-    uint8_t  bucket_min;
-    uint8_t  mode;
-    uint8_t  flags;
-    uint32_t reserved;
-} __attribute__((packed)) l2_health_record_t;
+    uint8_t req_key;                /* 0x05 request key */
+    uint8_t data_key;               /* 0x05 data key */
+    app_health_domain_t domain;
+    uint8_t record_size;
+} health_domain_desc_t;
 
-_Static_assert(sizeof(l2_health_record_t) == 18u,
-               "L2 health record must stay 18 bytes");
-
-#define L2_HEALTH_FLAG_HAS_HR (1u << 0)
+static const health_domain_desc_t s_domain_desc[HEALTH_SYNC_DOMAIN_COUNT] =
+{
+    {
+        WATCH_L2_HEALTH_KEY_ACTIVITY_REQ,
+        WATCH_L2_HEALTH_KEY_ACTIVITY,
+        APP_HEALTH_DOMAIN_PEDO,
+        sizeof(health_pedo_record_t),
+    },
+    {
+        WATCH_L2_HEALTH_KEY_SLEEP_REQ,
+        WATCH_L2_HEALTH_KEY_SLEEP,
+        APP_HEALTH_DOMAIN_SLEEP,
+        sizeof(health_sleep_record_t),
+    },
+    {
+        WATCH_L2_HEALTH_KEY_HR_REQ,
+        WATCH_L2_HEALTH_KEY_HR,
+        APP_HEALTH_DOMAIN_HR,
+        sizeof(health_hr_record_t),
+    },
+    {
+        WATCH_L2_HEALTH_KEY_SPO2_REQ,
+        WATCH_L2_HEALTH_KEY_SPO2,
+        APP_HEALTH_DOMAIN_SPO2,
+        sizeof(health_spo2_record_t),
+    },
+};
 
 static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
 
@@ -73,23 +104,32 @@ static uint32_t rtc_now(void)
     return sec;
 }
 
-typedef enum
-{
-    HEALTH_SYNC_IDLE = 0,
-    HEALTH_SYNC_COUNTING,
-    HEALTH_SYNC_READING,
-} health_sync_state_t;
-
-static health_sync_state_t s_sync_state;
-static bool s_history_commit_ready;
-static uint32_t s_sync_pending;
-static uint32_t s_sync_read;
-static uint32_t s_sync_sent;
-static bool s_sync_failed;
+/* Multi-domain sync session state. */
+static watch_l2_health_sync_state_t  s_sync_state;
+static watch_l2_health_sync_reason_t s_sync_reason;
+static bool     s_sync_retryable;
+static uint8_t  s_sync_mask;
+static uint32_t s_domain_pending[HEALTH_SYNC_DOMAIN_COUNT];
+static uint32_t s_domain_read[HEALTH_SYNC_DOMAIN_COUNT];
+static uint32_t s_domain_sent[HEALTH_SYNC_DOMAIN_COUNT];
+static uint32_t s_domain_transfer_first[HEALTH_SYNC_DOMAIN_COUNT];
+static uint32_t s_domain_transfer_last[HEALTH_SYNC_DOMAIN_COUNT];
+static uint32_t s_sync_pending_total;
+static uint32_t s_sync_sent_total;
+static uint8_t  s_count_index;
+static uint8_t  s_read_index;
+static uint8_t  s_commit_index;
+static uint8_t  s_page_domain;
 static uint16_t s_page_pos;
-static uint8_t s_page_count;
-static uint8_t s_page[3u + WATCH_L2_HEALTH_RECS_MAX * WATCH_L2_HEALTH_REC_SIZE];
-static bool s_ble_connected;
+static uint8_t  s_page_count;
+static uint8_t  s_page[HEALTH_SYNC_PAGE_MAX];
+static bool     s_sync_failed;
+static bool     s_commit_ready;
+static bool     s_commit_failed;
+static uint32_t s_wait_ack_ms;
+static uint8_t  s_ack_generation;
+static void    *s_ack_timer;
+static bool     s_ble_connected;
 
 /* Requests waiting for EVT_HEALTH_DATA_RSP, in publish order. The response
  * carries no request tag, so a small FIFO keeps a timer push and a phone
@@ -101,14 +141,18 @@ static uint8_t  s_today_pending_count;
 
 bool watch_l2_health_sync_is_active(void)
 {
-    return s_sync_state != HEALTH_SYNC_IDLE;
+    return s_sync_state != WATCH_L2_HEALTH_SYNC_IDLE;
 }
 
 static bool health_send(uint8_t key, const uint8_t *val, uint16_t val_len)
 {
-    uint8_t buf[2u + 3u + 3u +
-                WATCH_L2_HEALTH_RECS_MAX * WATCH_L2_HEALTH_REC_SIZE];
+    uint8_t buf[2u + 3u + HEALTH_SYNC_PAGE_MAX];
     uint16_t pos = 0;
+
+    if ((uint32_t)val_len > HEALTH_SYNC_PAGE_MAX)
+    {
+        return false;
+    }
 
     buf[pos++] = WATCH_L2_CMD_HEALTH;
     buf[pos++] = WATCH_L2_HEALTH_VER;
@@ -137,29 +181,6 @@ static void put_u32(uint8_t *out, uint32_t value)
     out[3] = (uint8_t)value;
 }
 
-static uint16_t health_encode_record(uint8_t *out,
-                                    const l2_health_record_t *record)
-{
-    uint16_t pos = 0;
-    put_u32(&out[pos], record->ts);
-    pos += 4u;
-    put_u16(&out[pos], record->steps);
-    pos += 2u;
-    put_u16(&out[pos], record->distance_m);
-    pos += 2u;
-    put_u16(&out[pos], record->calories_dkcal);
-    pos += 2u;
-    out[pos++] = (record->flags & L2_HEALTH_FLAG_HAS_HR)
-                     ? record->hr_avg
-                     : 0u;
-    out[pos++] = record->bucket_min;
-    out[pos++] = record->mode;
-    out[pos++] = record->flags;
-    put_u32(&out[pos], record->reserved);
-    pos += 4u;
-    return pos;
-}
-
 static bool send_sync_end(uint8_t result, uint32_t actual_count)
 {
     uint8_t value[5];
@@ -168,9 +189,133 @@ static bool send_sync_end(uint8_t result, uint32_t actual_count)
     return health_send(WATCH_L2_HEALTH_KEY_SYNC_END, value, sizeof(value));
 }
 
-static bool health_req(uint8_t op)
+static bool health_req(uint8_t op, app_health_domain_t domain)
 {
-    return app_event_publish(EVT_HEALTH_DATA_REQ, &op, sizeof(op)) == 0;
+    const uint8_t req[2] = { op, (uint8_t)domain };
+    return app_event_publish(EVT_HEALTH_DATA_REQ, req, sizeof(req)) == 0;
+}
+
+static void publish_sync_status(void)
+{
+    const uint8_t state = (uint8_t)s_sync_state;
+    (void)app_event_publish(EVT_HEALTH_SYNC_STATUS, &state, sizeof(state));
+}
+
+static void sync_reset_uncommitted(void)
+{
+    (void)health_req(EVT_HEALTH_OP_RESET, APP_HEALTH_DOMAIN_PEDO);
+}
+
+static void on_ack_timer_cb(void *timer)
+{
+    (void)timer;
+    const uint8_t generation = s_ack_generation;
+    (void)app_event_publish_isr(EVT_HEALTH_SYNC_TIMEOUT,
+                                &generation, sizeof(generation));
+}
+
+static bool ack_timer_start(void)
+{
+    bool ok;
+    if (s_ack_timer == NULL)
+    {
+        ok = os_timer_create(&s_ack_timer, "hlthAck",
+                             HEALTH_SYNC_ACK_TIMER_ID,
+                             HEALTH_SYNC_ACK_TIMEOUT_MS, false,
+                             on_ack_timer_cb);
+        if (ok)
+        {
+            ok = os_timer_start(&s_ack_timer);
+        }
+    }
+    else
+    {
+        ok = os_timer_restart(&s_ack_timer, HEALTH_SYNC_ACK_TIMEOUT_MS);
+    }
+    return ok;
+}
+
+static void ack_timer_stop(void)
+{
+    if (s_ack_timer != NULL)
+    {
+        (void)os_timer_stop(&s_ack_timer);
+    }
+}
+
+static void sync_set_idle(watch_l2_health_sync_reason_t reason, bool retryable,
+                          bool reset_uncommitted)
+{
+    ack_timer_stop();
+    if (reset_uncommitted)
+    {
+        sync_reset_uncommitted();
+    }
+    s_sync_state = WATCH_L2_HEALTH_SYNC_IDLE;
+    s_commit_ready = false;
+    s_sync_reason = reason;
+    s_sync_retryable = retryable;
+    publish_sync_status();
+}
+
+static void sync_finish_with_error(watch_l2_health_sync_reason_t reason)
+{
+    (void)send_sync_end(0x03u, s_sync_sent_total);
+    HONEY_PROTOCOL_LOG("L2 HEALTH sync failed reason=%u sent=%u total=%u",
+                       (unsigned)reason, (unsigned)s_sync_sent_total,
+                       (unsigned)s_sync_pending_total);
+    sync_set_idle(reason, true, true);
+}
+
+static void sync_wait_ack_success(void)
+{
+    if (!send_sync_end(0x00u, s_sync_sent_total))
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH sync-end send failed");
+        sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_SEND_FAILED, true, true);
+        return;
+    }
+
+    s_commit_ready = true;
+    s_wait_ack_ms = (uint32_t)os_sys_time_get();
+    s_ack_generation++;
+    if (s_ack_generation == 0u)
+    {
+        s_ack_generation = 1u;
+    }
+    s_sync_state = WATCH_L2_HEALTH_SYNC_WAIT_ACK;
+    if (!ack_timer_start())
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH ack timer start failed");
+    }
+    HONEY_PROTOCOL_LOG("L2 HEALTH sync 0x41 sent total=%u, waiting 0x42",
+                       (unsigned)s_sync_sent_total);
+    publish_sync_status();
+}
+
+static int next_selected_domain(int from)
+{
+    for (int i = from; i < HEALTH_SYNC_DOMAIN_COUNT; i++)
+    {
+        if ((s_sync_mask & (1u << i)) != 0u)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int next_unread_domain(int from)
+{
+    for (int i = from; i < HEALTH_SYNC_DOMAIN_COUNT; i++)
+    {
+        if ((s_sync_mask & (1u << i)) != 0u &&
+            s_domain_read[i] < s_domain_pending[i])
+        {
+            return i;
+        }
+    }
+    return -1;
 }
 
 static bool health_flush_page(void)
@@ -179,110 +324,311 @@ static bool health_flush_page(void)
     {
         return true;
     }
-    s_page[0] = WATCH_L2_HEALTH_REC_SIZE;
-    put_u16(&s_page[1], s_page_count);
-    const bool ok = health_send(WATCH_L2_HEALTH_KEY_ACTIVITY, s_page, s_page_pos);
-    if (!ok)
+    if (s_page_domain >= HEALTH_SYNC_DOMAIN_COUNT)
     {
-        APP_LOGE("HEALTH page send failed sent=%u read=%u pending=%u",
-                 (unsigned)s_sync_sent, (unsigned)s_sync_read,
-                 (unsigned)s_sync_pending);
         return false;
     }
-    s_sync_sent += s_page_count;
+
+    const health_domain_desc_t *desc = &s_domain_desc[s_page_domain];
+    s_page[0] = desc->record_size;
+    put_u16(&s_page[1], s_page_count);
+    const bool ok = health_send(desc->data_key, s_page, s_page_pos);
+    if (!ok)
+    {
+        APP_LOGE("HEALTH page send failed domain=%u sent=%u total=%u",
+                 (unsigned)desc->data_key, (unsigned)s_sync_sent_total,
+                 (unsigned)s_sync_pending_total);
+        return false;
+    }
+    s_domain_sent[s_page_domain] += s_page_count;
+    s_sync_sent_total += s_page_count;
     s_page_pos = 3u;
     s_page_count = 0u;
+    s_page_domain = HEALTH_SYNC_NONE_DOMAIN;
     return true;
 }
 
-static void health_sync_finish(uint8_t result, uint32_t actual)
+static uint16_t health_encode_record(uint8_t domain_idx, uint8_t *out,
+                                     const uint8_t *raw)
 {
-    const bool end_sent = send_sync_end(result, actual);
-    APP_LOGI("HEALTH sync finish result=%u sent=%u read=%u pending=%u end_sent=%d",
-             (unsigned)result, (unsigned)actual, (unsigned)s_sync_read,
-             (unsigned)s_sync_pending, (int)end_sent);
-    if (result == 0x00u && end_sent)
+    switch (domain_idx)
     {
-        s_history_commit_ready = true;
+    case WATCH_L2_HEALTH_DOMAIN_ACTIVITY:
+        {
+            health_pedo_record_t record;
+            memcpy(&record, raw, sizeof(record));
+            uint16_t pos = 0;
+            put_u32(&out[pos], record.ts);
+            pos += 4u;
+            put_u16(&out[pos], record.steps);
+            pos += 2u;
+            put_u16(&out[pos], record.distance_m);
+            pos += 2u;
+            put_u16(&out[pos], record.calories_dkcal);
+            pos += 2u;
+            out[pos++] = (record.flags & L2_HEALTH_FLAG_HAS_HR)
+                             ? record.hr_avg
+                             : 0u;
+            out[pos++] = record.bucket_min;
+            out[pos++] = record.mode;
+            out[pos++] = record.flags;
+            put_u32(&out[pos], record.reserved);
+            pos += 4u;
+            return pos;
+        }
+    case WATCH_L2_HEALTH_DOMAIN_SLEEP:
+        {
+            health_sleep_record_t record;
+            memcpy(&record, raw, sizeof(record));
+            put_u32(&out[0], record.ts);
+            out[4] = record.state;
+            out[5] = record.flags;
+            out[6] = 0u;
+            out[7] = 0u;
+            return 8u;
+        }
+    case WATCH_L2_HEALTH_DOMAIN_HR:
+        {
+            health_hr_record_t record;
+            memcpy(&record, raw, sizeof(record));
+            put_u32(&out[0], record.ts);
+            out[4] = record.bpm;
+            return 5u;
+        }
+    case WATCH_L2_HEALTH_DOMAIN_SPO2:
+        {
+            health_spo2_record_t record;
+            memcpy(&record, raw, sizeof(record));
+            put_u32(&out[0], record.ts);
+            out[4] = record.current_pct;
+            out[5] = record.max_pct;
+            out[6] = record.min_pct;
+            return 7u;
+        }
+    default:
+        return 0u;
     }
-    else
-    {
-        (void)health_req(EVT_HEALTH_OP_RESET);
-    }
-    HONEY_PROTOCOL_LOG("L2 HEALTH sync complete sent=%u pending=%u result=0x%02x",
-              (unsigned)actual, (unsigned)s_sync_pending, (unsigned)result);
-    s_sync_state = HEALTH_SYNC_IDLE;
 }
 
-/* Advance the history read by flushing a full page or requesting the next
- * record. The protocol send queue provides backpressure when it is full. */
-static void health_sync_step(void)
+static void sync_read_advance(void)
 {
-    if (s_sync_state != HEALTH_SYNC_READING)
+    if (s_sync_state != WATCH_L2_HEALTH_SYNC_TRANSFERRING)
     {
         return;
     }
 
-    if (s_page_count >= WATCH_L2_HEALTH_RECS_MAX)
+    const int idx = next_unread_domain(s_read_index);
+    if (idx < 0)
     {
         if (!health_flush_page())
         {
-            health_sync_finish(0x03u, s_sync_sent);
+            sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_SEND_FAILED, true, true);
             return;
         }
-        if (s_sync_read >= s_sync_pending)
+        if (s_sync_failed)
         {
-            health_sync_finish(s_sync_failed ? 0x03u : 0x00u, s_sync_sent);
-            return;
+            sync_finish_with_error(WATCH_L2_HEALTH_SYNC_REASON_READ_FAILED);
         }
-        if (!health_req(EVT_HEALTH_OP_NEXT))
+        else
         {
-            APP_LOGE("HEALTH next request failed read=%u pending=%u",
-                     (unsigned)s_sync_read, (unsigned)s_sync_pending);
-            health_sync_finish(0x03u, s_sync_sent);
+            sync_wait_ack_success();
         }
         return;
     }
 
-    if (s_sync_read >= s_sync_pending)
+    if (s_page_count > 0u &&
+        (s_page_domain != (uint8_t)idx ||
+         s_page_count >= WATCH_L2_HEALTH_RECS_MAX))
     {
-        if (s_page_count > 0u && !health_flush_page())
+        if (!health_flush_page())
         {
-            health_sync_finish(0x03u, s_sync_sent);
+            sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_SEND_FAILED, true, true);
             return;
         }
-        health_sync_finish(s_sync_failed ? 0x03u : 0x00u, s_sync_sent);
-        return;
     }
 
-    if (!health_req(EVT_HEALTH_OP_NEXT))
+    s_read_index = (uint8_t)idx;
+    if (!health_req(EVT_HEALTH_OP_NEXT, s_domain_desc[idx].domain))
     {
-        APP_LOGE("HEALTH next request failed read=%u pending=%u",
-                 (unsigned)s_sync_read, (unsigned)s_sync_pending);
-        health_sync_finish(0x03u, s_sync_sent);
+        sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_SEND_FAILED, true, true);
     }
 }
 
-static void send_history_sync(void)
+static void send_sync_start(void)
 {
-    if (s_sync_state != HEALTH_SYNC_IDLE)
+    uint8_t value[HEALTH_SYNC_DOMAIN_COUNT * 3u];
+    uint16_t len = 0u;
+
+    for (uint8_t i = 0u; i < HEALTH_SYNC_DOMAIN_COUNT; i++)
+    {
+        if ((s_sync_mask & (1u << i)) == 0u || s_domain_pending[i] == 0u)
+        {
+            continue;
+        }
+        value[len++] = s_domain_desc[i].req_key;
+        put_u16(&value[len], (uint16_t)s_domain_pending[i]);
+        len += 2u;
+    }
+
+    if (!health_send(WATCH_L2_HEALTH_KEY_SYNC_START,
+                     len == 0u ? NULL : value, len))
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH sync-start send failed");
+        sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_SEND_FAILED, true, true);
+        return;
+    }
+
+    if (s_sync_pending_total == 0u)
+    {
+        sync_wait_ack_success();
+        return;
+    }
+
+    s_sync_state = WATCH_L2_HEALTH_SYNC_TRANSFERRING;
+    s_page_domain = HEALTH_SYNC_NONE_DOMAIN;
+    const int first = next_unread_domain(0);
+    s_read_index = (first < 0) ? 0u : (uint8_t)first;
+    publish_sync_status();
+    sync_read_advance();
+}
+
+static void request_next_count(void)
+{
+    const int idx = next_selected_domain(s_count_index);
+    if (idx < 0)
+    {
+        send_sync_start();
+        return;
+    }
+    s_count_index = (uint8_t)idx;
+    if (!health_req(EVT_HEALTH_OP_COUNT, s_domain_desc[idx].domain))
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH count request publish failed");
+        sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_SEND_FAILED, true, true);
+    }
+}
+
+static void start_history_sync(uint8_t mask)
+{
+    if (s_sync_state != WATCH_L2_HEALTH_SYNC_IDLE)
     {
         HONEY_PROTOCOL_LOG("L2 HEALTH sync already active, discard request");
         return;
     }
-    s_sync_state = HEALTH_SYNC_COUNTING;
-    s_history_commit_ready = false;
-    s_sync_pending = 0u;
-    s_sync_read = 0u;
-    s_sync_sent = 0u;
+
+    s_sync_mask = mask;
+    s_sync_reason = WATCH_L2_HEALTH_SYNC_REASON_NONE;
+    s_sync_retryable = false;
     s_sync_failed = false;
+    s_commit_ready = false;
+    s_commit_failed = false;
+    s_sync_pending_total = 0u;
+    s_sync_sent_total = 0u;
+    s_count_index = 0u;
+    s_read_index = 0u;
+    s_commit_index = 0u;
+    s_page_domain = HEALTH_SYNC_NONE_DOMAIN;
     s_page_pos = 3u;
     s_page_count = 0u;
-    if (!health_req(EVT_HEALTH_OP_RESET) || !health_req(EVT_HEALTH_OP_COUNT))
+    for (uint8_t i = 0u; i < HEALTH_SYNC_DOMAIN_COUNT; i++)
     {
-        HONEY_PROTOCOL_LOG("L2 HEALTH request publish failed");
-        s_sync_state = HEALTH_SYNC_IDLE;
+        s_domain_pending[i] = 0u;
+        s_domain_read[i] = 0u;
+        s_domain_sent[i] = 0u;
+        s_domain_transfer_first[i] = 0u;
+        s_domain_transfer_last[i] = 0u;
     }
+
+    s_sync_state = WATCH_L2_HEALTH_SYNC_COUNTING;
+    publish_sync_status();
+    if (!health_req(EVT_HEALTH_OP_RESET, APP_HEALTH_DOMAIN_PEDO))
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH reset request publish failed");
+        sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_SEND_FAILED, true, false);
+        return;
+    }
+    request_next_count();
+}
+
+static void commit_next(void)
+{
+    int idx = -1;
+    for (int i = s_commit_index; i < HEALTH_SYNC_DOMAIN_COUNT; i++)
+    {
+        if ((s_sync_mask & (1u << i)) != 0u && s_domain_sent[i] > 0u)
+        {
+            idx = i;
+            break;
+        }
+    }
+
+    if (idx < 0)
+    {
+        const bool failed = s_commit_failed;
+        s_sync_state = WATCH_L2_HEALTH_SYNC_IDLE;
+        s_sync_reason = failed
+                            ? WATCH_L2_HEALTH_SYNC_REASON_COMMIT_FAILED
+                            : WATCH_L2_HEALTH_SYNC_REASON_NONE;
+        s_sync_retryable = failed;
+        HONEY_PROTOCOL_LOG("L2 HEALTH sync commit %s",
+                           failed ? "failed" : "done");
+        if (!failed)
+        {
+            watch_l2_health_sync_overview_t ov;
+            if (watch_l2_health_get_sync_overview(&ov))
+            {
+                HONEY_PROTOCOL_LOG(
+                    "L2 HEALTH overview: pedo[%u/%u/%u] sleep[%u/%u/%u] hr[%u/%u/%u] spo2[%u/%u/%u] (pending/confirmed/last)",
+                    (unsigned)ov.domain[0].pending_count,
+                    (unsigned)ov.domain[0].confirmed_ts,
+                    (unsigned)ov.domain[0].last_success_ts,
+                    (unsigned)ov.domain[1].pending_count,
+                    (unsigned)ov.domain[1].confirmed_ts,
+                    (unsigned)ov.domain[1].last_success_ts,
+                    (unsigned)ov.domain[2].pending_count,
+                    (unsigned)ov.domain[2].confirmed_ts,
+                    (unsigned)ov.domain[2].last_success_ts,
+                    (unsigned)ov.domain[3].pending_count,
+                    (unsigned)ov.domain[3].confirmed_ts,
+                    (unsigned)ov.domain[3].last_success_ts);
+            }
+        }
+        publish_sync_status();
+        return;
+    }
+
+    s_commit_index = (uint8_t)idx;
+    if (!health_req(EVT_HEALTH_OP_COMMIT, s_domain_desc[idx].domain))
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH commit request publish failed");
+        s_commit_failed = true;
+        s_commit_index++;
+        commit_next();
+    }
+}
+
+static void handle_sync_ack(void)
+{
+    if (s_sync_state != WATCH_L2_HEALTH_SYNC_WAIT_ACK || !s_commit_ready)
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH unexpected 0x42 ignored");
+        return;
+    }
+
+    ack_timer_stop();
+    s_commit_ready = false;
+    s_commit_failed = false;
+    s_commit_index = 0u;
+    s_sync_state = WATCH_L2_HEALTH_SYNC_COMMITTING;
+    HONEY_PROTOCOL_LOG("L2 HEALTH phone acknowledged, committing domains");
+    publish_sync_status();
+    commit_next();
+}
+
+static void force_ack_timeout(void)
+{
+    HONEY_PROTOCOL_LOG("L2 HEALTH await 0x42 timed out, resume from watermark");
+    sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_ACK_TIMEOUT, true, true);
 }
 
 /* minute_ts == 0: phone-initiated query (timestamp = current wall clock).
@@ -302,7 +648,7 @@ static void send_today_data(uint32_t minute_ts)
     s_today_pending_count++;
     os_unlock(key);
 
-    if (!health_req(EVT_HEALTH_OP_TODAY))
+    if (!health_req(EVT_HEALTH_OP_TODAY, APP_HEALTH_DOMAIN_PEDO))
     {
         key = os_lock();
         if (s_today_pending_count > 0u)
@@ -335,73 +681,123 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
 
     switch (op)
     {
+    case EVT_HEALTH_OP_RESET:
+        break;
+
     case EVT_HEALTH_OP_COUNT:
-        if (s_sync_state != HEALTH_SYNC_COUNTING)
+        if (s_sync_state != WATCH_L2_HEALTH_SYNC_COUNTING ||
+            s_count_index >= HEALTH_SYNC_DOMAIN_COUNT)
         {
             return;
         }
         if (status != 0)
         {
-            HONEY_PROTOCOL_LOG("L2 HEALTH pending count failed rc=%d", (int)status);
-            health_sync_finish(0x03u, 0u);
+            HONEY_PROTOCOL_LOG("L2 HEALTH pending count failed rc=%d",
+                               (int)status);
+            sync_finish_with_error(WATCH_L2_HEALTH_SYNC_REASON_READ_FAILED);
             return;
         }
-
-        s_sync_pending = count;
         {
-            uint8_t start[3];
-            start[0] = WATCH_L2_HEALTH_KEY_ACTIVITY_REQ;
-            put_u16(&start[1], (uint16_t)((s_sync_pending > UINT16_MAX) ?
-                                          UINT16_MAX : s_sync_pending));
-            if (!health_send(WATCH_L2_HEALTH_KEY_SYNC_START,
-                            s_sync_pending == 0u ? NULL : start,
-                            s_sync_pending == 0u ? 0u : sizeof(start)))
-            {
-                HONEY_PROTOCOL_LOG("L2 HEALTH sync-start send failed");
-                s_sync_state = HEALTH_SYNC_IDLE;
-                return;
-            }
-        }
-        if (s_sync_pending == 0u)
-        {
-            health_sync_finish(0x00u, 0u);
-            return;
-        }
-        s_sync_state = HEALTH_SYNC_READING;
-        if (!health_req(EVT_HEALTH_OP_NEXT))
-        {
-            APP_LOGE("HEALTH next request failed read=%u pending=%u",
-                     (unsigned)s_sync_read, (unsigned)s_sync_pending);
-            health_sync_finish(0x03u, s_sync_sent);
+            const uint32_t clamped = (count > UINT16_MAX) ? UINT16_MAX : count;
+            s_domain_pending[s_count_index] = clamped;
+            s_sync_pending_total += clamped;
+            s_count_index++;
+            request_next_count();
         }
         break;
 
     case EVT_HEALTH_OP_NEXT:
-        if (s_sync_state != HEALTH_SYNC_READING)
+        if (s_sync_state != WATCH_L2_HEALTH_SYNC_TRANSFERRING ||
+            s_read_index >= HEALTH_SYNC_DOMAIN_COUNT)
         {
             return;
         }
-        if (status < 0)
         {
-            HONEY_PROTOCOL_LOG("L2 HEALTH history read failed rc=%d", (int)status);
-            s_sync_failed = true;
-            s_sync_read = s_sync_pending;
+            const uint8_t idx = s_read_index;
+            const uint8_t expected = s_domain_desc[idx].record_size;
+            if (status < 0)
+            {
+                HONEY_PROTOCOL_LOG("L2 HEALTH history read failed rc=%d domain=%u",
+                                   (int)status, (unsigned)idx);
+                s_sync_failed = true;
+                s_domain_read[idx] = s_domain_pending[idx];
+            }
+            else if (status == 0)
+            {
+                /* Snapshot ended early; finish the session at the current page. */
+                s_domain_read[idx] = s_domain_pending[idx];
+            }
+            else if (data_len != expected)
+            {
+                HONEY_PROTOCOL_LOG("L2 HEALTH record size mismatch domain=%u got=%u want=%u",
+                                   (unsigned)idx, (unsigned)data_len,
+                                   (unsigned)expected);
+                s_sync_failed = true;
+                s_domain_read[idx] = s_domain_pending[idx];
+            }
+            else
+            {
+                if (s_page_count == 0u)
+                {
+                    s_page_domain = idx;
+                    s_page_pos = 3u;
+                }
+                else if (s_page_domain != idx)
+                {
+                    if (!health_flush_page())
+                    {
+                        sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_SEND_FAILED,
+                                      true, true);
+                        return;
+                    }
+                    s_page_domain = idx;
+                    s_page_pos = 3u;
+                }
+
+                uint32_t ts = 0u;
+                memcpy(&ts, &rsp[8], sizeof(ts));
+                if (s_domain_transfer_first[idx] == 0u && ts != 0u)
+                {
+                    s_domain_transfer_first[idx] = ts;
+                }
+                if (ts != 0u)
+                {
+                    s_domain_transfer_last[idx] = ts;
+                }
+
+                const uint16_t encoded =
+                    health_encode_record(idx, &s_page[s_page_pos], &rsp[8]);
+                if (encoded != expected)
+                {
+                    s_sync_failed = true;
+                    s_domain_read[idx] = s_domain_pending[idx];
+                }
+                else
+                {
+                    s_page_pos += encoded;
+                    s_page_count++;
+                    s_domain_read[idx]++;
+                }
+            }
+            sync_read_advance();
         }
-        else if (status == 0 || data_len != sizeof(l2_health_record_t))
+        break;
+
+    case EVT_HEALTH_OP_COMMIT:
+        if (s_sync_state != WATCH_L2_HEALTH_SYNC_COMMITTING)
         {
-            /* Nothing unread left: stop at the snapshot count so the tail
-             * page and SYNC_END still go out through health_sync_step(). */
-            s_sync_read = s_sync_pending;
+            HONEY_PROTOCOL_LOG("L2 HEALTH stale commit response ignored rc=%d",
+                               (int)status);
+            return;
         }
-        else
+        if (status != 0)
         {
-            l2_health_record_t record;
-            memcpy(&record, &rsp[8], sizeof(record));
-            s_page_pos += health_encode_record(&s_page[s_page_pos], &record);
-            s_page_count++;
-            s_sync_read++;
+            s_commit_failed = true;
+            HONEY_PROTOCOL_LOG("L2 HEALTH commit failed domain=%u rc=%d",
+                               (unsigned)s_commit_index, (int)status);
         }
-        health_sync_step();
+        s_commit_index++;
+        commit_next();
         break;
 
     case EVT_HEALTH_OP_TODAY:
@@ -449,7 +845,8 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
             put_u16(&value[16], active_minutes);
             value[18] = hr_bpm;
             put_u32(&value[19], hr_ts);
-            if (!health_send(WATCH_L2_HEALTH_KEY_TODAY_DATA, value, sizeof(value)))
+            if (!health_send(WATCH_L2_HEALTH_KEY_TODAY_DATA, value,
+                             sizeof(value)))
             {
                 HONEY_PROTOCOL_LOG("L2 HEALTH today-data send failed");
             }
@@ -465,13 +862,97 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
         }
         break;
 
-    case EVT_HEALTH_OP_COMMIT:
-        HONEY_PROTOCOL_LOG("L2 HEALTH history commit rc=%d", (int)status);
-        break;
-
     default:
         break;
     }
+}
+
+static uint8_t mask_for_request(uint8_t key)
+{
+    if (key == WATCH_L2_HEALTH_KEY_REQUEST_ALL)
+    {
+        return (uint8_t)((1u << HEALTH_SYNC_DOMAIN_COUNT) - 1u);
+    }
+    for (uint8_t i = 0u; i < HEALTH_SYNC_DOMAIN_COUNT; i++)
+    {
+        if (s_domain_desc[i].req_key == key)
+        {
+            return (uint8_t)(1u << i);
+        }
+    }
+    return 0u;
+}
+
+static void handle_history_request(const watch_l2_kv_t *kv)
+{
+    if (kv->val_len != 0u)
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH bad request len=%u",
+                           (unsigned)kv->val_len);
+        (void)send_sync_end(0x04u, 0u);
+        return;
+    }
+
+    if (s_sync_state != WATCH_L2_HEALTH_SYNC_IDLE)
+    {
+        if (s_sync_state == WATCH_L2_HEALTH_SYNC_WAIT_ACK &&
+            (uint32_t)((uint32_t)os_sys_time_get() - s_wait_ack_ms) >=
+                HEALTH_SYNC_ACK_TIMEOUT_MS)
+        {
+            force_ack_timeout();
+        }
+        else
+        {
+            HONEY_PROTOCOL_LOG("L2 HEALTH busy, reject request");
+            (void)send_sync_end(0x02u, 0u);
+            return;
+        }
+    }
+
+    start_history_sync(mask_for_request(kv->key));
+}
+
+/* HoneyProtocol 0x05 rule 4: default push policy is enabled, all day,
+ * every 1 minute. Only while connected; missed pushes are not backfilled.
+ * 0x62/0x63 will make the policy configurable in its own task. */
+static void on_time_tick_1min(app_event_id_t id, const void *payload,
+                              size_t len, void *user)
+{
+    (void)id;
+    (void)user;
+
+    if (!s_ble_connected || payload == NULL || len < sizeof(uint32_t))
+    {
+        return;
+    }
+
+    uint32_t boundary;
+    memcpy(&boundary, payload, sizeof(boundary));
+    if (boundary == 0u)
+    {
+        return;
+    }
+    send_today_data(boundary);
+}
+
+static void on_sync_timeout_event(app_event_id_t id, const void *payload,
+                                  size_t len, void *user)
+{
+    (void)id;
+    (void)user;
+    if (payload == NULL || len < sizeof(uint8_t))
+    {
+        return;
+    }
+    const uint8_t generation = *(const uint8_t *)payload;
+    if (s_sync_state != WATCH_L2_HEALTH_SYNC_WAIT_ACK ||
+        generation != s_ack_generation ||
+        (uint32_t)((uint32_t)os_sys_time_get() - s_wait_ack_ms) <
+            HEALTH_SYNC_ACK_TIMEOUT_MS)
+    {
+        return;
+    }
+    force_ack_timeout();
 }
 
 static void on_cmd_health(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
@@ -488,31 +969,23 @@ static void on_cmd_health(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
         HONEY_PROTOCOL_LOG("L2 HEALTH key=0x%02x val_len=%u",
                   kv->key, (unsigned)kv->val_len);
 
+        if (kv->key <= 0x0Au)
+        {
+            handle_history_request(kv);
+            continue;
+        }
+
         switch (kv->key)
         {
-        case WATCH_L2_HEALTH_KEY_REQUEST_ALL:
-        case WATCH_L2_HEALTH_KEY_ACTIVITY_REQ:
-            if (kv->val_len != 0u)
-            {
-                HONEY_PROTOCOL_LOG("L2 HEALTH bad request len=%u",
-                                   (unsigned)kv->val_len);
-                (void)send_sync_end(0x04u, 0u);
-                break;
-            }
-            if (s_sync_state != HEALTH_SYNC_IDLE)
-            {
-                HONEY_PROTOCOL_LOG("L2 HEALTH busy, reject request");
-                (void)send_sync_end(0x02u, 0u);
-                break;
-            }
-            send_history_sync();
-            break;
         case WATCH_L2_HEALTH_KEY_SYNC_ACK:
-            if (s_history_commit_ready)
+            if (kv->val_len == 0u)
             {
-                HONEY_PROTOCOL_LOG("L2 HEALTH phone acknowledged history sync");
-                (void)health_req(EVT_HEALTH_OP_COMMIT);
-                s_history_commit_ready = false;
+                handle_sync_ack();
+            }
+            else
+            {
+                HONEY_PROTOCOL_LOG("L2 HEALTH ack bad len=%u",
+                                   (unsigned)kv->val_len);
             }
             break;
         case WATCH_L2_HEALTH_KEY_TODAY_REQ:
@@ -539,14 +1012,23 @@ static void on_ble_disconnected(app_event_id_t id, const void *payload,
     (void)payload;
     (void)len;
     (void)user;
-    s_sync_state = HEALTH_SYNC_IDLE;
-    s_history_commit_ready = false;
     s_ble_connected = false;
+
+    /* A local commit after 0x42 is not cancelled by link loss; every other
+     * active state is interrupted and must resume from the confirmed
+     * watermark on the next connection. */
+    if (s_sync_state != WATCH_L2_HEALTH_SYNC_IDLE &&
+        s_sync_state != WATCH_L2_HEALTH_SYNC_COMMITTING)
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH sync interrupted by disconnect state=%u",
+                           (unsigned)s_sync_state);
+        sync_set_idle(WATCH_L2_HEALTH_SYNC_REASON_DISCONNECTED, true, true);
+    }
+
     const uint32_t key = os_lock();
     s_today_pending_head = 0u;
     s_today_pending_count = 0u;
     os_unlock(key);
-    (void)health_req(EVT_HEALTH_OP_RESET);
 }
 
 static void on_ble_connected(app_event_id_t id, const void *payload,
@@ -559,27 +1041,82 @@ static void on_ble_connected(app_event_id_t id, const void *payload,
     s_ble_connected = true;
 }
 
-/* HoneyProtocol 0x05 rule 4: default push policy is enabled, all day,
- * every 1 minute. Only while connected; missed pushes are not backfilled.
- * 0x62/0x63 will make the policy configurable in its own task. */
-static void on_time_tick_1min(app_event_id_t id, const void *payload,
-                              size_t len, void *user)
+bool watch_l2_health_get_sync_overview(watch_l2_health_sync_overview_t *out)
 {
-    (void)id;
-    (void)user;
-
-    if (!s_ble_connected || payload == NULL || len < sizeof(uint32_t))
+    if (out == NULL)
     {
-        return;
+        return false;
     }
+    memset(out, 0, sizeof(*out));
 
-    uint32_t boundary;
-    memcpy(&boundary, payload, sizeof(boundary));
-    if (boundary == 0u)
+    uint32_t key = os_lock();
+    const watch_l2_health_sync_state_t state = s_sync_state;
+    const watch_l2_health_sync_reason_t reason = s_sync_reason;
+    const bool retryable = s_sync_retryable;
+    const uint32_t total = s_sync_pending_total;
+    const uint32_t sent = s_sync_sent_total;
+    const uint8_t mask = s_sync_mask;
+    uint32_t transfer_first[HEALTH_SYNC_DOMAIN_COUNT];
+    uint32_t transfer_last[HEALTH_SYNC_DOMAIN_COUNT];
+    uint32_t domain_sent[HEALTH_SYNC_DOMAIN_COUNT];
+    for (uint8_t i = 0u; i < HEALTH_SYNC_DOMAIN_COUNT; i++)
     {
-        return;
+        transfer_first[i] = s_domain_transfer_first[i];
+        transfer_last[i] = s_domain_transfer_last[i];
+        domain_sent[i] = s_domain_sent[i];
     }
-    send_today_data(boundary);
+    os_unlock(key);
+
+    out->state = state;
+    out->reason = reason;
+    out->retryable = retryable;
+    out->session_total = total;
+    out->session_sent = sent;
+
+    for (uint8_t i = 0u; i < HEALTH_SYNC_DOMAIN_COUNT; i++)
+    {
+        health_domain_overview_t db_ov;
+        if (app_health_history_get_domain_overview(s_domain_desc[i].domain,
+                                                   &db_ov) == 0)
+        {
+            out->domain[i].retained_first_ts = db_ov.retained_first_ts;
+            out->domain[i].retained_last_ts = db_ov.retained_last_ts;
+            out->domain[i].confirmed_ts = db_ov.confirmed_ts;
+            out->domain[i].resume_ts = db_ov.first_pending_ts;
+            out->domain[i].pending_count = db_ov.pending_count;
+            out->domain[i].last_success_ts = db_ov.last_success_ts;
+            const bool waiting =
+                (state == WATCH_L2_HEALTH_SYNC_WAIT_ACK ||
+                 state == WATCH_L2_HEALTH_SYNC_COMMITTING) &&
+                (mask & (1u << i)) != 0u && domain_sent[i] > 0u;
+            out->domain[i].waiting_ack = waiting;
+            const bool sleep_ok =
+                (i == WATCH_L2_HEALTH_DOMAIN_SLEEP)
+                    ? db_ov.whole_night_complete
+                    : true;
+            out->domain[i].complete =
+                db_ov.pending_count == 0u && !waiting && sleep_ok;
+        }
+        out->domain[i].transfer_first_ts = transfer_first[i];
+        out->domain[i].transfer_last_ts = transfer_last[i];
+    }
+    return true;
+}
+
+bool watch_l2_health_retry_sync(void)
+{
+    const uint32_t key = os_lock();
+    if (s_sync_state != WATCH_L2_HEALTH_SYNC_IDLE || !s_sync_retryable)
+    {
+        os_unlock(key);
+        return false;
+    }
+    s_sync_reason = WATCH_L2_HEALTH_SYNC_REASON_NONE;
+    s_sync_retryable = false;
+    os_unlock(key);
+    HONEY_PROTOCOL_LOG("L2 HEALTH retry armed; next phone pull resumes");
+    publish_sync_status();
+    return true;
 }
 
 void watch_l2_health_register(void)
@@ -588,6 +1125,8 @@ void watch_l2_health_register(void)
     (void)app_event_subscribe(EVT_BLE_CONNECTED, on_ble_connected, NULL);
     (void)app_event_subscribe(EVT_BLE_DISCONNECTED, on_ble_disconnected, NULL);
     (void)app_event_subscribe(EVT_TIME_TICK_1MIN, on_time_tick_1min, NULL);
+    (void)app_event_subscribe(EVT_HEALTH_SYNC_TIMEOUT,
+                              on_sync_timeout_event, NULL);
     if (app_event_subscribe(EVT_HEALTH_DATA_RSP, on_health_data_rsp, NULL) != 0)
     {
         HONEY_PROTOCOL_LOG("L2 HEALTH EVT_HEALTH_DATA_RSP subscribe failed");

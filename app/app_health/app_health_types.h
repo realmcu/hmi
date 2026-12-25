@@ -10,6 +10,7 @@
  * app_health module API.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 #include "app_event_defs.h"
@@ -88,6 +89,10 @@ _Static_assert(sizeof(health_spo2_record_t) == 7,
 #define HEALTH_SLEEP_STATE_AWAKE   0x03u
 #define HEALTH_SLEEP_STATE_REM     0x04u
 #define HEALTH_SLEEP_FLAG_BACKFILL (1u << 0)
+/* Set by the sleep producer when this record belongs to a whole-night
+ * sequence whose stages are complete. The sync overview exposes this bit so
+ * a partial night is never reported as a fully synced night. */
+#define HEALTH_SLEEP_FLAG_WHOLE_NIGHT_COMPLETE (1u << 1)
 
 #define HEALTH_SPO2_INVALID_PCT    0xFFu
 
@@ -99,6 +104,19 @@ typedef enum
     APP_HEALTH_DOMAIN_HR    = 0x03,
     APP_HEALTH_DOMAIN_SPO2  = 0x05,
 } app_health_domain_t;
+
+/* Read-only per-domain view backing the sync overview. All timestamps are
+ * wall-clock seconds; 0 means none/unavailable. */
+typedef struct
+{
+    uint32_t retained_first_ts; /* earliest record in the domain TSDB */
+    uint32_t retained_last_ts;  /* latest record in the domain TSDB */
+    uint32_t confirmed_ts;      /* persisted sync watermark */
+    uint32_t first_pending_ts;  /* first unconfirmed record (resume point) */
+    uint32_t pending_count;     /* records newer than confirmed_ts */
+    uint32_t last_success_ts;   /* wall time of the last successful commit */
+    bool     whole_night_complete; /* sleep: newest record has the whole-night flag */
+} health_domain_overview_t;
 
 /* --------------------------------------------------------------
  * Aggregated view of "today so far", rendered on demand from

@@ -134,6 +134,19 @@ int app_health_history_read_domain(app_health_domain_t domain,
 int app_health_history_commit_domain(app_health_domain_t domain);
 void app_health_history_reset_uncommitted_domain(app_health_domain_t domain);
 
+/** Record size in bytes for a history domain (0 for an unknown domain). */
+size_t app_health_history_record_size(app_health_domain_t domain);
+
+/**
+ * @brief  Read-only per-domain overview for the sync status API.
+ *
+ * Returns the retained range, persisted confirmed watermark, first pending
+ * timestamp, pending count and last successful commit wall time. This never
+ * touches the sync read cursor or advances any watermark.
+ */
+int app_health_history_get_domain_overview(app_health_domain_t domain,
+                                           health_domain_overview_t *out);
+
 /**
  * @brief  Clear all persisted and in-memory health user data for factory reset.
  *

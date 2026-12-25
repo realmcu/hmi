@@ -8,11 +8,19 @@
 #else
 #define SYSVAL_HAVE_HEALTH 0
 #endif
+#if __has_include("watch_l2_cmd_health.h")
+#include "watch_l2_cmd_health.h"
+#define SYSVAL_HAVE_HEALTH_SYNC 1
+#else
+#define SYSVAL_HAVE_HEALTH_SYNC 0
+#endif
 #include "app_ui_sysval.h"
 
 #include "gui_components_init.h"
 #include "gui_port_sysval_common.h"
 #include "gui_sysval_keys.h"
+
+#include <os_sched.h>
 
 static void get_today(gui_sysval_request_t *request)
 {
@@ -314,6 +322,313 @@ static gui_sysval_adapter_t spo2_status_adapter = {
     .get_request = get_spo2_status,
 };
 
+#if SYSVAL_HAVE_HEALTH_SYNC
+static watch_l2_health_sync_overview_t s_sync_ov_cache;
+static uint32_t s_sync_ov_cache_ms;
+static bool s_sync_ov_cache_valid;
+
+static bool sync_overview_get(watch_l2_health_sync_overview_t *out)
+{
+    const uint32_t now = (uint32_t)os_sys_time_get();
+    uint32_t key = os_lock();
+    if (s_sync_ov_cache_valid &&
+        (uint32_t)(now - s_sync_ov_cache_ms) < 500u)
+    {
+        *out = s_sync_ov_cache;
+        os_unlock(key);
+        return true;
+    }
+    os_unlock(key);
+
+    watch_l2_health_sync_overview_t tmp;
+    if (!watch_l2_health_get_sync_overview(&tmp))
+    {
+        return false;
+    }
+    key = os_lock();
+    s_sync_ov_cache = tmp;
+    s_sync_ov_cache_ms = (uint32_t)os_sys_time_get();
+    s_sync_ov_cache_valid = true;
+    os_unlock(key);
+    *out = tmp;
+    return true;
+}
+
+#define SYNC_INT_ADAPTER(tag, key_literal, dom, member) \
+    static void get_sync_##tag(gui_sysval_request_t *request) \
+    { \
+        watch_l2_health_sync_overview_t ov; \
+        if (!sync_overview_get(&ov)) \
+        { \
+            gui_port_sysval_respond_error(request); \
+            return; \
+        } \
+        gui_port_sysval_respond_int( \
+            request, (int32_t)(ov.domain[dom].member)); \
+    } \
+    static gui_sysval_adapter_t sync_##tag##_adapter = { \
+        .key = key_literal, \
+        .type = GUI_SYSVAL_TYPE_INT, \
+        .get_request = get_sync_##tag, \
+    };
+
+#define SYNC_BOOL_ADAPTER(tag, key_literal, dom, member) \
+    static void get_sync_##tag(gui_sysval_request_t *request) \
+    { \
+        watch_l2_health_sync_overview_t ov; \
+        if (!sync_overview_get(&ov)) \
+        { \
+            gui_port_sysval_respond_error(request); \
+            return; \
+        } \
+        gui_port_sysval_respond_bool(request, ov.domain[dom].member); \
+    } \
+    static gui_sysval_adapter_t sync_##tag##_adapter = { \
+        .key = key_literal, \
+        .type = GUI_SYSVAL_TYPE_BOOL, \
+        .get_request = get_sync_##tag, \
+    };
+
+#define SYNC_DOMAIN_ADAPTERS(name, dom) \
+    SYNC_INT_ADAPTER(name##_retained_first, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "retained_first"), \
+        dom, retained_first_ts) \
+    SYNC_INT_ADAPTER(name##_retained_last, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "retained_last"), \
+        dom, retained_last_ts) \
+    SYNC_INT_ADAPTER(name##_transfer_first, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "transfer_first"), \
+        dom, transfer_first_ts) \
+    SYNC_INT_ADAPTER(name##_transfer_last, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "transfer_last"), \
+        dom, transfer_last_ts) \
+    SYNC_INT_ADAPTER(name##_confirmed, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "confirmed"), \
+        dom, confirmed_ts) \
+    SYNC_INT_ADAPTER(name##_resume, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "resume"), \
+        dom, resume_ts) \
+    SYNC_INT_ADAPTER(name##_pending, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "pending"), \
+        dom, pending_count) \
+    SYNC_INT_ADAPTER(name##_last_success, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "last_success"), \
+        dom, last_success_ts) \
+    SYNC_BOOL_ADAPTER(name##_waiting_ack, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "waiting_ack"), \
+        dom, waiting_ack) \
+    SYNC_BOOL_ADAPTER(name##_complete, \
+        APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "complete"), \
+        dom, complete)
+
+SYNC_DOMAIN_ADAPTERS(pedo, WATCH_L2_HEALTH_DOMAIN_ACTIVITY)
+SYNC_DOMAIN_ADAPTERS(sleep, WATCH_L2_HEALTH_DOMAIN_SLEEP)
+SYNC_DOMAIN_ADAPTERS(hr, WATCH_L2_HEALTH_DOMAIN_HR)
+SYNC_DOMAIN_ADAPTERS(spo2, WATCH_L2_HEALTH_DOMAIN_SPO2)
+
+static void get_sync_state(gui_sysval_request_t *request)
+{
+    watch_l2_health_sync_overview_t ov;
+    if (!sync_overview_get(&ov))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
+    gui_port_sysval_respond_int(request, (int32_t)ov.state);
+}
+
+static void get_sync_reason(gui_sysval_request_t *request)
+{
+    watch_l2_health_sync_overview_t ov;
+    if (!sync_overview_get(&ov))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
+    gui_port_sysval_respond_int(request, (int32_t)ov.reason);
+}
+
+static void get_sync_retryable(gui_sysval_request_t *request)
+{
+    watch_l2_health_sync_overview_t ov;
+    if (!sync_overview_get(&ov))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
+    gui_port_sysval_respond_bool(request, ov.retryable);
+}
+
+static void get_sync_total(gui_sysval_request_t *request)
+{
+    watch_l2_health_sync_overview_t ov;
+    if (!sync_overview_get(&ov))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
+    gui_port_sysval_respond_int(request, (int32_t)ov.session_total);
+}
+
+static void get_sync_sent(gui_sysval_request_t *request)
+{
+    watch_l2_health_sync_overview_t ov;
+    if (!sync_overview_get(&ov))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
+    gui_port_sysval_respond_int(request, (int32_t)ov.session_sent);
+}
+
+static void get_sync_retry(gui_sysval_request_t *request)
+{
+    watch_l2_health_sync_overview_t ov;
+    if (!sync_overview_get(&ov))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
+    gui_port_sysval_respond_bool(request, ov.retryable);
+}
+
+static void set_sync_retry(const gui_sysval_value_t *value,
+                           gui_sysval_request_t *request)
+{
+    const bool ok = value != NULL && value->data.b &&
+                    watch_l2_health_retry_sync();
+    gui_port_sysval_respond_bool(request, ok);
+}
+
+static gui_sysval_adapter_t sync_state_adapter = {
+    .key = APP_UI_SYSVAL_KEY_HEALTH_SYNC_STATE,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_sync_state,
+};
+static gui_sysval_adapter_t sync_reason_adapter = {
+    .key = APP_UI_SYSVAL_KEY_HEALTH_SYNC_REASON,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_sync_reason,
+};
+static gui_sysval_adapter_t sync_retryable_adapter = {
+    .key = APP_UI_SYSVAL_KEY_HEALTH_SYNC_RETRYABLE,
+    .type = GUI_SYSVAL_TYPE_BOOL,
+    .get_request = get_sync_retryable,
+};
+static gui_sysval_adapter_t sync_retry_adapter = {
+    .key = APP_UI_SYSVAL_KEY_HEALTH_SYNC_RETRY,
+    .type = GUI_SYSVAL_TYPE_BOOL,
+    .get_request = get_sync_retry,
+    .set_request = set_sync_retry,
+};
+static gui_sysval_adapter_t sync_total_adapter = {
+    .key = APP_UI_SYSVAL_KEY_HEALTH_SYNC_TOTAL,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_sync_total,
+};
+static gui_sysval_adapter_t sync_sent_adapter = {
+    .key = APP_UI_SYSVAL_KEY_HEALTH_SYNC_SENT,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_sync_sent,
+};
+
+#define SYNC_DOMAIN_ADAPTER_PTRS(name) \
+    &sync_##name##_retained_first_adapter, \
+    &sync_##name##_retained_last_adapter, \
+    &sync_##name##_transfer_first_adapter, \
+    &sync_##name##_transfer_last_adapter, \
+    &sync_##name##_confirmed_adapter, \
+    &sync_##name##_resume_adapter, \
+    &sync_##name##_pending_adapter, \
+    &sync_##name##_last_success_adapter, \
+    &sync_##name##_waiting_ack_adapter, \
+    &sync_##name##_complete_adapter
+
+static gui_sysval_adapter_t *const s_sync_adapters[] = {
+    &sync_state_adapter,
+    &sync_reason_adapter,
+    &sync_retryable_adapter,
+    &sync_retry_adapter,
+    &sync_total_adapter,
+    &sync_sent_adapter,
+    SYNC_DOMAIN_ADAPTER_PTRS(pedo),
+    SYNC_DOMAIN_ADAPTER_PTRS(sleep),
+    SYNC_DOMAIN_ADAPTER_PTRS(hr),
+    SYNC_DOMAIN_ADAPTER_PTRS(spo2),
+};
+#endif /* SYSVAL_HAVE_HEALTH_SYNC */
+
+void app_ui_sysval_publish_health_sync(void)
+{
+#if SYSVAL_HAVE_HEALTH_SYNC
+    watch_l2_health_sync_overview_t ov;
+    if (!watch_l2_health_get_sync_overview(&ov))
+    {
+        return;
+    }
+    const uint32_t key = os_lock();
+    s_sync_ov_cache = ov;
+    s_sync_ov_cache_ms = (uint32_t)os_sys_time_get();
+    s_sync_ov_cache_valid = true;
+    os_unlock(key);
+
+    gui_sysval_value_t v;
+#define PUB_SYNC_INT(key_expr, val_expr) \
+    do \
+    { \
+        v = gui_sysval_value_int((int32_t)(val_expr)); \
+        (void)gui_sysval_publish((key_expr), &v); \
+    } while (0)
+#define PUB_SYNC_BOOL(key_expr, val_expr) \
+    do \
+    { \
+        v = gui_sysval_value_bool(val_expr); \
+        (void)gui_sysval_publish((key_expr), &v); \
+    } while (0)
+
+    PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_STATE, ov.state);
+    PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_REASON, ov.reason);
+    PUB_SYNC_BOOL(APP_UI_SYSVAL_KEY_HEALTH_SYNC_RETRYABLE, ov.retryable);
+    PUB_SYNC_BOOL(APP_UI_SYSVAL_KEY_HEALTH_SYNC_RETRY, ov.retryable);
+    PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_TOTAL, ov.session_total);
+    PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_SENT, ov.session_sent);
+
+#define PUB_SYNC_DOMAIN(name, dom) \
+    do \
+    { \
+        PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "retained_first"), \
+                     ov.domain[dom].retained_first_ts); \
+        PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "retained_last"), \
+                     ov.domain[dom].retained_last_ts); \
+        PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "transfer_first"), \
+                     ov.domain[dom].transfer_first_ts); \
+        PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "transfer_last"), \
+                     ov.domain[dom].transfer_last_ts); \
+        PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "confirmed"), \
+                     ov.domain[dom].confirmed_ts); \
+        PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "resume"), \
+                     ov.domain[dom].resume_ts); \
+        PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "pending"), \
+                     ov.domain[dom].pending_count); \
+        PUB_SYNC_INT(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "last_success"), \
+                     ov.domain[dom].last_success_ts); \
+        PUB_SYNC_BOOL(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "waiting_ack"), \
+                      ov.domain[dom].waiting_ack); \
+        PUB_SYNC_BOOL(APP_UI_SYSVAL_KEY_HEALTH_SYNC_DOMAIN(#name, "complete"), \
+                      ov.domain[dom].complete); \
+    } while (0)
+
+    PUB_SYNC_DOMAIN(pedo, WATCH_L2_HEALTH_DOMAIN_ACTIVITY);
+    PUB_SYNC_DOMAIN(sleep, WATCH_L2_HEALTH_DOMAIN_SLEEP);
+    PUB_SYNC_DOMAIN(hr, WATCH_L2_HEALTH_DOMAIN_HR);
+    PUB_SYNC_DOMAIN(spo2, WATCH_L2_HEALTH_DOMAIN_SPO2);
+
+#undef PUB_SYNC_DOMAIN
+#undef PUB_SYNC_BOOL
+#undef PUB_SYNC_INT
+#endif
+}
+
 static int gui_port_sysval_health_init(void)
 {
     gui_sysval_adapter_t *const adapters[] = {
@@ -335,8 +650,17 @@ static int gui_port_sysval_health_init(void)
         &heart_rate_status_adapter,
         &spo2_status_adapter,
     };
-    return gui_port_sysval_register_adapters(
+    int rc = gui_port_sysval_register_adapters(
         adapters, sizeof(adapters) / sizeof(adapters[0]));
+#if SYSVAL_HAVE_HEALTH_SYNC
+    if (rc == 0)
+    {
+        rc = gui_port_sysval_register_adapters(
+            s_sync_adapters,
+            sizeof(s_sync_adapters) / sizeof(s_sync_adapters[0]));
+    }
+#endif
+    return rc;
 }
 
 GUI_INIT_DEVICE_EXPORT(gui_port_sysval_health_init);

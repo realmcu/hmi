@@ -150,7 +150,10 @@ enum
      * 18-byte pedometer record; the consumer keeps the cursor by asking for
      * the next record.
      */
-    EVT_HEALTH_DATA_REQ      = 0x1100, /* payload: uint8_t op (EVT_HEALTH_OP_*) */
+    EVT_HEALTH_DATA_REQ      = 0x1100, /* payload: uint8_t[1..2]
+                                        *   [0] op (EVT_HEALTH_OP_*)
+                                        *   [1] app_health_domain_t (COUNT/NEXT/
+                                        *       COMMIT; omitted means PEDO) */
     EVT_HEALTH_DATA_RSP      = 0x1101, /* payload: uint8_t[28]
                                         *   [0]      op
                                         *   [1:2]    status, int16
@@ -163,6 +166,9 @@ enum
                                         *            [20:21] active_minutes,
                                         *            [22] latest hr bpm (0xFF none),
                                         *            [23:26] latest hr ts (UINT32_MAX none) */
+    EVT_HEALTH_SYNC_STATUS   = 0x1102, /* payload: uint8_t sync state */
+    EVT_HEALTH_SYNC_TIMEOUT  = 0x1103, /* payload: uint8_t ack generation
+                                        *  (internal 0x42 wait timeout) */
 
     /* IMU debug stream (0x1200~)
      *
