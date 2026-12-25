@@ -70,6 +70,28 @@ bool app_health_get_heart_rate(uint8_t *bpm, bool *measuring)
     return state.hr_valid;
 }
 
+bool app_health_get_heart_rate_age(uint32_t *age_s)
+{
+    app_health_hrm_state_t state;
+    health_hrm_get_state(&state);
+    if (state.hr_valid && age_s != NULL)
+    {
+        *age_s = ((uint32_t)os_sys_time_get() - state.hr_sample_ms) / 1000u;
+    }
+    return state.hr_valid;
+}
+
+bool app_health_get_wearing(bool *wearing)
+{
+    app_health_hrm_state_t state;
+    health_hrm_get_state(&state);
+    if (state.wear_known && wearing != NULL)
+    {
+        *wearing = state.worn;
+    }
+    return state.wear_known;
+}
+
 bool app_health_get_spo2_raw(uint16_t *red, uint16_t *ir, bool *measuring)
 {
     app_health_hrm_state_t state;

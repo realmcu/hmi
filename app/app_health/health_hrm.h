@@ -14,6 +14,9 @@ typedef struct
     bool hr_measuring;
     bool hr_valid;
     uint8_t bpm;
+    uint32_t hr_sample_ms; /* OS tick of the sample in bpm */
+    bool wear_known;       /* worn is meaningful only while this is set */
+    bool worn;
     bool spo2_measuring;
     bool spo2_raw_valid;
     uint16_t spo2_red;

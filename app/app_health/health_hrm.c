@@ -43,6 +43,9 @@ APP_LOG_MODULE_REGISTER(health_hrm);
 #define HRM_SURFACE_RECOG        1
 #define HRM_OPTICAL_AID          1
 
+/* The driver reports "worn" until 3 polls disagree; trust it only after that. */
+#define HRM_WEAR_SETTLE_POLLS    3u
+
 #define HRM_P2P_MIN              30u
 #define HRM_P2P_WINDOW           5u
 #define HRM_P2P_VOTES            3u
@@ -108,12 +111,22 @@ static void state_set_spo2_measuring(bool measuring)
     os_unlock(key);
 }
 
+static void state_set_wear(bool known, bool worn)
+{
+    uint32_t key = os_lock();
+    s_state.wear_known = known;
+    s_state.worn = worn;
+    os_unlock(key);
+}
+
 static void publish_hr(uint8_t bpm, bool valid)
 {
+    const uint32_t now = (uint32_t)os_sys_time_get();
     uint32_t key = os_lock();
     bool changed = s_state.hr_valid != valid || (valid && s_state.bpm != bpm);
     s_state.hr_valid = valid;
     s_state.bpm = valid ? bpm : 0u;
+    s_state.hr_sample_ms = valid ? now : 0u;
     os_unlock(key);
 
     if (changed && valid)
@@ -276,6 +289,10 @@ static void hr_spot(void)
                 APP_LOGI("HR sensor not worn (ps=%u env=%u)", frame.ps, frame.env);
             }
         }
+        if (frame.wear_changed || session.polls >= HRM_WEAR_SETTLE_POLLS)
+        {
+            state_set_wear(true, session.worn);
+        }
 
         if (session.worn && frame.count > 0u)
         {
@@ -319,6 +336,7 @@ static void hr_spot(void)
     {
         publish_hr(0u, false);
     }
+    state_set_wear(false, false);
     state_set_hr_measuring(false);
     s_stop_hr = false;
     s_next_hr_ms = (uint32_t)os_sys_time_get() + HRM_SPOT_PERIOD_MS;
@@ -448,6 +466,8 @@ void health_hrm_set_suspended(bool suspended)
 
 void health_hrm_start_heart_rate(void)
 {
+    /* A result from before this request must not read as the new one. */
+    publish_hr(0u, false);
     s_hr_requested = true;
     s_stop_hr = false;
 }

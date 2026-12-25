@@ -13,6 +13,14 @@ extern "C" {
 /** Latest heart-rate result and whether a spot measurement is running. */
 bool app_health_get_heart_rate(uint8_t *bpm, bool *measuring);
 
+/** Seconds since the current heart-rate result was sampled. False when there
+ * is no valid result. */
+bool app_health_get_heart_rate_age(uint32_t *age_s);
+
+/** Off-wrist detection by the heart-rate sensor. False means unknown: it is
+ * only evaluated while a heart-rate measurement is running. */
+bool app_health_get_wearing(bool *wearing);
+
 /** Latest raw SpO2 red/IR sample. No percentage is published without a
  * validated SpO2 algorithm. */
 bool app_health_get_spo2_raw(uint16_t *red, uint16_t *ir, bool *measuring);

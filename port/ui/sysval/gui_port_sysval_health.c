@@ -108,6 +108,40 @@ static void set_heart_rate_measuring(const gui_sysval_value_t *value,
     gui_port_sysval_respond_bool(request, measuring);
 }
 
+static void get_heart_rate_age(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    uint32_t age_s = 0;
+    if (app_health_get_heart_rate_age(&age_s))
+    {
+        gui_port_sysval_respond_int(request, (int32_t)age_s);
+    }
+    else
+    {
+        gui_port_sysval_respond_error(request);
+    }
+#else
+    gui_port_sysval_respond_error(request);
+#endif
+}
+
+static void get_wearing(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    bool wearing = false;
+    if (app_health_get_wearing(&wearing))
+    {
+        gui_port_sysval_respond_bool(request, wearing);
+    }
+    else
+    {
+        gui_port_sysval_respond_error(request);
+    }
+#else
+    gui_port_sysval_respond_error(request);
+#endif
+}
+
 static void get_spo2_measuring(gui_sysval_request_t *request)
 {
 #if SYSVAL_HAVE_HEALTH
@@ -179,6 +213,18 @@ static gui_sysval_adapter_t heart_rate_measuring_adapter = {
     .set_request = set_heart_rate_measuring,
 };
 
+static gui_sysval_adapter_t heart_rate_age_adapter = {
+    .key = GUI_SYSVAL_KEY_HEALTH_HEART_RATE_AGE,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_heart_rate_age,
+};
+
+static gui_sysval_adapter_t wearing_adapter = {
+    .key = GUI_SYSVAL_KEY_HEALTH_WEARING,
+    .type = GUI_SYSVAL_TYPE_BOOL,
+    .get_request = get_wearing,
+};
+
 static gui_sysval_adapter_t spo2_adapter = {
     .key = GUI_SYSVAL_KEY_HEALTH_SPO2,
     .type = GUI_SYSVAL_TYPE_INT,
@@ -214,6 +260,8 @@ static int gui_port_sysval_health_init(void)
         &calorie_target_adapter,
         &heart_rate_adapter,
         &heart_rate_measuring_adapter,
+        &heart_rate_age_adapter,
+        &wearing_adapter,
         &spo2_adapter,
         &spo2_measuring_adapter,
         &sleep_deep_adapter,
