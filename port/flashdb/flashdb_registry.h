@@ -5,12 +5,15 @@
  * the single initialization entry and handle getters. Business modules always obtain db
  * handles through the getters in this file and never call fdb_*_init themselves.
  *
- * Current instances:
- *   1) fal_init()                          <- FAL partition table (done once)
- *   2) s_env_kvdb   ("env"   @ kvdb)       <- KVDB for config/state
- *   3) s_pedo_tsdb  ("pedo"  @ fdb_tsdb1)  <- TSDB for step-rate/health events
- *   4) s_asset_bf   (dir in env kvdb,
- *                    data @ bf_data)       <- BF for large blobs (images/fonts etc.)
+ * Current instances (all temporarily hosted in USER_DATA3):
+ *   1) fal_init()                            <- FAL partition table (done once)
+ *   2) s_env_kvdb     ("env"   @ kvdb)       <- KVDB for config/state
+ *   3) s_pedo_tsdb    ("pedo"  @ fdb_pedo)   <- activity history
+ *   4) s_sleep_tsdb   ("sleep" @ fdb_sleep)  <- sleep history
+ *   5) s_hr_tsdb      ("hr"    @ fdb_hr)     <- heart-rate history
+ *   6) s_spo2_tsdb    ("spo2"  @ fdb_spo2)   <- SpO2 history
+ *   7) s_asset_bf     (dir in env kvdb,
+ *                      data @ bf_data)       <- BF for large blobs (images/fonts etc.)
  *
  * Design constraints:
  *   - Single init: flashdb_registry_init is idempotent and triggered by the first call from any entry;
@@ -40,6 +43,11 @@ fdb_kvdb_t flashdb_registry_get_env_kvdb(void);
 /* Get the TSDB handle (the "pedo" database). The first call implicitly triggers flashdb_registry_init.
  * Returns NULL if initialization failed or the TSDB is not ready. */
 fdb_tsdb_t flashdb_registry_get_pedo_tsdb(void);
+
+/* Per-domain health history TSDBs. First call implicitly triggers registry init. */
+fdb_tsdb_t flashdb_registry_get_sleep_tsdb(void);
+fdb_tsdb_t flashdb_registry_get_hr_tsdb(void);
+fdb_tsdb_t flashdb_registry_get_spo2_tsdb(void);
 
 #ifdef FDB_USING_BF
 /* Get the BF handle (the "asset" big-file store). The directory lives in env KVDB, the data in the bf_data partition.

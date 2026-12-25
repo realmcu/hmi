@@ -13,7 +13,7 @@
  *  - health_worker.c : owns the private acquisition task, the gsa FSM,
  *                      the accumulator and the bucket deadline. Calls
  *                      into health_db on flush.
- *  - health_db.c     : owns the pedo TSDB + the sync watermark KV; provides
+ *  - health_db.c     : owns the pedo/sleep/hr/spo2 TSDBs + per-domain watermarks; provides
  *                      read-only queries used by the shell.
  *  - app_health.c    : module lifecycle. Wires events (EVT_TIME_SYNCED
  *                      arms the worker, EVT_POWER_LOW disarms it) and
@@ -74,7 +74,13 @@ int  health_db_init(void);
  * Returns 0 on success, negative on failure. */
 int  health_db_append_pedo(health_pedo_record_t *rec);
 
-/* Factory-reset the pedometer TSDB and sync watermark. The worker must be
+/* Append one record to the domain's own TSDB. The same timestamp ordering
+ * rules as pedo apply; timestamps are never adjusted. */
+int  health_db_append_sleep(health_sleep_record_t *rec);
+int  health_db_append_hr(health_hr_record_t *rec);
+int  health_db_append_spo2(health_spo2_record_t *rec);
+
+/* Factory-reset all health TSDBs and sync watermarks. The worker must be
  * stopped by the caller before this runs. */
 int  health_db_clear_all(void);
 

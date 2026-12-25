@@ -108,10 +108,28 @@ int app_health_history_commit(void);
 void app_health_history_reset_uncommitted(void);
 
 /**
+ * @brief  Per-domain history APIs for heart rate, SpO2 and sleep.
+ *
+ * Each domain has an independent TSDB, read cursor and persisted watermark
+ * (health.<domain>.synced). The caller supplies a buffer matching the domain's
+ * record type from app_health_types.h:
+ *   APP_HEALTH_DOMAIN_PEDO  -> health_pedo_record_t  (18 B)
+ *   APP_HEALTH_DOMAIN_SLEEP -> health_sleep_record_t (8 B)
+ *   APP_HEALTH_DOMAIN_HR    -> health_hr_record_t    (5 B)
+ *   APP_HEALTH_DOMAIN_SPO2  -> health_spo2_record_t  (7 B)
+ */
+int app_health_history_pending_count_domain(app_health_domain_t domain,
+                                            uint32_t *out_count);
+int app_health_history_read_domain(app_health_domain_t domain,
+                                   void *out, size_t out_size);
+int app_health_history_commit_domain(app_health_domain_t domain);
+void app_health_history_reset_uncommitted_domain(app_health_domain_t domain);
+
+/**
  * @brief  Clear all persisted and in-memory health user data for factory reset.
  *
- * Stops the acquisition worker, discards today's RAM rollup, clears the
- * pedometer TSDB and removes the sync watermark. Returns -EBUSY without
+ * Stops the acquisition worker, discards today's RAM rollup, clears all health
+ * TSDBs and removes their sync watermarks. Returns -EBUSY without
  * clearing storage if the worker does not stop in time.
  */
 int app_health_factory_reset(void);

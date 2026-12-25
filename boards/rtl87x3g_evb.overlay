@@ -14,18 +14,18 @@
 
 };
 
-/* HealthAlgorithm adds about 3 KiB of static RAM. Move 4 KiB from the
- * separate DTCM heap into the linked DTCM region. */
+/* HealthAlgorithm and the four FlashDB health TSDBs need more static RAM.
+ * Move 4 KiB from the separate DTCM heap into the linked DTCM region. */
 &dtcm {
-	reg = <0x2000b800 DT_SIZE_K(64)>;
+	reg = <0x2000b800 DT_SIZE_K(68)>;
 };
 
 &{/dtcm} {
 	/delete-node/ memory@2001a800;
 
-	heap_dtcm: memory@2001b800 {
+	heap_dtcm: memory@2001c800 {
 		device_type = "heap dtcm region";
-		reg = <0x2001b800 DT_SIZE_K(18)>;
+		reg = <0x2001c800 DT_SIZE_K(14)>;
 	};
 };
 

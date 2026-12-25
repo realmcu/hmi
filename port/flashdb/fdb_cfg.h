@@ -22,7 +22,7 @@
  *
  * This changes the on-flash TSDB sector-header and log-index layouts. Devices
  * upgrading from a build that used 32-bit timestamps must erase/recreate the
- * fdb_tsdb1 (pedo) partition as part of that breaking development upgrade.
+ * fdb_pedo partition as part of that breaking development upgrade.
  */
 #define FDB_USING_TIMESTAMP_64BIT
 

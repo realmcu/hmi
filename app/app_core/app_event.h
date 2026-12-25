@@ -46,9 +46,8 @@ extern "C" {
 #define APP_EVENT_MAX_PAYLOAD   32u
 
 /** Maximum concurrent (event_id, callback) subscriptions across the app. */
-/* App bring-up consumes most slots before audio-owned modules subscribe.
- * Keep headroom for late subscribers such as app_record and app_god. */
-#define APP_EVENT_MAX_SUBS      48u
+/* App bring-up already needs ~58 slots; keep headroom for late subscribers. */
+#define APP_EVENT_MAX_SUBS      64u
 
 /** Event id — concrete ids live in app_event_defs.h. */
 typedef uint16_t app_event_id_t;

@@ -45,6 +45,62 @@ _Static_assert(sizeof(health_pedo_record_t) == 18,
                "health_pedo_record_t must stay 18 bytes; flash layout depends on it");
 
 /* --------------------------------------------------------------
+ * Other health history domains.
+ *
+ * Each domain lives in its own FlashDB TSDB and has its own persisted
+ * read watermark; the wire layouts mirror HoneyProtocol 0x05 data records.
+ * -------------------------------------------------------------- */
+
+typedef struct
+{
+    uint32_t ts;        /* state-entry wall clock seconds */
+    uint8_t  state;     /* 0=unworn 1=deep 2=light 3=awake 4=REM */
+    uint8_t  flags;     /* bit0 = time backfilled */
+    uint16_t reserved;
+} __attribute__((packed)) health_sleep_record_t;
+
+_Static_assert(sizeof(health_sleep_record_t) == 8,
+               "health_sleep_record_t must stay 8 bytes");
+
+typedef struct
+{
+    uint32_t ts;
+    uint8_t  bpm;
+} __attribute__((packed)) health_hr_record_t;
+
+_Static_assert(sizeof(health_hr_record_t) == 5,
+               "health_hr_record_t must stay 5 bytes");
+
+typedef struct
+{
+    uint32_t ts;
+    uint8_t  current_pct;
+    uint8_t  max_pct;
+    uint8_t  min_pct;   /* 0xFF when unavailable */
+} __attribute__((packed)) health_spo2_record_t;
+
+_Static_assert(sizeof(health_spo2_record_t) == 7,
+               "health_spo2_record_t must stay 7 bytes");
+
+#define HEALTH_SLEEP_STATE_UNWORN  0x00u
+#define HEALTH_SLEEP_STATE_DEEP    0x01u
+#define HEALTH_SLEEP_STATE_LIGHT   0x02u
+#define HEALTH_SLEEP_STATE_AWAKE   0x03u
+#define HEALTH_SLEEP_STATE_REM     0x04u
+#define HEALTH_SLEEP_FLAG_BACKFILL (1u << 0)
+
+#define HEALTH_SPO2_INVALID_PCT    0xFFu
+
+/* History domain identifiers; values match HoneyProtocol 0x05 sync keys. */
+typedef enum
+{
+    APP_HEALTH_DOMAIN_PEDO  = 0x01,
+    APP_HEALTH_DOMAIN_SLEEP = 0x02,
+    APP_HEALTH_DOMAIN_HR    = 0x03,
+    APP_HEALTH_DOMAIN_SPO2  = 0x05,
+} app_health_domain_t;
+
+/* --------------------------------------------------------------
  * Aggregated view of "today so far", rendered on demand from
  * health_worker's RAM accumulator. Never persisted.
  * -------------------------------------------------------------- */

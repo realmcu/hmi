@@ -5,10 +5,13 @@
  * FAL Configuration File — eBadge Platform
  * Defines Flash device table and partition table. This file is maintained by the application project.
  *
- * Partition layout (base APP_DEFINED_SECTION_ADDR = 0x704C2000, total 60K):
- *   offset 0x0000  size 0x3000 (12K)  kvdb       (env + BF directory)
- *   offset 0x3000  size 0x5000 (20K)  fdb_tsdb1  (log)
- *   offset 0x8000  size 0x7000 (28K)  bf_data    (BF large file data area)
+ * Partition layout (base USER_DATA3_ADDR = 0x70F80000, total 512K):
+ *   offset 0x00000 size 0x04000 (16K)  kvdb       (env + BF directory)
+ *   offset 0x04000 size 0x10000 (64K)  fdb_pedo   (pedometer history)
+ *   offset 0x14000 size 0x08000 (32K)  fdb_sleep  (sleep history)
+ *   offset 0x1C000 size 0x28000 (160K) fdb_hr     (heart-rate history)
+ *   offset 0x44000 size 0x28000 (160K) fdb_spo2   (SpO2 history)
+ *   offset 0x6C000 size 0x14000 (80K)  bf_data    (BF large file data area)
  * All offset/size are 4K aligned (Flash sector boundary).
  */
 
@@ -38,23 +41,35 @@ extern const struct fal_flash_dev rtk_onchip_flash;
 /* Define this macro to tell fal_partition.c to use the static partition table below instead of dynamic partition table */
 #define FAL_PART_HAS_TABLE_CFG
 
-/* offset is relative to Flash device start address (RTK_FLASH_START_ADDR)
- * Three partitions tightly packed within APP_DEFINED_SECTION, total = 12K+20K+28K = 60K */
-#define _APP_SEC_BASE_OFFSET   (APP_DEFINED_SECTION_ADDR - RTK_FLASH_START_ADDR)
+/* Offsets are relative to the Flash device start address (RTK_FLASH_START_ADDR).
+ * FlashDB is temporarily hosted in USER_DATA3 (512K). */
+#define _FDB_SEC_BASE_OFFSET   (USER_DATA3_ADDR - RTK_FLASH_START_ADDR)
 
-#define KVDB_PART_OFFSET       (_APP_SEC_BASE_OFFSET + 0x0000)
-#define KVDB_PART_SIZE         0x3000   /* 12K */
+#define KVDB_PART_OFFSET       (_FDB_SEC_BASE_OFFSET + 0x00000)
+#define KVDB_PART_SIZE         0x04000   /* 16K */
 
-#define TSDB_PART_OFFSET       (_APP_SEC_BASE_OFFSET + 0x3000)
-#define TSDB_PART_SIZE         0x5000   /* 20K */
+#define PEDO_PART_OFFSET       (_FDB_SEC_BASE_OFFSET + 0x04000)
+#define PEDO_PART_SIZE         0x10000   /* 64K */
 
-#define BF_DATA_PART_OFFSET    (_APP_SEC_BASE_OFFSET + 0x8000)
-#define BF_DATA_PART_SIZE      0x7000   /* 28K */
+#define SLEEP_PART_OFFSET      (_FDB_SEC_BASE_OFFSET + 0x14000)
+#define SLEEP_PART_SIZE        0x08000   /* 32K */
+
+#define HR_PART_OFFSET         (_FDB_SEC_BASE_OFFSET + 0x1C000)
+#define HR_PART_SIZE           0x28000   /* 160K */
+
+#define SPO2_PART_OFFSET       (_FDB_SEC_BASE_OFFSET + 0x44000)
+#define SPO2_PART_SIZE         0x28000   /* 160K */
+
+#define BF_DATA_PART_OFFSET    (_FDB_SEC_BASE_OFFSET + 0x6C000)
+#define BF_DATA_PART_SIZE      0x14000   /* 80K */
 
 #define FAL_PART_TABLE                                                                                  \
     {                                                                                                   \
         {FAL_PART_MAGIC_WORD, "kvdb",      RTK_ONCHIP_FLASH_DEV_NAME, KVDB_PART_OFFSET,    KVDB_PART_SIZE,    0}, \
-        {FAL_PART_MAGIC_WORD, "fdb_tsdb1", RTK_ONCHIP_FLASH_DEV_NAME, TSDB_PART_OFFSET,    TSDB_PART_SIZE,    0}, \
+        {FAL_PART_MAGIC_WORD, "fdb_pedo",  RTK_ONCHIP_FLASH_DEV_NAME, PEDO_PART_OFFSET,    PEDO_PART_SIZE,    0}, \
+        {FAL_PART_MAGIC_WORD, "fdb_sleep", RTK_ONCHIP_FLASH_DEV_NAME, SLEEP_PART_OFFSET,   SLEEP_PART_SIZE,   0}, \
+        {FAL_PART_MAGIC_WORD, "fdb_hr",    RTK_ONCHIP_FLASH_DEV_NAME, HR_PART_OFFSET,      HR_PART_SIZE,      0}, \
+        {FAL_PART_MAGIC_WORD, "fdb_spo2",  RTK_ONCHIP_FLASH_DEV_NAME, SPO2_PART_OFFSET,    SPO2_PART_SIZE,    0}, \
         {FAL_PART_MAGIC_WORD, "bf_data",   RTK_ONCHIP_FLASH_DEV_NAME, BF_DATA_PART_OFFSET, BF_DATA_PART_SIZE, 0}, \
     }
 

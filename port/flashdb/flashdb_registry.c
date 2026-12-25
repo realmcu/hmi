@@ -15,17 +15,23 @@
 
 #define PEDO_LAYOUT_KEY         "flashdb.pedo_layout"
 #define PEDO_LAYOUT_VERSION     3u
-#define HEALTH_SYNCED_KEY       "health.synced"
+#define HEALTH_PEDO_SYNCED_KEY  "health.pedo.synced"
 
 /* Per-db ready flags, controlled individually so others remain usable if one db init fails. */
-static bool s_env_kvdb_ready  = false;
-static bool s_pedo_tsdb_ready = false;
+static bool s_env_kvdb_ready   = false;
+static bool s_pedo_tsdb_ready  = false;
+static bool s_sleep_tsdb_ready = false;
+static bool s_hr_tsdb_ready    = false;
+static bool s_spo2_tsdb_ready  = false;
 #ifdef FDB_USING_BF
-static bool s_asset_bf_ready  = false;
+static bool s_asset_bf_ready   = false;
 #endif
 
 static struct fdb_kvdb s_env_kvdb;    /* "env"   @ kvdb      partition */
-static struct fdb_tsdb s_pedo_tsdb;   /* "pedo"  @ fdb_tsdb1 partition */
+static struct fdb_tsdb s_pedo_tsdb;   /* "pedo"  @ fdb_pedo  partition */
+static struct fdb_tsdb s_sleep_tsdb;  /* "sleep" @ fdb_sleep partition */
+static struct fdb_tsdb s_hr_tsdb;     /* "hr"    @ fdb_hr    partition */
+static struct fdb_tsdb s_spo2_tsdb;   /* "spo2"  @ fdb_spo2  partition */
 #ifdef FDB_USING_BF
 static struct fdb_bf   s_asset_bf;    /* dir in env kvdb, data @ bf_data partition */
 #endif
@@ -51,7 +57,7 @@ static int migrate_pedo_layout(void)
         return 0;
     }
 
-    const struct fal_partition *part = fal_partition_find("fdb_tsdb1");
+    const struct fal_partition *part = fal_partition_find("fdb_pedo");
     if (part == NULL)
     {
         LOGE("pedo layout migration: partition not found");
@@ -64,7 +70,7 @@ static int migrate_pedo_layout(void)
     }
 
     uint32_t synced = 0u;
-    if (fdb_kv_set_blob(&s_env_kvdb, HEALTH_SYNCED_KEY,
+    if (fdb_kv_set_blob(&s_env_kvdb, HEALTH_PEDO_SYNCED_KEY,
                         fdb_blob_make(&blob, &synced, sizeof(synced))) != FDB_NO_ERR)
     {
         LOGE("pedo layout migration: reset sync watermark failed");
@@ -87,7 +93,8 @@ static int migrate_pedo_layout(void)
 int flashdb_registry_init(void)
 {
     /* Idempotent: return directly when all are ready; otherwise run the completion flow below. */
-    if (s_env_kvdb_ready && s_pedo_tsdb_ready
+    if (s_env_kvdb_ready && s_pedo_tsdb_ready &&
+        s_sleep_tsdb_ready && s_hr_tsdb_ready && s_spo2_tsdb_ready
 #ifdef FDB_USING_BF
         && s_asset_bf_ready
 #endif
@@ -117,7 +124,8 @@ int flashdb_registry_init(void)
         s_env_kvdb_ready = true;
     }
 
-    /* 3. TSDB -- the "pedo" database. Each record is max 128 bytes; get_time is hooked to the RTC. */
+    /* 3. TSDBs -- each domain has its own partition, max record length and
+     * independent timeline. get_time is hooked to the RTC. */
     if (!s_pedo_tsdb_ready)
     {
         if (migrate_pedo_layout() != 0)
@@ -125,7 +133,7 @@ int flashdb_registry_init(void)
             return -3;
         }
 
-        fdb_err_t ret = fdb_tsdb_init(&s_pedo_tsdb, "pedo", "fdb_tsdb1",
+        fdb_err_t ret = fdb_tsdb_init(&s_pedo_tsdb, "pedo", "fdb_pedo",
                                       flashdb_get_time, 128, NULL);
         if (ret != FDB_NO_ERR)
         {
@@ -133,6 +141,42 @@ int flashdb_registry_init(void)
             return -4;
         }
         s_pedo_tsdb_ready = true;
+    }
+
+    if (!s_sleep_tsdb_ready)
+    {
+        fdb_err_t ret = fdb_tsdb_init(&s_sleep_tsdb, "sleep", "fdb_sleep",
+                                      flashdb_get_time, 64, NULL);
+        if (ret != FDB_NO_ERR)
+        {
+            LOGE("fdb_tsdb_init(sleep) failed, ret=%d", (int)ret);
+            return -5;
+        }
+        s_sleep_tsdb_ready = true;
+    }
+
+    if (!s_hr_tsdb_ready)
+    {
+        fdb_err_t ret = fdb_tsdb_init(&s_hr_tsdb, "hr", "fdb_hr",
+                                      flashdb_get_time, 64, NULL);
+        if (ret != FDB_NO_ERR)
+        {
+            LOGE("fdb_tsdb_init(hr) failed, ret=%d", (int)ret);
+            return -6;
+        }
+        s_hr_tsdb_ready = true;
+    }
+
+    if (!s_spo2_tsdb_ready)
+    {
+        fdb_err_t ret = fdb_tsdb_init(&s_spo2_tsdb, "spo2", "fdb_spo2",
+                                      flashdb_get_time, 64, NULL);
+        if (ret != FDB_NO_ERR)
+        {
+            LOGE("fdb_tsdb_init(spo2) failed, ret=%d", (int)ret);
+            return -7;
+        }
+        s_spo2_tsdb_ready = true;
     }
 
 #ifdef FDB_USING_BF
@@ -144,16 +188,16 @@ int flashdb_registry_init(void)
         if (ret != FDB_NO_ERR)
         {
             LOGE("fdb_bf_init(asset) failed, ret=%d", (int)ret);
-            return -5;
+            return -8;
         }
         s_asset_bf_ready = true;
     }
 #endif
 
 #ifdef FDB_USING_BF
-    LOGI("FlashDB registry ready (partitions=%d, kvdb=env, tsdb=pedo, bf=asset)", part_cnt);
+    LOGI("FlashDB registry ready (partitions=%d, kvdb=env, tsdb=pedo/sleep/hr/spo2, bf=asset)", part_cnt);
 #else
-    LOGI("FlashDB registry ready (partitions=%d, kvdb=env, tsdb=pedo)", part_cnt);
+    LOGI("FlashDB registry ready (partitions=%d, kvdb=env, tsdb=pedo/sleep/hr/spo2)", part_cnt);
 #endif
     return 0;
 }
@@ -174,6 +218,33 @@ fdb_tsdb_t flashdb_registry_get_pedo_tsdb(void)
         return NULL;
     }
     return &s_pedo_tsdb;
+}
+
+fdb_tsdb_t flashdb_registry_get_sleep_tsdb(void)
+{
+    if (!s_sleep_tsdb_ready && flashdb_registry_init() != 0)
+    {
+        return NULL;
+    }
+    return &s_sleep_tsdb;
+}
+
+fdb_tsdb_t flashdb_registry_get_hr_tsdb(void)
+{
+    if (!s_hr_tsdb_ready && flashdb_registry_init() != 0)
+    {
+        return NULL;
+    }
+    return &s_hr_tsdb;
+}
+
+fdb_tsdb_t flashdb_registry_get_spo2_tsdb(void)
+{
+    if (!s_spo2_tsdb_ready && flashdb_registry_init() != 0)
+    {
+        return NULL;
+    }
+    return &s_spo2_tsdb;
 }
 
 #ifdef FDB_USING_BF
