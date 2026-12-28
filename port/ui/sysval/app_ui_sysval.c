@@ -195,6 +195,11 @@ static void publish_health_state(void)
                 (int32_t)app_health_get_heart_rate_status());
     publish_int(GUI_SYSVAL_KEY_HEALTH_SPO2_STATUS,
                 (int32_t)app_health_get_spo2_status());
+    uint8_t spo2 = 0u;
+    if (app_health_get_spo2(&spo2, NULL, NULL, NULL))
+    {
+        publish_int(GUI_SYSVAL_KEY_HEALTH_SPO2, spo2);
+    }
     publish_int(GUI_SYSVAL_KEY_SENSOR_PPG_STATE,
                 (int32_t)app_health_get_ppg_state());
     publish_int(GUI_SYSVAL_KEY_SENSOR_ACCELEROMETER_STATE,
@@ -301,6 +306,13 @@ static void on_health_updated(app_event_id_t id, const void *payload,
 
 static void on_health_hr_updated(app_event_id_t id, const void *payload,
                                  size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    publish_health_state();
+}
+
+static void on_health_spo2_updated(app_event_id_t id, const void *payload,
+                                   size_t len, void *user)
 {
     (void)id; (void)payload; (void)len; (void)user;
     publish_health_state();
@@ -487,6 +499,7 @@ static int app_ui_sysval_init(void)
         app_event_subscribe(EVT_POWER_CHARGING, on_power_charging, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_STEPS_UPDATED, on_health_updated, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_HR_UPDATED, on_health_hr_updated, NULL) != 0 ||
+        app_event_subscribe(EVT_HEALTH_SPO2_UPDATED, on_health_spo2_updated, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_SYNC_STATUS, on_health_sync_status, NULL) != 0 ||
         app_event_subscribe(EVT_SETTING_CHANGED, on_setting_changed, NULL) != 0 ||
         app_event_subscribe(EVT_BIND_CONFIRM_REQUEST, on_bind_confirm_request, NULL) != 0 ||

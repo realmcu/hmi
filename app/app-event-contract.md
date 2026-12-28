@@ -132,6 +132,7 @@ responses it needs for L2 replies.
 | app_protocol | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `uint8_t[2]`: `[0]` op (`APP_HEALTH_OP_*`), `[1]` `app_health_domain_t` (COUNT/NEXT/COMMIT; omitted means PEDO) | Health sync / factory code needs one multi-domain history record or today's rollup |
 | app_protocol | `EVT_HEALTH_SYNC_STATUS` (`0x1102`) | `uint8_t` `watch_l2_health_sync_state_t` | Sync session state changed (count / transfer / wait-ACK / commit / idle) |
 | app_protocol | `EVT_NOTIFY_FIND_WATCH_TIMEOUT` (`0x1400`) | none | 0x04 find-watch timer fired (ISR); app_task stops the vibration and sends 0x31 reason 0x01 |
+| app_protocol | `EVT_MEASURE_TICK` (`0x1500`) | none | 0x11 1 Hz measurement tick timer fired (ISR); app_task pushes the realtime HR / SpO2 key |
 
 ### Subscribe
 
@@ -151,6 +152,7 @@ responses it needs for L2 replies.
 | app_protocol | `EVT_TIME_TICK_1MIN` (`0x0304`) | `on_time_tick_1min` (sport) | Push the 0x61 today aggregate while connected |
 | app_protocol | `EVT_IMU_SAMPLE` (`0x1200`) | `on_imu_sample` | Fill the 0x17 20-sample window / stream batch |
 | app_protocol | `EVT_NOTIFY_FIND_WATCH_TIMEOUT` (`0x1400`) | `on_find_watch_timeout` | Stop the find-watch vibration and send 0x31 on timeout |
+| app_protocol | `EVT_MEASURE_TICK` (`0x1500`) | `on_measure_tick` | Push 0x06 / 0x10 / 0x29 realtime heart rate or SpO2 while a measurement is active |
 
 ## app_health
 
@@ -164,6 +166,7 @@ low battery and starts again once `EVT_POWER_LEVEL` reaches 25%.
 | --- | --- | --- | --- |
 | app_health | `EVT_HEALTH_STEPS_UPDATED` (`0x0500`) | `uint32_t` steps | On worker start, after each 15-minute TSDB append, on a day change and when an unbind discards the totals; steady-state updates are limited to 1 Hz |
 | app_health | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `uint8_t` bpm, 0 when no valid result | Any health state change: HR value, wear state, reading status, sensor state |
+| app_health | `EVT_HEALTH_SPO2_UPDATED` (`0x0502`) | `uint8_t` percent | SpO2 spot measurement produced a new percentage |
 | app_health | `EVT_HEALTH_DATA_RSP` (`0x1101`) | 28 bytes: `[0]` op, `[1:2]` status `int16`, `[3:6]` count `uint32`, `[7]` data length, `[8:25]` record, or today `[8:11]` steps / `[12:15]` distance / `[16:19]` calories / `[20:21]` active minutes / `[22]` HR bpm / `[23:26]` HR ts | Answering `EVT_HEALTH_DATA_REQ` |
 | app_health | `EVT_IMU_SAMPLE` (`0x1200`) | `int16_t[6]` accel x/y/z (512 LSB/g), gyro x/y/z (8.75 mdps/LSB) | Once per drained gsensor sample while the health worker is running; gyro axes are zero on the 3-axis SC7A20-A board |
 
@@ -368,6 +371,7 @@ None.
 | ui_sysval | `EVT_POWER_CHARGING` (`0x0202`) | `on_power_charging` | Charging key |
 | ui_sysval | `EVT_HEALTH_STEPS_UPDATED` (`0x0500`) | `on_health_updated` | Steps/distance/calories keys |
 | ui_sysval | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `on_health_hr_updated` | Re-reads and publishes heart-rate, wearing, reading-status and sensor-state keys |
+| ui_sysval | `EVT_HEALTH_SPO2_UPDATED` (`0x0502`) | `on_health_spo2_updated` | Re-reads and publishes the SpO2 value and status keys |
 | ui_sysval | `EVT_BLE_CONNECTED` (`0x0100`) | `on_ble_connected` | Connectivity key |
 | ui_sysval | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` | Connectivity key |
 | ui_sysval | `EVT_MEDIA_STATE_CHANGED` (`0x0600`) | `on_media_state` | Playback state key |
@@ -384,8 +388,7 @@ Defined in `app_event_defs.h` but with no publisher and/or no subscriber today:
 
 | Event | Status |
 | --- | --- |
-| `EVT_SETTING_CHANGED` (`0x0400`) | no publisher, no subscriber |
-| `EVT_HEALTH_SPO2_UPDATED` (`0x0502`) | no publisher, no subscriber |
+| `EVT_SETTING_CHANGED` (`0x0400`) | published by app_setting, subscribed by app_protocol and ui_sysval |
 | `EVT_NOTIFY_NEW` / `EVT_NOTIFY_REMOVED` / `EVT_NOTIFY_CLEARED` (`0x0800`-`0x0802`) | no publisher, no subscriber |
 | `EVT_PHONE_RING` (`0x0701`) | published, no subscriber |
 | `EVT_VAD_ACTIVITY` (`0x0F00`) | published, no subscriber |

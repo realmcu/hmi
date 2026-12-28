@@ -5,9 +5,8 @@
  * product policy: battery-conscious spot measurements, the Vcare PPG->BPM
  * algorithm, pulse/off-skin gating, and the app-layer state exposed to UI.
  *
- * SpO2 remains raw red/IR in this firmware. The referenced project does not
- * contain a validated percentage algorithm, so this module deliberately does
- * not fabricate a medical value from an uncalibrated ratio.
+ * SpO2 runs the Vcare VC30FS percentage algorithm over the 25 Hz red/IR
+ * stream; the raw pair is still kept for diagnostics.
  */
 
 #include "health_hrm.h"
@@ -27,6 +26,7 @@
 #include "posix_port.h"
 #include "ioctls/posix_ioctl_hrm.h"
 #include "vc_hr_algo.h"
+#include "vc_spo2_algo.h"
 
 APP_LOG_MODULE_REGISTER(health_hrm);
 
@@ -53,6 +53,13 @@ APP_LOG_MODULE_REGISTER(health_hrm);
 
 /* SpO2 wear gate: polls in HR mode, ~800 ms apart, before switching mode. */
 #define HRM_SPO2_GATE_POLLS      4u
+
+/* The VC30FS SpO2 algorithm fills a 250-sample window (10 s at 25 Hz) before
+ * its first output and refreshes every 50 samples; 20 s gives a stable value. */
+#define HRM_SPO2_SAMPLE_HZ       25u
+#define HRM_SPO2_SAMPLE_MS       (1000u / HRM_SPO2_SAMPLE_HZ)
+#define HRM_SPO2_WINDOW_MS       20000u
+#define HRM_SPO2_MAX_BAD_READS   25u
 
 /* The driver calls it not worn below ps=128. Watched: off-wrist ps<=12,
  * strong light drops ps to ~86, so a mid PS means partial contact. */
@@ -228,10 +235,10 @@ static bool hr_has_result(void)
     return valid;
 }
 
-static bool spo2_has_raw(void)
+static bool spo2_has_pct(void)
 {
     uint32_t key = os_lock();
-    bool valid = s_state.spo2_raw_valid;
+    bool valid = s_state.spo2_valid;
     os_unlock(key);
     return valid;
 }
@@ -266,6 +273,33 @@ static void publish_spo2_raw(uint16_t red, uint16_t ir)
     s_state.last_error = 0;
     os_unlock(key);
     notify_health_changed();
+}
+
+static void clear_spo2_pct(void)
+{
+    uint32_t key = os_lock();
+    s_state.spo2_valid = false;
+    s_state.spo2_pct = 0u;
+    s_state.spo2_max_pct = 0u;
+    s_state.spo2_min_pct = 0u;
+    os_unlock(key);
+}
+
+static void publish_spo2_pct(uint8_t pct, uint8_t max_pct, uint8_t min_pct)
+{
+    uint32_t key = os_lock();
+    const bool changed = !s_state.spo2_valid || s_state.spo2_pct != pct;
+    s_state.spo2_valid = true;
+    s_state.spo2_pct = pct;
+    s_state.spo2_max_pct = max_pct;
+    s_state.spo2_min_pct = min_pct;
+    s_state.last_error = 0;
+    os_unlock(key);
+
+    if (changed)
+    {
+        (void)app_event_publish(EVT_HEALTH_SPO2_UPDATED, &pct, sizeof(pct));
+    }
 }
 
 static bool get_ioctl_state(posix_hrm_status_t *status)
@@ -437,6 +471,10 @@ static void hr_spot(void)
             state_set_hr_status(frame.ps >= HRM_CONTACT_PS_MIN
                                     ? APP_HEALTH_READING_BAD_CONTACT
                                     : APP_HEALTH_READING_NOT_WORN);
+            /* A settled off-wrist result will not produce a pulse. Stop now
+             * instead of holding the shared PPG service for the full 60 s,
+             * which would delay queued SpO2 acquisitions. */
+            break;
         }
 
         if (session.worn && frame.count > 0u)
@@ -590,9 +628,14 @@ static void spo2_spot(void)
     state_set_error(0);
     state_set_spo2_measuring(true);
     state_set_spo2_status(APP_HEALTH_READING_PENDING);
+    clear_spo2_pct();
 
     const spo2_gate_t gate = spo2_wear_gate();
-    bool ok = false;
+    bool have_pct = false;
+    uint8_t pct = 0u;
+    uint8_t pct_min = 0u;
+    uint8_t pct_max = 0u;
+
     if (gate == SPO2_GATE_WORN)
     {
         if (open_mode(POSIX_HRM_MODE_SPO2) != 0)
@@ -603,25 +646,85 @@ static void spo2_spot(void)
         }
         else
         {
-            posix_hrm_spo2_t sample = {0};
-            for (uint8_t i = 0; i < 10u && !s_suspended && !s_stop_spo2; i++)
+            uint16_t last_red = 0u;
+            uint16_t last_ir = 0u;
+            bool raw_ok = false;
+            uint32_t samples = 0u;
+            uint32_t bad_reads = 0u;
+            spo2AlgoInit_16bit();
+
+            const uint32_t started_ms = (uint32_t)os_sys_time_get();
+            uint32_t next_ms = started_ms;
+            while (!s_suspended && !s_stop_spo2 &&
+                   (uint32_t)((uint32_t)os_sys_time_get() - started_ms) <
+                       HRM_SPO2_WINDOW_MS)
             {
-                if (posix_ioctl(s_fd, POSIX_HRM_IOCTL_READ_SPO2, &sample) == POSIX_OK &&
+                posix_hrm_spo2_t sample = {0};
+                if (posix_ioctl(s_fd, POSIX_HRM_IOCTL_READ_SPO2, &sample) ==
+                        POSIX_OK &&
                     (sample.red != 0u || sample.ir != 0u))
                 {
-                    ok = true;
+                    raw_ok = true;
+                    bad_reads = 0u;
+                    samples++;
+                    last_red = sample.red;
+                    last_ir = sample.ir;
+
+                    const int32_t v = spo2Algo_16bit((int32_t)sample.red,
+                                                       (int32_t)sample.ir, 1);
+                    if (v > 0 && v <= 100)
+                    {
+                        have_pct = true;
+                        pct = (uint8_t)v;
+                        if (pct_min == 0u || pct < pct_min)
+                        {
+                            pct_min = pct;
+                        }
+                        if (pct_max == 0u || pct > pct_max)
+                        {
+                            pct_max = pct;
+                        }
+                        if (state_spo2_status_is(APP_HEALTH_READING_PENDING))
+                        {
+                            state_set_spo2_status(APP_HEALTH_READING_VALID);
+                        }
+                        publish_spo2_pct(pct, pct_max, pct_min);
+                    }
+                }
+                else if (++bad_reads >= HRM_SPO2_MAX_BAD_READS)
+                {
+                    APP_LOGW("SpO2 read failed %u times in a row",
+                             (unsigned)bad_reads);
                     break;
                 }
-                os_delay(100u);
+
+                next_ms += HRM_SPO2_SAMPLE_MS;
+                const uint32_t now_ms = (uint32_t)os_sys_time_get();
+                if ((int32_t)(next_ms - now_ms) > 0)
+                {
+                    os_delay(next_ms - now_ms);
+                }
+                else
+                {
+                    next_ms = now_ms;
+                }
             }
             close_sensor();
 
-            if (ok)
+            if (raw_ok)
             {
-                publish_spo2_raw(sample.red, sample.ir);
-                APP_LOGI("SpO2 raw red=%u ir=%u", sample.red, sample.ir);
-                /* No calibrated percentage yet; IL5BYO switches this to VALID. */
-                state_set_spo2_status(APP_HEALTH_READING_UNSUPPORTED);
+                publish_spo2_raw(last_red, last_ir);
+            }
+            if (have_pct)
+            {
+                APP_LOGI("SpO2 pct=%u min=%u max=%u samples=%u",
+                         (unsigned)pct, (unsigned)pct_min,
+                         (unsigned)pct_max, (unsigned)samples);
+            }
+            else if (raw_ok)
+            {
+                APP_LOGW("SpO2 algo gave no value (%u samples)",
+                         (unsigned)samples);
             }
             else if (!s_suspended && !s_stop_spo2)
             {
@@ -632,18 +735,19 @@ static void spo2_spot(void)
         }
     }
 
-    const bool has_raw = spo2_has_raw();
-    if (s_suspended)
+    if (have_pct)
     {
-        state_set_spo2_status(has_raw ? APP_HEALTH_READING_UNSUPPORTED
-                                      : APP_HEALTH_READING_SUSPENDED);
+        state_set_spo2_status(APP_HEALTH_READING_VALID);
+    }
+    else if (s_suspended)
+    {
+        state_set_spo2_status(APP_HEALTH_READING_SUSPENDED);
     }
     else if (s_stop_spo2)
     {
-        state_set_spo2_status(has_raw ? APP_HEALTH_READING_UNSUPPORTED
-                                      : APP_HEALTH_READING_NONE);
+        state_set_spo2_status(APP_HEALTH_READING_NONE);
     }
-    else if (!ok && state_spo2_status_is(APP_HEALTH_READING_PENDING))
+    else if (state_spo2_status_is(APP_HEALTH_READING_PENDING))
     {
         state_set_spo2_status(APP_HEALTH_READING_TIMEOUT);
     }
@@ -794,7 +898,7 @@ void health_hrm_start_spo2(void)
 {
     if (s_suspended)
     {
-        state_set_spo2_status(spo2_has_raw() ? APP_HEALTH_READING_UNSUPPORTED
+        state_set_spo2_status(spo2_has_pct() ? APP_HEALTH_READING_VALID
                                              : APP_HEALTH_READING_SUSPENDED);
         return;
     }
@@ -817,7 +921,7 @@ void health_hrm_stop_spo2(void)
 
     if (!active && requested)
     {
-        state_set_spo2_status(spo2_has_raw() ? APP_HEALTH_READING_UNSUPPORTED
+        state_set_spo2_status(spo2_has_pct() ? APP_HEALTH_READING_VALID
                                              : APP_HEALTH_READING_NONE);
     }
 }

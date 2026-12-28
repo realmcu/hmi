@@ -27,6 +27,10 @@ typedef struct
     bool spo2_raw_valid;
     uint16_t spo2_red;
     uint16_t spo2_ir;
+    bool spo2_valid;
+    uint8_t spo2_pct;
+    uint8_t spo2_max_pct;
+    uint8_t spo2_min_pct;
     int last_error;
 } app_health_hrm_state_t;
 

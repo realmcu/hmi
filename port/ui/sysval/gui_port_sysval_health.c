@@ -14,6 +14,12 @@
 #else
 #define SYSVAL_HAVE_HEALTH_SYNC 0
 #endif
+#if __has_include("watch_l2_cmd_measure.h")
+#include "watch_l2_cmd_measure.h"
+#define SYSVAL_HAVE_MEASURE 1
+#else
+#define SYSVAL_HAVE_MEASURE 0
+#endif
 #include "app_ui_sysval.h"
 
 #include "app_setting.h"
@@ -22,6 +28,7 @@
 #include "gui_sysval_keys.h"
 
 #include <os_sched.h>
+#include <os_sync.h>
 
 #include <errno.h>
 #include <stdio.h>
@@ -226,7 +233,17 @@ static void set_heart_rate_measuring(const gui_sysval_value_t *value,
                                      gui_sysval_request_t *request)
 {
     const bool measuring = value != NULL && value->data.b;
-#if SYSVAL_HAVE_HEALTH
+#if SYSVAL_HAVE_MEASURE
+    if (measuring)
+    {
+        (void)watch_l2_measure_start_heart_rate(
+            WATCH_L2_MEAS_INITIATOR_WATCH);
+    }
+    else
+    {
+        (void)watch_l2_measure_stop_heart_rate();
+    }
+#elif SYSVAL_HAVE_HEALTH
     if (measuring)
     {
         app_health_start_heart_rate();
@@ -324,6 +341,23 @@ static void get_spo2_measuring(gui_sysval_request_t *request)
 #endif
 }
 
+static void get_spo2(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    uint8_t pct = 0u;
+    if (app_health_get_spo2(&pct, NULL, NULL, NULL))
+    {
+        gui_port_sysval_respond_int(request, pct);
+    }
+    else
+    {
+        gui_port_sysval_respond_error(request);
+    }
+#else
+    gui_port_sysval_respond_error(request);
+#endif
+}
+
 static void set_spo2_measuring(const gui_sysval_value_t *value,
                                gui_sysval_request_t *request)
 {
@@ -417,7 +451,7 @@ static gui_sysval_adapter_t wearing_adapter = {
 static gui_sysval_adapter_t spo2_adapter = {
     .key = GUI_SYSVAL_KEY_HEALTH_SPO2,
     .type = GUI_SYSVAL_TYPE_INT,
-    .get_request = get_unavailable,
+    .get_request = get_spo2,
 };
 
 static gui_sysval_adapter_t spo2_measuring_adapter = {

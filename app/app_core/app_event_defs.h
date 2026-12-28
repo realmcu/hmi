@@ -193,6 +193,14 @@ enum
      * timer ISR. Stopping the vibration and sending 0x31 then run on app_task.
      */
     EVT_NOTIFY_FIND_WATCH_TIMEOUT = 0x1400, /* payload: none */
+
+    /* L2 0x11 measurement (0x1500~)
+     *
+     * The 0x11 handler runs a 1 Hz tick timer while a measurement is active
+     * and publishes this from the timer ISR. The app_task subscriber pushes
+     * the realtime key (0x06 for spot heart rate, 0x29 for continuous HR).
+     */
+    EVT_MEASURE_TICK = 0x1500, /* payload: none */
 };
 
 #ifdef __cplusplus

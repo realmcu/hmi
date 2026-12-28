@@ -36,6 +36,7 @@
 #include <string.h>
 #include <time.h>
 #include <os_sched.h>
+#include <os_sync.h>
 #include <os_timer.h>
 
 #define HEALTH_SYNC_DOMAIN_COUNT  WATCH_L2_HEALTH_DOMAIN_COUNT

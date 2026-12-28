@@ -211,6 +211,30 @@ bool app_health_get_spo2_raw(uint16_t *red, uint16_t *ir, bool *measuring)
     return state.spo2_raw_valid;
 }
 
+bool app_health_get_spo2(uint8_t *current_pct, uint8_t *max_pct,
+                         uint8_t *min_pct, bool *measuring)
+{
+    app_health_hrm_state_t state;
+    health_hrm_get_state(&state);
+    if (measuring != NULL)
+    {
+        *measuring = state.spo2_measuring;
+    }
+    if (current_pct != NULL)
+    {
+        *current_pct = state.spo2_pct;
+    }
+    if (max_pct != NULL)
+    {
+        *max_pct = state.spo2_max_pct;
+    }
+    if (min_pct != NULL)
+    {
+        *min_pct = state.spo2_min_pct;
+    }
+    return state.spo2_valid;
+}
+
 void app_health_start_heart_rate(void)
 {
     health_hrm_start_heart_rate();

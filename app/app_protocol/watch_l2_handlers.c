@@ -4,6 +4,7 @@
 #include "watch_l2_cmd_bind.h"
 #include "watch_l2_cmd_notify.h"
 #include "watch_l2_cmd_health.h"
+#include "watch_l2_cmd_measure.h"
 #include "watch_l2_cmd_factory.h"
 #include "watch_l2_cmd_control.h"
 #include "watch_l2_cmd_log.h"
@@ -40,6 +41,7 @@ static int watch_l2_handlers_register(void)
     watch_l2_bind_register();
     watch_l2_notify_register();
     watch_l2_health_register();
+    watch_l2_measure_register();
     watch_l2_factory_register();
     watch_l2_control_register();
     watch_l2_log_register();

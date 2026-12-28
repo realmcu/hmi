@@ -17,6 +17,7 @@
 #define WATCH_L2_CMD_STREAM       0x0eu   /* live video stream */
 #define WATCH_L2_CMD_REMOTE       0x0fu   /* remote camera control */
 #define WATCH_L2_CMD_FILE_XFER    0x10u   /* file transfer */
+#define WATCH_L2_CMD_MEASURE      0x11u   /* spot / real-time measurement */
 #define WATCH_L2_CMD_MODEL        0x12u   /* canonical app-model snapshot */
 #define WATCH_L2_CMD_RECORD       0x14u   /* microphone recording upload */
 #define WATCH_L2_CMD_GOD_MODE     0x15u   /* privileged debug operations */

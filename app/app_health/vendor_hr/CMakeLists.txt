@@ -31,5 +31,22 @@ add_library(vc_hr_algo STATIC IMPORTED GLOBAL)
 set_target_properties(vc_hr_algo PROPERTIES IMPORTED_LOCATION "${VC_HR_LIB_OUT}")
 add_dependencies(vc_hr_algo vc_hr_algo_archive)
 
+set(VC_SPO2_LIB_SRC "${CMAKE_CURRENT_SOURCE_DIR}/lib_spo2_VC30FS_int_limit_ed01_KeilM4_NA_01.lib")
+
+# The SpO2 archive is built with armclang and already uses standard
+# .rodata/.data sections (no ARMCC .constdata / .arm_vfe_header), so it is
+# linked as-is.
+add_library(vc_spo2_algo STATIC IMPORTED GLOBAL)
+set_target_properties(vc_spo2_algo PROPERTIES IMPORTED_LOCATION "${VC_SPO2_LIB_SRC}")
+
+# The archive was built for the base AAPCS (no Tag_ABI_VFP_args) but contains
+# no FP instructions or float arguments at all. Relax the VFP-argument ABI
+# check on the Zephyr link stages that include it.
+foreach(_zephyr_ld_target zephyr_pre0 zephyr_pre1 zephyr_prebuilt zephyr_final zephyr)
+    if(TARGET ${_zephyr_ld_target})
+        target_link_options(${_zephyr_ld_target} PRIVATE "-Wl,--no-warn-mismatch")
+    endif()
+endforeach()
+
 target_include_directories(${APP_TARGET_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(${APP_TARGET_NAME} PRIVATE vc_hr_algo)
+target_link_libraries(${APP_TARGET_NAME} PRIVATE vc_hr_algo vc_spo2_algo)

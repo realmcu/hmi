@@ -21,9 +21,14 @@ bool app_health_get_heart_rate_age(uint32_t *age_s);
  * only evaluated while a heart-rate measurement is running. */
 bool app_health_get_wearing(bool *wearing);
 
-/** Latest raw SpO2 red/IR sample. No percentage is published without a
- * validated SpO2 algorithm. */
+/** Latest raw SpO2 red/IR sample pair, kept for diagnostics. */
 bool app_health_get_spo2_raw(uint16_t *red, uint16_t *ir, bool *measuring);
+
+/** Latest SpO2 percentage and whether a spot measurement is running.
+ * max_pct / min_pct receive the highest / lowest valid value of the result.
+ * Returns false when no validated percentage exists yet. */
+bool app_health_get_spo2(uint8_t *current_pct, uint8_t *max_pct,
+                         uint8_t *min_pct, bool *measuring);
 
 /** Accelerometer and PPG assembly / runtime state (app_health_sensor_state_t). */
 app_health_sensor_state_t app_health_get_accel_state(void);

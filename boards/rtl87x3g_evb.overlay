@@ -14,18 +14,20 @@
 
 };
 
-/* HealthAlgorithm and the four FlashDB health TSDBs need more static RAM.
- * Move 4 KiB from the separate DTCM heap into the linked DTCM region. */
+/* HealthAlgorithm, the four FlashDB health TSDBs and the VC30FS SpO2
+ * algorithm (two 1000-byte PPG windows plus calibration state) need more
+ * static RAM. Move another 4 KiB from the separate DTCM heap into the linked
+ * DTCM region. */
 &dtcm {
-	reg = <0x2000b800 DT_SIZE_K(68)>;
+	reg = <0x2000b800 DT_SIZE_K(72)>;
 };
 
 &{/dtcm} {
 	/delete-node/ memory@2001a800;
 
-	heap_dtcm: memory@2001c800 {
+	heap_dtcm: memory@2001d800 {
 		device_type = "heap dtcm region";
-		reg = <0x2001c800 DT_SIZE_K(14)>;
+		reg = <0x2001d800 DT_SIZE_K(10)>;
 	};
 };
 
