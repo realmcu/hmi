@@ -244,7 +244,9 @@ static void on_setting_changed(app_event_id_t id, const void *payload,
     const uint8_t setting_id = *(const uint8_t *)payload;
     if (setting_id == APP_SETTING_ID_LANGUAGE ||
         setting_id == APP_SETTING_ID_DISPLAY_FORMAT ||
-        setting_id == APP_SETTING_ID_USER_PROFILE)
+        setting_id == APP_SETTING_ID_USER_PROFILE ||
+        setting_id == APP_SETTING_ID_BRIGHTNESS ||
+        setting_id == APP_SETTING_ID_SCREEN_TIMEOUT)
     {
         publish_setting_state();
     }

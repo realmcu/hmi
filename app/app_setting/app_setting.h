@@ -25,7 +25,27 @@ extern "C" {
 #define APP_SETTING_ID_GOAL            0x11u
 #define APP_SETTING_ID_HANDEDNESS      0x12u
 #define APP_SETTING_ID_FEMALE_HEALTH   0x13u
+#define APP_SETTING_ID_BRIGHTNESS      0x20u
+#define APP_SETTING_ID_SCREEN_TIMEOUT  0x21u
 #define APP_SETTING_ID_HEALTH_DISPLAY  0x25u
+#define APP_SETTING_ID_HEALTH_HR_AUTO       0x40u
+#define APP_SETTING_ID_HEALTH_HR_ALERT      0x41u
+#define APP_SETTING_ID_HEALTH_HRV_AUTO      0x44u
+#define APP_SETTING_ID_HEALTH_HRV_ALERT     0x45u
+#define APP_SETTING_ID_HEALTH_BP_AUTO       0x48u
+#define APP_SETTING_ID_HEALTH_BP_ALERT      0x49u
+#define APP_SETTING_ID_HEALTH_BP_UNIT       0x4Au
+#define APP_SETTING_ID_HEALTH_GLUCOSE_AUTO  0x4Cu
+#define APP_SETTING_ID_HEALTH_GLUCOSE_ALERT 0x4Du
+#define APP_SETTING_ID_HEALTH_GLUCOSE_UNIT  0x4Eu
+#define APP_SETTING_ID_HEALTH_SPO2_AUTO     0x50u
+#define APP_SETTING_ID_HEALTH_SPO2_ALERT    0x51u
+#define APP_SETTING_ID_HEALTH_STRESS_AUTO   0x54u
+#define APP_SETTING_ID_HEALTH_STRESS_ALERT  0x55u
+#define APP_SETTING_ID_HEALTH_TEMP_AUTO     0x58u
+#define APP_SETTING_ID_HEALTH_TEMP_ALERT    0x59u
+#define APP_SETTING_ID_HEALTH_TEMP_UNIT     0x5Au
+#define APP_SETTING_ID_HEALTH_HEAT_AUTO     0x5Cu
 #define APP_SETTING_ID_INTERVAL        0x61u
 #define APP_SETTING_ID_NOTIFY_SWITCH   0x80u
 #define APP_SETTING_ID_WEATHER         0x90u
@@ -51,6 +71,12 @@ extern "C" {
  * protocol defaults (MM-DD, metric, kg). */
 #define APP_SETTING_DEFAULT_HOUR_FORMAT APP_SETTING_HOUR_FORMAT_12H
 
+#define APP_SETTING_BRIGHTNESS_DEFAULT       100u
+#define APP_SETTING_BRIGHTNESS_MAX           100u
+#define APP_SETTING_SCREEN_TIMEOUT_DEFAULT_S 10u
+#define APP_SETTING_SCREEN_TIMEOUT_MIN_S     1u
+#define APP_SETTING_SCREEN_TIMEOUT_MAX_S     255u
+
 typedef struct
 {
     uint8_t hour_format;
@@ -74,6 +100,14 @@ typedef struct
 #define APP_SETTING_NOTIFY_SWITCH_LEN    16u
 #define APP_SETTING_WEATHER_MAX_LEN      128u
 
+/* HoneyProtocol 0x02 health monitor / alert / unit settings. */
+#define APP_SETTING_HEALTH_MONITOR_LEN       7u
+#define APP_SETTING_HEALTH_ALERT_LEN         10u
+#define APP_SETTING_HEALTH_MONITOR_COUNT     8u
+#define APP_SETTING_HEALTH_ALERT_COUNT       7u
+#define APP_SETTING_HEALTH_UNIT_COUNT        3u
+#define APP_SETTING_HEALTH_INTERVAL_MAX_MIN  1440u
+
 /* Health types this product can display (HoneyProtocol 0x05 type codes):
  * activity 1, sleep 2, heart rate 3, SpO2 5. */
 #define APP_SETTING_HEALTH_DISPLAY_SUPPORTED 0x0000002Eu
@@ -86,6 +120,32 @@ typedef struct
     uint32_t distance_m;
     uint16_t active_minutes;
 } app_setting_goal_t;
+
+/* 0x02 health auto-monitor config. The protocol wire layout is 7 bytes:
+ * enable, start hour/minute, end hour/minute, interval u16 minutes. */
+typedef struct
+{
+    uint8_t  enabled;
+    uint8_t  start_hour;
+    uint8_t  start_minute;
+    uint8_t  end_hour;
+    uint8_t  end_minute;
+    uint16_t interval_minutes;
+} app_setting_health_monitor_t;
+
+/* 0x02 health alert config. The protocol wire layout is 10 bytes:
+ * high enable + u16 threshold, low enable + u16 threshold, 4 time bytes. */
+typedef struct
+{
+    uint8_t  high_enabled;
+    uint16_t high_threshold;
+    uint8_t  low_enabled;
+    uint16_t low_threshold;
+    uint8_t  start_hour;
+    uint8_t  start_minute;
+    uint8_t  end_hour;
+    uint8_t  end_minute;
+} app_setting_health_alert_t;
 
 const uint8_t *app_setting_supported_languages(size_t *count);
 bool app_setting_language_supported(uint8_t language);
@@ -101,6 +161,12 @@ bool app_setting_set_display_format(
 
 uint8_t app_setting_get_power_save(void);
 bool app_setting_set_power_save(uint8_t enabled);
+
+uint8_t app_setting_get_brightness(void);
+bool app_setting_set_brightness(uint8_t percent);
+
+uint8_t app_setting_get_screen_timeout(void);
+bool app_setting_set_screen_timeout(uint8_t seconds);
 
 void app_setting_get_user_profile(uint8_t out[APP_SETTING_USER_PROFILE_LEN]);
 bool app_setting_user_profile_valid(
@@ -141,6 +207,27 @@ bool app_setting_set_female_health(
 void app_setting_get_health_display(uint8_t out[APP_SETTING_HEALTH_DISPLAY_LEN]);
 bool app_setting_set_health_display(
     const uint8_t in[APP_SETTING_HEALTH_DISPLAY_LEN]);
+
+bool app_setting_health_monitor_key_supported(uint8_t key);
+void app_setting_get_health_monitor(
+    uint8_t key, app_setting_health_monitor_t *out);
+bool app_setting_health_monitor_valid(
+    uint8_t key, const app_setting_health_monitor_t *in);
+bool app_setting_set_health_monitor(
+    uint8_t key, const app_setting_health_monitor_t *in);
+
+bool app_setting_health_alert_key_supported(uint8_t key);
+void app_setting_get_health_alert(
+    uint8_t key, app_setting_health_alert_t *out);
+bool app_setting_health_alert_valid(
+    uint8_t key, const app_setting_health_alert_t *in);
+bool app_setting_set_health_alert(
+    uint8_t key, const app_setting_health_alert_t *in);
+
+bool app_setting_health_unit_key_supported(uint8_t key);
+uint8_t app_setting_get_health_unit(uint8_t key);
+bool app_setting_health_unit_valid(uint8_t key, uint8_t unit);
+bool app_setting_set_health_unit(uint8_t key, uint8_t unit);
 
 bool app_setting_get_interval(uint8_t type,
                               uint8_t out[APP_SETTING_INTERVAL_LEN]);

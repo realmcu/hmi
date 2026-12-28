@@ -65,12 +65,27 @@ static int haptic_ensure_open(void)
     return 0;
 }
 
+static void on_health_alert(app_event_id_t id, const void *payload,
+                            size_t len, void *user)
+{
+    (void)id;
+    (void)user;
+    if (payload != NULL && len == 3u)
+    {
+        app_haptic_ui(APP_HAPTIC_UI_POPUP);
+    }
+}
+
 static int haptic_init(void)
 {
     if (app_event_subscribe(EVT_HAPTIC_REQUEST, on_haptic_request, NULL) != 0)
     {
         APP_LOGE("EVT_HAPTIC_REQUEST subscribe failed");
         return -1;
+    }
+    if (app_event_subscribe(EVT_HEALTH_ALERT, on_health_alert, NULL) != 0)
+    {
+        APP_LOGE("EVT_HEALTH_ALERT subscribe failed");
     }
     int rc = haptic_ensure_open();
     s_ready = rc == 0;

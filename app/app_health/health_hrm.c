@@ -11,6 +11,7 @@
 
 #include "health_hrm.h"
 #include "app_health_internal.h"
+#include "app_setting.h"
 
 #include <errno.h>
 #include <string.h>
@@ -35,7 +36,7 @@ APP_LOG_MODULE_REGISTER(health_hrm);
 #define HRM_TASK_PRIO            2u
 
 #define HRM_FIRST_SPOT_MS        5000u
-#define HRM_SPOT_PERIOD_MS       (5u * 60u * 1000u)
+#define HRM_DEFAULT_SPOT_PERIOD_MIN 5u
 #define HRM_SPOT_WINDOW_MS       60000u
 #define HRM_SPOT_SETTLE_MS       15000u
 #define HRM_FIRST_SPO2_MS        10000u
@@ -67,6 +68,8 @@ APP_LOG_MODULE_REGISTER(health_hrm);
 /* Worn but no pulse this long after one was seen: contact lost. */
 #define HRM_CONTACT_LOST_MS      8000u
 
+#define HRM_ALERT_COOLDOWN_MS    (5u * 60u * 1000u)
+
 typedef struct
 {
     uint32_t started_ms;
@@ -92,10 +95,122 @@ static volatile bool s_spo2_active;
 static app_health_hrm_state_t s_state;
 static uint32_t s_next_hr_ms;
 static uint32_t s_next_spo2_ms;
+static volatile uint16_t s_wall_minute;
+static volatile bool s_wall_valid;
+static uint32_t s_hr_alert_ms;
+static uint32_t s_spo2_alert_ms;
 
 static bool time_reached(uint32_t now, uint32_t due)
 {
     return (int32_t)(now - due) >= 0;
+}
+
+void health_hrm_set_wall_sec(uint32_t sec)
+{
+    if (sec == 0u)
+    {
+        return;
+    }
+    const uint32_t key = os_lock();
+    s_wall_minute = (uint16_t)((sec % 86400u) / 60u);
+    s_wall_valid = true;
+    os_unlock(key);
+}
+
+static bool wall_time_in_window(uint8_t start_hour, uint8_t start_minute,
+                                uint8_t end_hour, uint8_t end_minute)
+{
+    const uint16_t start = (uint16_t)start_hour * 60u + start_minute;
+    const uint16_t end = (uint16_t)end_hour * 60u + end_minute;
+    if (start == end)
+    {
+        return true; /* start == end means all day */
+    }
+
+    const uint32_t key = os_lock();
+    const uint16_t now = s_wall_valid ? s_wall_minute : 0xFFFFu;
+    os_unlock(key);
+    if (now == 0xFFFFu)
+    {
+        return false; /* wall clock not available yet */
+    }
+    if (start < end)
+    {
+        return now >= start && now < end;
+    }
+    return now >= start || now < end;
+}
+
+static bool auto_monitor_active(uint8_t setting_key)
+{
+    app_setting_health_monitor_t cfg;
+    app_setting_get_health_monitor(setting_key, &cfg);
+    return cfg.enabled == 1u &&
+           wall_time_in_window(cfg.start_hour, cfg.start_minute,
+                               cfg.end_hour, cfg.end_minute);
+}
+
+static uint32_t auto_monitor_period_ms(uint8_t setting_key)
+{
+    app_setting_health_monitor_t cfg;
+    app_setting_get_health_monitor(setting_key, &cfg);
+    uint32_t minutes = cfg.interval_minutes;
+    if (minutes == 0u || minutes > APP_SETTING_HEALTH_INTERVAL_MAX_MIN)
+    {
+        minutes = HRM_DEFAULT_SPOT_PERIOD_MIN;
+    }
+    return minutes * 60u * 1000u;
+}
+
+static void health_alert_check(uint8_t setting_key, uint8_t value,
+                               uint32_t *last_alert_ms)
+{
+    app_setting_health_alert_t cfg;
+    app_setting_get_health_alert(setting_key, &cfg);
+    if ((cfg.high_enabled == 0u && cfg.low_enabled == 0u) ||
+        !wall_time_in_window(cfg.start_hour, cfg.start_minute,
+                             cfg.end_hour, cfg.end_minute))
+    {
+        return;
+    }
+
+    bool high = false;
+    bool triggered = false;
+    if (cfg.high_enabled == 1u && cfg.high_threshold > 0u &&
+        value >= (uint8_t)cfg.high_threshold)
+    {
+        high = true;
+        triggered = true;
+    }
+    else if (cfg.low_enabled == 1u && cfg.low_threshold > 0u &&
+             value <= (uint8_t)cfg.low_threshold)
+    {
+        triggered = true;
+    }
+    if (!triggered)
+    {
+        return;
+    }
+
+    const uint32_t now_ms = (uint32_t)os_sys_time_get();
+    if (*last_alert_ms != 0u &&
+        (now_ms - *last_alert_ms) < HRM_ALERT_COOLDOWN_MS)
+    {
+        return;
+    }
+    *last_alert_ms = now_ms;
+
+    const uint16_t threshold = high ? cfg.high_threshold : cfg.low_threshold;
+    const uint8_t payload[3] =
+    {
+        setting_key,
+        (uint8_t)(high ? 1u : 0u),
+        value,
+    };
+    APP_LOGW("health alert key=0x%02x %s value=%u threshold=%u",
+             (unsigned)setting_key, high ? "high" : "low",
+             (unsigned)value, (unsigned)threshold);
+    (void)app_event_publish(EVT_HEALTH_ALERT, payload, sizeof(payload));
 }
 
 static void notify_health_changed(void)
@@ -261,6 +376,11 @@ static void publish_hr(uint8_t bpm, bool valid)
     if (changed)
     {
         notify_health_changed();
+        if (valid)
+        {
+            health_alert_check(APP_SETTING_ID_HEALTH_HR_ALERT, bpm,
+                               &s_hr_alert_ms);
+        }
     }
 }
 
@@ -299,6 +419,8 @@ static void publish_spo2_pct(uint8_t pct, uint8_t max_pct, uint8_t min_pct)
     if (changed)
     {
         (void)app_event_publish(EVT_HEALTH_SPO2_UPDATED, &pct, sizeof(pct));
+        health_alert_check(APP_SETTING_ID_HEALTH_SPO2_ALERT, pct,
+                           &s_spo2_alert_ms);
     }
 }
 
@@ -549,8 +671,10 @@ static void hr_spot(void)
     state_set_hr_measuring(false);
     s_hr_active = false;
     s_stop_hr = false;
-    s_next_hr_ms = (uint32_t)os_sys_time_get() + HRM_SPOT_PERIOD_MS;
-    APP_LOGI("HR spot stopped, next in %u s", (unsigned)(HRM_SPOT_PERIOD_MS / 1000u));
+    const uint32_t period_ms =
+        auto_monitor_period_ms(APP_SETTING_ID_HEALTH_HR_AUTO);
+    s_next_hr_ms = (uint32_t)os_sys_time_get() + period_ms;
+    APP_LOGI("HR spot stopped, next in %u s", (unsigned)(period_ms / 1000u));
 }
 
 typedef enum
@@ -755,7 +879,8 @@ static void spo2_spot(void)
     state_set_spo2_measuring(false);
     s_spo2_active = false;
     s_stop_spo2 = false;
-    s_next_spo2_ms = (uint32_t)os_sys_time_get() + HRM_SPOT_PERIOD_MS;
+    s_next_spo2_ms = (uint32_t)os_sys_time_get() +
+        auto_monitor_period_ms(APP_SETTING_ID_HEALTH_SPO2_AUTO);
 }
 
 static void hrm_task(void *param)
@@ -813,14 +938,20 @@ static void hrm_task(void *param)
         }
 
         const uint32_t now = (uint32_t)os_sys_time_get();
-        if (s_hr_requested || time_reached(now, s_next_hr_ms))
+        const bool hr_auto_due =
+            auto_monitor_active(APP_SETTING_ID_HEALTH_HR_AUTO) &&
+            time_reached(now, s_next_hr_ms);
+        if (s_hr_requested || hr_auto_due)
         {
             s_hr_requested = false;
             hr_spot();
             continue;
         }
 
-        if (s_spo2_requested || time_reached(now, s_next_spo2_ms))
+        const bool spo2_auto_due =
+            auto_monitor_active(APP_SETTING_ID_HEALTH_SPO2_AUTO) &&
+            time_reached(now, s_next_spo2_ms);
+        if (s_spo2_requested || spo2_auto_due)
         {
             s_spo2_requested = false;
             spo2_spot();

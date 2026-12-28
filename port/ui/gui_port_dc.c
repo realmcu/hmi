@@ -163,18 +163,24 @@ void port_gui_lcd_update(struct gui_dispdev *dc)
 
 }
 static bool s_lcd_powered = true;
+static uint8_t s_lcd_brightness = 100u;
 
 bool gui_port_lcd_is_on(void)
 {
     return s_lcd_powered;
 }
 
+static void gui_dc_lcd_backlight_write(bool on)
+{
+    Pad_Config(LCD_BACKLIGHT_PIN, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_NONE,
+               PAD_OUT_ENABLE, on ? PAD_OUT_HIGH : PAD_OUT_LOW);
+}
+
 static void gui_dc_lcd_power_on(void)
 {
     if (s_lcd_powered) { return; }
     s_lcd_powered = true;
-    Pad_Config(LCD_BACKLIGHT_PIN, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_NONE,
-               PAD_OUT_ENABLE, PAD_OUT_HIGH);
+    gui_dc_lcd_backlight_write(s_lcd_brightness > 0u);
     gui_log("port_gui_lcd_power_on");
 }
 
@@ -182,10 +188,28 @@ static void gui_dc_lcd_power_off(void)
 {
     if (!s_lcd_powered) { return; }
     s_lcd_powered = false;
-    Pad_Config(LCD_BACKLIGHT_PIN, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_NONE,
-               PAD_OUT_ENABLE, PAD_OUT_LOW);
+    gui_dc_lcd_backlight_write(false);
     gui_log("port_gui_lcd_power_off");
 }
+
+static void gui_dc_lcd_set_brightness(uint8_t percent)
+{
+    if (percent > 100u)
+    {
+        return;
+    }
+
+    s_lcd_brightness = percent;
+    /* P5_0 is a backlight-enable GPIO on this board, not a PWM-capable pin.
+     * Keep the requested percentage for protocol/UI state; 0 is the only
+     * distinct hardware level available here. A future PWM backlight driver
+     * can use s_lcd_brightness for intermediate levels. */
+    if (s_lcd_powered)
+    {
+        gui_dc_lcd_backlight_write(percent > 0u);
+    }
+}
+
 static void gui_dc_lcd_init(void)
 {
     gui_log("port_gui_lcd_init");
@@ -200,6 +224,7 @@ static struct gui_dispdev dc =
     .lcd_update = port_gui_lcd_update,
     .lcd_power_off = gui_dc_lcd_power_off,
     .lcd_power_on = gui_dc_lcd_power_on,
+    .lcd_set_brightness = gui_dc_lcd_set_brightness,
     .lcd_init = gui_dc_lcd_init,
 
     .reset_lcd_timer = NULL,

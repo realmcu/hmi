@@ -69,6 +69,11 @@ enum
      * sensor state); payload is the current valid bpm, 0 when none. */
     EVT_HEALTH_HR_UPDATED    = 0x0501, /* payload: uint8_t  bpm (0 = invalid) */
     EVT_HEALTH_SPO2_UPDATED  = 0x0502, /* payload: uint8_t  percent */
+    EVT_HEALTH_ALERT         = 0x0503, /* payload: uint8_t[3]
+                                        *   [0] 0x02 setting key (0x41 HR,
+                                        *       0x51 SpO2)
+                                        *   [1] 1 = high threshold, 0 = low
+                                        *   [2] measured value */
 
     /* Media (0x600~) */
     EVT_MEDIA_STATE_CHANGED  = 0x0600, /* payload: uint8_t (app_media_state_t) */

@@ -338,7 +338,12 @@ static void try_start_worker(void)
 static void on_evt_time_synced(app_event_id_t id, const void *payload,
                                size_t len, void *user)
 {
-    (void)id; (void)payload; (void)len; (void)user;
+    (void)id; (void)user;
+
+    if (payload != NULL && len == sizeof(uint32_t))
+    {
+        health_hrm_set_wall_sec(*(const uint32_t *)payload);
+    }
 
     s_time_synced = true;
     APP_LOGI("EVT_TIME_SYNCED received (user_bound=%d)", (int)s_user_bound);
@@ -424,9 +429,12 @@ static void on_evt_time_tick_1min(app_event_id_t id, const void *payload,
                                   size_t len, void *user)
 {
     (void)id;
-    (void)payload;
-    (void)len;
     (void)user;
+
+    if (payload != NULL && len == sizeof(uint32_t))
+    {
+        health_hrm_set_wall_sec(*(const uint32_t *)payload);
+    }
 
     health_worker_on_minute_tick();
     /* Retries a start refused while the previous session was winding down. */

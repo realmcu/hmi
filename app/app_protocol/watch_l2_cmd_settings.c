@@ -95,6 +95,10 @@ static void *s_device_control_timer;
 static bool s_device_control_pending;
 static uint8_t s_device_control_action;
 
+static bool handle_health_setting_notify(uint8_t key);
+static bool handle_health_setting(const watch_l2_kv_t *kv);
+static bool send_health_setting_with_opcode(uint8_t key, uint8_t opcode);
+
 static bool phone_os_save(uint8_t phone_os)
 {
     fdb_kvdb_t kvdb = flashdb_registry_get_env_kvdb();
@@ -170,6 +174,20 @@ static bool send_display_format_with_opcode(uint8_t opcode)
     };
     return send_settings_message(WATCH_L2_DISPLAY_FORMAT, opcode,
                                  value, sizeof(value));
+}
+
+static bool send_brightness_with_opcode(uint8_t opcode)
+{
+    const uint8_t value = app_setting_get_brightness();
+    return send_settings_message(WATCH_L2_SET_BRIGHTNESS, opcode,
+                                 &value, sizeof(value));
+}
+
+static bool send_screen_timeout_with_opcode(uint8_t opcode)
+{
+    const uint8_t value = app_setting_get_screen_timeout();
+    return send_settings_message(WATCH_L2_SET_SCREEN_TIMEOUT, opcode,
+                                 &value, sizeof(value));
 }
 
 static bool send_supported_languages_with_opcode(uint8_t opcode)
@@ -345,13 +363,25 @@ static void on_setting_changed(app_event_id_t id, const void *payload,
         return;
     }
 
-    switch (*(const uint8_t *)payload)
+    const uint8_t setting_id = *(const uint8_t *)payload;
+    if (handle_health_setting_notify(setting_id))
+    {
+        return;
+    }
+
+    switch (setting_id)
     {
     case APP_SETTING_ID_LANGUAGE:
         (void)send_language_with_opcode(SETTINGS_OPCODE_NOTIFY);
         break;
     case APP_SETTING_ID_DISPLAY_FORMAT:
         (void)send_display_format_with_opcode(SETTINGS_OPCODE_NOTIFY);
+        break;
+    case APP_SETTING_ID_BRIGHTNESS:
+        (void)send_brightness_with_opcode(SETTINGS_OPCODE_NOTIFY);
+        break;
+    case APP_SETTING_ID_SCREEN_TIMEOUT:
+        (void)send_screen_timeout_with_opcode(SETTINGS_OPCODE_NOTIFY);
         break;
     case APP_SETTING_ID_POWER_SAVE:
     {
@@ -907,6 +937,188 @@ static void settings_put_u32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)v;
 }
 
+static void health_monitor_from_wire(const uint8_t *in,
+                                     app_setting_health_monitor_t *out)
+{
+    out->enabled = in[0];
+    out->start_hour = in[1];
+    out->start_minute = in[2];
+    out->end_hour = in[3];
+    out->end_minute = in[4];
+    out->interval_minutes = settings_get_u16(&in[5]);
+}
+
+static void health_monitor_to_wire(const app_setting_health_monitor_t *in,
+                                   uint8_t *out)
+{
+    out[0] = in->enabled;
+    out[1] = in->start_hour;
+    out[2] = in->start_minute;
+    out[3] = in->end_hour;
+    out[4] = in->end_minute;
+    settings_put_u16(&out[5], in->interval_minutes);
+}
+
+static void health_alert_from_wire(const uint8_t *in,
+                                   app_setting_health_alert_t *out)
+{
+    out->high_enabled = in[0];
+    out->high_threshold = settings_get_u16(&in[1]);
+    out->low_enabled = in[3];
+    out->low_threshold = settings_get_u16(&in[4]);
+    out->start_hour = in[6];
+    out->start_minute = in[7];
+    out->end_hour = in[8];
+    out->end_minute = in[9];
+}
+
+static void health_alert_to_wire(const app_setting_health_alert_t *in,
+                                 uint8_t *out)
+{
+    out[0] = in->high_enabled;
+    settings_put_u16(&out[1], in->high_threshold);
+    out[3] = in->low_enabled;
+    settings_put_u16(&out[4], in->low_threshold);
+    out[6] = in->start_hour;
+    out[7] = in->start_minute;
+    out[8] = in->end_hour;
+    out[9] = in->end_minute;
+}
+
+static bool send_health_setting_with_opcode(uint8_t key, uint8_t opcode)
+{
+    if (app_setting_health_monitor_key_supported(key))
+    {
+        app_setting_health_monitor_t cfg;
+        app_setting_get_health_monitor(key, &cfg);
+        uint8_t raw[APP_SETTING_HEALTH_MONITOR_LEN];
+        health_monitor_to_wire(&cfg, raw);
+        return send_settings_message(key, opcode, raw, (uint8_t)sizeof(raw));
+    }
+
+    if (app_setting_health_alert_key_supported(key))
+    {
+        app_setting_health_alert_t cfg;
+        app_setting_get_health_alert(key, &cfg);
+        uint8_t raw[APP_SETTING_HEALTH_ALERT_LEN];
+        health_alert_to_wire(&cfg, raw);
+        return send_settings_message(key, opcode, raw, (uint8_t)sizeof(raw));
+    }
+
+    if (app_setting_health_unit_key_supported(key))
+    {
+        const uint8_t unit = app_setting_get_health_unit(key);
+        return send_settings_message(key, opcode, &unit, 1u);
+    }
+
+    return false;
+}
+
+static bool handle_health_setting_notify(uint8_t key)
+{
+    if (!app_setting_health_monitor_key_supported(key) &&
+        !app_setting_health_alert_key_supported(key) &&
+        !app_setting_health_unit_key_supported(key))
+    {
+        return false;
+    }
+    (void)send_health_setting_with_opcode(key, SETTINGS_OPCODE_NOTIFY);
+    return true;
+}
+
+static bool handle_health_setting(const watch_l2_kv_t *kv)
+{
+    if (kv == NULL)
+    {
+        return false;
+    }
+
+    if (app_setting_health_monitor_key_supported(kv->key))
+    {
+        if (settings_is_read(kv, 0u))
+        {
+            (void)send_health_setting_with_opcode(kv->key,
+                                                  SETTINGS_OPCODE_READ_RSP);
+            return true;
+        }
+        if (!settings_is_set(kv, APP_SETTING_HEALTH_MONITOR_LEN))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS key=0x%02x invalid health-monitor frame",
+                               (unsigned)kv->key);
+            return true;
+        }
+        app_setting_health_monitor_t cfg;
+        health_monitor_from_wire(&kv->val[1], &cfg);
+        if (!app_setting_health_monitor_valid(kv->key, &cfg))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS key=0x%02x invalid health-monitor value",
+                               (unsigned)kv->key);
+            return true;
+        }
+        if (!app_setting_set_health_monitor(kv->key, &cfg))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS key=0x%02x health-monitor save failed",
+                               (unsigned)kv->key);
+        }
+        return true;
+    }
+
+    if (app_setting_health_alert_key_supported(kv->key))
+    {
+        if (settings_is_read(kv, 0u))
+        {
+            (void)send_health_setting_with_opcode(kv->key,
+                                                  SETTINGS_OPCODE_READ_RSP);
+            return true;
+        }
+        if (!settings_is_set(kv, APP_SETTING_HEALTH_ALERT_LEN))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS key=0x%02x invalid health-alert frame",
+                               (unsigned)kv->key);
+            return true;
+        }
+        app_setting_health_alert_t cfg;
+        health_alert_from_wire(&kv->val[1], &cfg);
+        if (!app_setting_health_alert_valid(kv->key, &cfg))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS key=0x%02x invalid health-alert value",
+                               (unsigned)kv->key);
+            return true;
+        }
+        if (!app_setting_set_health_alert(kv->key, &cfg))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS key=0x%02x health-alert save failed",
+                               (unsigned)kv->key);
+        }
+        return true;
+    }
+
+    if (app_setting_health_unit_key_supported(kv->key))
+    {
+        if (settings_is_read(kv, 0u))
+        {
+            (void)send_health_setting_with_opcode(kv->key,
+                                                  SETTINGS_OPCODE_READ_RSP);
+            return true;
+        }
+        if (!settings_is_set(kv, 1u) ||
+            !app_setting_health_unit_valid(kv->key, kv->val[1]))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS key=0x%02x invalid health-unit value",
+                               (unsigned)kv->key);
+            return true;
+        }
+        if (!app_setting_set_health_unit(kv->key, kv->val[1]))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS key=0x%02x health-unit save failed",
+                               (unsigned)kv->key);
+        }
+        return true;
+    }
+
+    return false;
+}
+
 static void settings_goal_to_wire(const app_setting_goal_t *goal,
                                   uint8_t raw[APP_SETTING_GOAL_LEN])
 {
@@ -934,6 +1146,45 @@ static void handle_power_save_setting(const watch_l2_kv_t *kv)
     if (!app_setting_set_power_save(kv->val[1]))
     {
         HONEY_PROTOCOL_LOG("L2 SETTINGS power-save save failed");
+    }
+}
+
+static void handle_brightness_setting(const watch_l2_kv_t *kv)
+{
+    if (settings_is_read(kv, 0u))
+    {
+        (void)send_brightness_with_opcode(SETTINGS_OPCODE_READ_RSP);
+        return;
+    }
+    if (!settings_is_set(kv, 1u) ||
+        kv->val[1] == 0u || kv->val[1] > APP_SETTING_BRIGHTNESS_MAX)
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS invalid brightness value");
+        return;
+    }
+    if (!app_setting_set_brightness(kv->val[1]))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS brightness save failed");
+    }
+}
+
+static void handle_screen_timeout_setting(const watch_l2_kv_t *kv)
+{
+    if (settings_is_read(kv, 0u))
+    {
+        (void)send_screen_timeout_with_opcode(SETTINGS_OPCODE_READ_RSP);
+        return;
+    }
+    if (!settings_is_set(kv, 1u) ||
+        kv->val[1] < APP_SETTING_SCREEN_TIMEOUT_MIN_S ||
+        kv->val[1] > APP_SETTING_SCREEN_TIMEOUT_MAX_S)
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS invalid screen-timeout value");
+        return;
+    }
+    if (!app_setting_set_screen_timeout(kv->val[1]))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS screen-timeout save failed");
     }
 }
 
@@ -1157,6 +1408,11 @@ static void on_cmd_settings(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n
         HONEY_PROTOCOL_LOG("L2 SETTINGS key=0x%02x val_len=%u",
                   kvs[i].key, (unsigned)kvs[i].val_len);
 
+        if (handle_health_setting(&kvs[i]))
+        {
+            continue;
+        }
+
         if (kvs[i].key == WATCH_L2_SET_LANGUAGE)
         {
             handle_language_setting(&kvs[i]);
@@ -1256,6 +1512,16 @@ static void on_cmd_settings(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n
         if (kvs[i].key == WATCH_L2_SET_POWER_SAVE)
         {
             handle_power_save_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_BRIGHTNESS)
+        {
+            handle_brightness_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_SCREEN_TIMEOUT)
+        {
+            handle_screen_timeout_setting(&kvs[i]);
             continue;
         }
         if (kvs[i].key == WATCH_L2_SET_USER_PROFILE)

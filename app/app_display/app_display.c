@@ -9,6 +9,7 @@
 
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_setting.h"
 #include "posix.h"
 #include "posix_port.h"
 #include "ioctls/posix_ioctl_gpio.h"
@@ -16,9 +17,9 @@
 
 #include "gui_server.h"
 #include "gui_message.h"
+#include "gui_api_dc.h"
 
 #define LCD_DET_PATH "/dev/gpio1/p9"  /* P4_2 / GPIOB9 */
-#define APP_DISPLAY_KEEP_ACTIVE_MS 10000u
 
 static posix_fd_t s_lcd_det_fd = POSIX_FD_NULL;
 
@@ -87,14 +88,45 @@ static void on_kws_wake(app_event_id_t id, const void *payload,
     (void)gui_send_msg_to_server(&msg);
 }
 
+static void on_setting_changed(app_event_id_t id, const void *payload,
+                               size_t len, void *user)
+{
+    (void)id;
+    (void)user;
+
+    if (payload == NULL || len != sizeof(uint8_t))
+    {
+        return;
+    }
+
+    switch (*(const uint8_t *)payload)
+    {
+    case APP_SETTING_ID_SCREEN_TIMEOUT:
+        gui_set_keep_active_time((uint32_t)app_setting_get_screen_timeout() *
+                                 1000u);
+        break;
+    case APP_SETTING_ID_BRIGHTNESS:
+        gui_display_set_brightness(app_setting_get_brightness());
+        break;
+    default:
+        break;
+    }
+}
+
 static int app_display_init(void)
 {
     gui_server_init();
-    gui_set_keep_active_time(APP_DISPLAY_KEEP_ACTIVE_MS);
+    gui_set_keep_active_time((uint32_t)app_setting_get_screen_timeout() *
+                             1000u);
+    gui_display_set_brightness(app_setting_get_brightness());
     lcd_det_init();
     if (app_event_subscribe(EVT_KWS_WAKE, on_kws_wake, NULL) != 0)
     {
         APP_PRINT_ERROR0("display: KWS wake subscription failed");
+    }
+    if (app_event_subscribe(EVT_SETTING_CHANGED, on_setting_changed, NULL) != 0)
+    {
+        APP_PRINT_ERROR0("display: setting subscription failed");
     }
     return 0;
 }

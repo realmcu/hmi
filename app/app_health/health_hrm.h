@@ -36,6 +36,7 @@ typedef struct
 
 int health_hrm_start(void);
 void health_hrm_set_suspended(bool suspended);
+void health_hrm_set_wall_sec(uint32_t sec);
 
 void health_hrm_start_heart_rate(void);
 void health_hrm_stop_heart_rate(void);

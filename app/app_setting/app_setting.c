@@ -21,12 +21,17 @@
 #define SETTING_KV_LANGUAGE        "setting.language"
 #define SETTING_KV_DISPLAY_FORMAT  "setting.display_format"
 #define SETTING_KV_POWER_SAVE      "setting.power_save"
+#define SETTING_KV_BRIGHTNESS      "setting.brightness"
+#define SETTING_KV_SCREEN_TIMEOUT  "setting.screen_timeout"
 #define SETTING_KV_USER_PROFILE    "setting.user_profile"
 #define SETTING_KV_PROFILE_REV     "setting.profile_rev"
 #define SETTING_KV_GOAL            "setting.goal"
 #define SETTING_KV_HANDEDNESS      "setting.handedness"
 #define SETTING_KV_FEMALE_HEALTH   "setting.female_health"
 #define SETTING_KV_HEALTH_DISPLAY  "setting.health_display"
+#define SETTING_KV_HEALTH_MONITOR  "setting.health_monitor"
+#define SETTING_KV_HEALTH_ALERT    "setting.health_alert"
+#define SETTING_KV_HEALTH_UNIT     "setting.health_unit"
 #define SETTING_KV_INTERVAL        "setting.interval_reminder"
 #define SETTING_KV_NOTIFY_SWITCH   "setting.notify_switch"
 #define SETTING_KV_WEATHER         "setting.weather"
@@ -51,6 +56,48 @@ static const uint8_t s_supported_languages[] =
     APP_SETTING_LANGUAGE_GERMAN,
 };
 
+enum
+{
+    HEALTH_MONITOR_INDEX_HR = 0,
+    HEALTH_MONITOR_INDEX_HRV,
+    HEALTH_MONITOR_INDEX_BP,
+    HEALTH_MONITOR_INDEX_GLUCOSE,
+    HEALTH_MONITOR_INDEX_SPO2,
+    HEALTH_MONITOR_INDEX_STRESS,
+    HEALTH_MONITOR_INDEX_TEMP,
+    HEALTH_MONITOR_INDEX_HEAT,
+};
+
+static const uint8_t s_health_monitor_keys[APP_SETTING_HEALTH_MONITOR_COUNT] =
+{
+    APP_SETTING_ID_HEALTH_HR_AUTO,
+    APP_SETTING_ID_HEALTH_HRV_AUTO,
+    APP_SETTING_ID_HEALTH_BP_AUTO,
+    APP_SETTING_ID_HEALTH_GLUCOSE_AUTO,
+    APP_SETTING_ID_HEALTH_SPO2_AUTO,
+    APP_SETTING_ID_HEALTH_STRESS_AUTO,
+    APP_SETTING_ID_HEALTH_TEMP_AUTO,
+    APP_SETTING_ID_HEALTH_HEAT_AUTO,
+};
+
+static const uint8_t s_health_alert_keys[APP_SETTING_HEALTH_ALERT_COUNT] =
+{
+    APP_SETTING_ID_HEALTH_HR_ALERT,
+    APP_SETTING_ID_HEALTH_HRV_ALERT,
+    APP_SETTING_ID_HEALTH_BP_ALERT,
+    APP_SETTING_ID_HEALTH_GLUCOSE_ALERT,
+    APP_SETTING_ID_HEALTH_SPO2_ALERT,
+    APP_SETTING_ID_HEALTH_STRESS_ALERT,
+    APP_SETTING_ID_HEALTH_TEMP_ALERT,
+};
+
+static const uint8_t s_health_unit_keys[APP_SETTING_HEALTH_UNIT_COUNT] =
+{
+    APP_SETTING_ID_HEALTH_BP_UNIT,
+    APP_SETTING_ID_HEALTH_GLUCOSE_UNIT,
+    APP_SETTING_ID_HEALTH_TEMP_UNIT,
+};
+
 static bool s_loaded;
 static uint8_t s_language = APP_SETTING_DEFAULT_LANGUAGE;
 static app_setting_display_format_t s_display_format =
@@ -62,6 +109,8 @@ static app_setting_display_format_t s_display_format =
 };
 
 static uint8_t s_power_save;
+static uint8_t s_brightness = APP_SETTING_BRIGHTNESS_DEFAULT;
+static uint8_t s_screen_timeout = APP_SETTING_SCREEN_TIMEOUT_DEFAULT_S;
 static uint8_t s_user_profile[APP_SETTING_USER_PROFILE_LEN];
 static uint16_t s_profile_rev; /* 0 while no profile is stored */
 static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
@@ -81,6 +130,17 @@ static uint8_t s_health_display[APP_SETTING_HEALTH_DISPLAY_LEN] =
 };
 static uint8_t s_interval[APP_SETTING_INTERVAL_MAX_TYPE]
                          [APP_SETTING_INTERVAL_LEN];
+static uint8_t s_health_monitor[APP_SETTING_HEALTH_MONITOR_COUNT]
+                              [APP_SETTING_HEALTH_MONITOR_LEN] =
+{
+    /* Preserve the existing HR/SpO2 auto-spot defaults: enabled, all day,
+     * every 5 minutes. The other domains stay disabled by default. */
+    [HEALTH_MONITOR_INDEX_HR]   = { 1u, 0u, 0u, 0u, 0u, 0x00u, 0x05u },
+    [HEALTH_MONITOR_INDEX_SPO2] = { 1u, 0u, 0u, 0u, 0u, 0x00u, 0x05u },
+};
+static uint8_t s_health_alert[APP_SETTING_HEALTH_ALERT_COUNT]
+                            [APP_SETTING_HEALTH_ALERT_LEN];
+static uint8_t s_health_unit[APP_SETTING_HEALTH_UNIT_COUNT];
 static uint8_t s_notify_switch[APP_SETTING_NOTIFY_SWITCH_LEN];
 static uint8_t s_weather[APP_SETTING_WEATHER_MAX_LEN];
 static size_t s_weather_len;
@@ -162,6 +222,97 @@ static void put_be32(uint8_t *p, uint32_t v)
     p[1] = (uint8_t)(v >> 16);
     p[2] = (uint8_t)(v >> 8);
     p[3] = (uint8_t)v;
+}
+
+static int health_key_index(const uint8_t *keys, size_t count, uint8_t key)
+{
+    for (size_t i = 0u; i < count; ++i)
+    {
+        if (keys[i] == key)
+        {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void health_monitor_from_raw(
+    const uint8_t raw[APP_SETTING_HEALTH_MONITOR_LEN],
+    app_setting_health_monitor_t *out)
+{
+    out->enabled = raw[0];
+    out->start_hour = raw[1];
+    out->start_minute = raw[2];
+    out->end_hour = raw[3];
+    out->end_minute = raw[4];
+    out->interval_minutes = get_be16(&raw[5]);
+}
+
+static void health_monitor_to_raw(
+    const app_setting_health_monitor_t *in,
+    uint8_t raw[APP_SETTING_HEALTH_MONITOR_LEN])
+{
+    raw[0] = in->enabled;
+    raw[1] = in->start_hour;
+    raw[2] = in->start_minute;
+    raw[3] = in->end_hour;
+    raw[4] = in->end_minute;
+    put_be16(&raw[5], in->interval_minutes);
+}
+
+static void health_alert_from_raw(
+    const uint8_t raw[APP_SETTING_HEALTH_ALERT_LEN],
+    app_setting_health_alert_t *out)
+{
+    out->high_enabled = raw[0];
+    out->high_threshold = get_be16(&raw[1]);
+    out->low_enabled = raw[3];
+    out->low_threshold = get_be16(&raw[4]);
+    out->start_hour = raw[6];
+    out->start_minute = raw[7];
+    out->end_hour = raw[8];
+    out->end_minute = raw[9];
+}
+
+static void health_alert_to_raw(
+    const app_setting_health_alert_t *in,
+    uint8_t raw[APP_SETTING_HEALTH_ALERT_LEN])
+{
+    raw[0] = in->high_enabled;
+    put_be16(&raw[1], in->high_threshold);
+    raw[3] = in->low_enabled;
+    put_be16(&raw[4], in->low_threshold);
+    raw[6] = in->start_hour;
+    raw[7] = in->start_minute;
+    raw[8] = in->end_hour;
+    raw[9] = in->end_minute;
+}
+
+static bool health_alert_threshold_valid(uint8_t key, uint8_t enabled,
+                                         uint16_t threshold)
+{
+    if (enabled > 1u)
+    {
+        return false;
+    }
+    if (enabled == 0u)
+    {
+        return true;
+    }
+    if (threshold == 0u)
+    {
+        return false;
+    }
+    switch (key)
+    {
+    case APP_SETTING_ID_HEALTH_HR_ALERT:
+        return threshold <= 255u;
+    case APP_SETTING_ID_HEALTH_SPO2_ALERT:
+    case APP_SETTING_ID_HEALTH_STRESS_ALERT:
+        return threshold <= 100u;
+    default:
+        return true;
+    }
 }
 
 static bool date_valid(uint16_t year, uint8_t month, uint8_t day)
@@ -326,6 +477,32 @@ static void setting_load(void)
         }
     }
 
+    if (blob_get(SETTING_KV_BRIGHTNESS, &value, sizeof(value)))
+    {
+        if (value <= APP_SETTING_BRIGHTNESS_MAX)
+        {
+            s_brightness = value;
+        }
+        else
+        {
+            APP_LOGE("stored brightness invalid value=%u", (unsigned)value);
+        }
+    }
+
+    if (blob_get(SETTING_KV_SCREEN_TIMEOUT, &value, sizeof(value)))
+    {
+        if (value >= APP_SETTING_SCREEN_TIMEOUT_MIN_S &&
+            value <= APP_SETTING_SCREEN_TIMEOUT_MAX_S)
+        {
+            s_screen_timeout = value;
+        }
+        else
+        {
+            APP_LOGE("stored screen timeout invalid value=%u",
+                     (unsigned)value);
+        }
+    }
+
     uint8_t profile[APP_SETTING_USER_PROFILE_LEN];
     if (blob_get(SETTING_KV_USER_PROFILE, profile, sizeof(profile)))
     {
@@ -377,6 +554,56 @@ static void setting_load(void)
         put_be32(s_health_display,
                  get_be32(s_health_display) &
                  APP_SETTING_HEALTH_DISPLAY_SUPPORTED);
+    }
+
+    if (blob_get(SETTING_KV_HEALTH_MONITOR, s_health_monitor,
+                 sizeof(s_health_monitor)))
+    {
+        for (uint8_t i = 0u; i < APP_SETTING_HEALTH_MONITOR_COUNT; ++i)
+        {
+            app_setting_health_monitor_t cfg;
+            health_monitor_from_raw(s_health_monitor[i], &cfg);
+            if (!app_setting_health_monitor_valid(
+                    s_health_monitor_keys[i], &cfg))
+            {
+                APP_LOGE("stored health monitor invalid key=0x%02x",
+                         (unsigned)s_health_monitor_keys[i]);
+                memset(s_health_monitor[i], 0,
+                       APP_SETTING_HEALTH_MONITOR_LEN);
+            }
+        }
+    }
+
+    if (blob_get(SETTING_KV_HEALTH_ALERT, s_health_alert,
+                 sizeof(s_health_alert)))
+    {
+        for (uint8_t i = 0u; i < APP_SETTING_HEALTH_ALERT_COUNT; ++i)
+        {
+            app_setting_health_alert_t cfg;
+            health_alert_from_raw(s_health_alert[i], &cfg);
+            if (!app_setting_health_alert_valid(
+                    s_health_alert_keys[i], &cfg))
+            {
+                APP_LOGE("stored health alert invalid key=0x%02x",
+                         (unsigned)s_health_alert_keys[i]);
+                memset(s_health_alert[i], 0, APP_SETTING_HEALTH_ALERT_LEN);
+            }
+        }
+    }
+
+    if (blob_get(SETTING_KV_HEALTH_UNIT, s_health_unit,
+                 sizeof(s_health_unit)))
+    {
+        for (uint8_t i = 0u; i < APP_SETTING_HEALTH_UNIT_COUNT; ++i)
+        {
+            if (!app_setting_health_unit_valid(s_health_unit_keys[i],
+                                               s_health_unit[i]))
+            {
+                APP_LOGE("stored health unit invalid key=0x%02x",
+                         (unsigned)s_health_unit_keys[i]);
+                s_health_unit[i] = 0u;
+            }
+        }
     }
 
     for (uint8_t i = 0u; i < APP_SETTING_INTERVAL_MAX_TYPE; ++i)
@@ -507,6 +734,53 @@ bool app_setting_set_power_save(uint8_t enabled)
 
     s_power_save = enabled;
     publish_changed(APP_SETTING_ID_POWER_SAVE);
+    return true;
+}
+
+uint8_t app_setting_get_brightness(void)
+{
+    setting_load();
+    return s_brightness;
+}
+
+bool app_setting_set_brightness(uint8_t percent)
+{
+    setting_load();
+    if (percent > APP_SETTING_BRIGHTNESS_MAX)
+    {
+        return false;
+    }
+    if (!blob_set(SETTING_KV_BRIGHTNESS, &percent, sizeof(percent)))
+    {
+        return false;
+    }
+
+    s_brightness = percent;
+    publish_changed(APP_SETTING_ID_BRIGHTNESS);
+    return true;
+}
+
+uint8_t app_setting_get_screen_timeout(void)
+{
+    setting_load();
+    return s_screen_timeout;
+}
+
+bool app_setting_set_screen_timeout(uint8_t seconds)
+{
+    setting_load();
+    if (seconds < APP_SETTING_SCREEN_TIMEOUT_MIN_S ||
+        seconds > APP_SETTING_SCREEN_TIMEOUT_MAX_S)
+    {
+        return false;
+    }
+    if (!blob_set(SETTING_KV_SCREEN_TIMEOUT, &seconds, sizeof(seconds)))
+    {
+        return false;
+    }
+
+    s_screen_timeout = seconds;
+    publish_changed(APP_SETTING_ID_SCREEN_TIMEOUT);
     return true;
 }
 
@@ -812,6 +1086,181 @@ bool app_setting_set_health_display(
 
     memcpy(s_health_display, masked, sizeof(s_health_display));
     publish_changed(APP_SETTING_ID_HEALTH_DISPLAY);
+    return true;
+}
+
+bool app_setting_health_monitor_key_supported(uint8_t key)
+{
+    return health_key_index(s_health_monitor_keys,
+                            APP_SETTING_HEALTH_MONITOR_COUNT,
+                            key) >= 0;
+}
+
+void app_setting_get_health_monitor(
+    uint8_t key, app_setting_health_monitor_t *out)
+{
+    if (out == NULL)
+    {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    setting_load();
+    const int idx = health_key_index(s_health_monitor_keys,
+                                     APP_SETTING_HEALTH_MONITOR_COUNT, key);
+    if (idx >= 0)
+    {
+        health_monitor_from_raw(s_health_monitor[idx], out);
+    }
+}
+
+bool app_setting_health_monitor_valid(
+    uint8_t key, const app_setting_health_monitor_t *in)
+{
+    if (in == NULL || !app_setting_health_monitor_key_supported(key))
+    {
+        return false;
+    }
+    if (in->enabled > 1u || in->start_hour > 23u ||
+        in->start_minute > 59u || in->end_hour > 23u ||
+        in->end_minute > 59u ||
+        in->interval_minutes > APP_SETTING_HEALTH_INTERVAL_MAX_MIN)
+    {
+        return false;
+    }
+    return in->enabled == 0u || in->interval_minutes > 0u;
+}
+
+bool app_setting_set_health_monitor(
+    uint8_t key, const app_setting_health_monitor_t *in)
+{
+    setting_load();
+    const int idx = health_key_index(s_health_monitor_keys,
+                                     APP_SETTING_HEALTH_MONITOR_COUNT, key);
+    if (idx < 0 || !app_setting_health_monitor_valid(key, in))
+    {
+        return false;
+    }
+
+    uint8_t next[APP_SETTING_HEALTH_MONITOR_COUNT]
+                [APP_SETTING_HEALTH_MONITOR_LEN];
+    memcpy(next, s_health_monitor, sizeof(next));
+    health_monitor_to_raw(in, next[idx]);
+    if (!blob_set(SETTING_KV_HEALTH_MONITOR, next, sizeof(next)))
+    {
+        return false;
+    }
+
+    memcpy(s_health_monitor, next, sizeof(s_health_monitor));
+    publish_changed(key);
+    return true;
+}
+
+bool app_setting_health_alert_key_supported(uint8_t key)
+{
+    return health_key_index(s_health_alert_keys,
+                            APP_SETTING_HEALTH_ALERT_COUNT,
+                            key) >= 0;
+}
+
+void app_setting_get_health_alert(
+    uint8_t key, app_setting_health_alert_t *out)
+{
+    if (out == NULL)
+    {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    setting_load();
+    const int idx = health_key_index(s_health_alert_keys,
+                                     APP_SETTING_HEALTH_ALERT_COUNT, key);
+    if (idx >= 0)
+    {
+        health_alert_from_raw(s_health_alert[idx], out);
+    }
+}
+
+bool app_setting_health_alert_valid(
+    uint8_t key, const app_setting_health_alert_t *in)
+{
+    if (in == NULL || !app_setting_health_alert_key_supported(key))
+    {
+        return false;
+    }
+    if (in->start_hour > 23u || in->start_minute > 59u ||
+        in->end_hour > 23u || in->end_minute > 59u)
+    {
+        return false;
+    }
+    return health_alert_threshold_valid(key, in->high_enabled,
+                                        in->high_threshold) &&
+           health_alert_threshold_valid(key, in->low_enabled,
+                                        in->low_threshold);
+}
+
+bool app_setting_set_health_alert(
+    uint8_t key, const app_setting_health_alert_t *in)
+{
+    setting_load();
+    const int idx = health_key_index(s_health_alert_keys,
+                                     APP_SETTING_HEALTH_ALERT_COUNT, key);
+    if (idx < 0 || !app_setting_health_alert_valid(key, in))
+    {
+        return false;
+    }
+
+    uint8_t next[APP_SETTING_HEALTH_ALERT_COUNT]
+                [APP_SETTING_HEALTH_ALERT_LEN];
+    memcpy(next, s_health_alert, sizeof(next));
+    health_alert_to_raw(in, next[idx]);
+    if (!blob_set(SETTING_KV_HEALTH_ALERT, next, sizeof(next)))
+    {
+        return false;
+    }
+
+    memcpy(s_health_alert, next, sizeof(s_health_alert));
+    publish_changed(key);
+    return true;
+}
+
+bool app_setting_health_unit_key_supported(uint8_t key)
+{
+    return health_key_index(s_health_unit_keys,
+                            APP_SETTING_HEALTH_UNIT_COUNT, key) >= 0;
+}
+
+uint8_t app_setting_get_health_unit(uint8_t key)
+{
+    setting_load();
+    const int idx = health_key_index(s_health_unit_keys,
+                                     APP_SETTING_HEALTH_UNIT_COUNT, key);
+    return idx >= 0 ? s_health_unit[idx] : 0u;
+}
+
+bool app_setting_health_unit_valid(uint8_t key, uint8_t unit)
+{
+    return app_setting_health_unit_key_supported(key) && unit <= 1u;
+}
+
+bool app_setting_set_health_unit(uint8_t key, uint8_t unit)
+{
+    setting_load();
+    const int idx = health_key_index(s_health_unit_keys,
+                                     APP_SETTING_HEALTH_UNIT_COUNT, key);
+    if (idx < 0 || !app_setting_health_unit_valid(key, unit))
+    {
+        return false;
+    }
+
+    uint8_t next[APP_SETTING_HEALTH_UNIT_COUNT];
+    memcpy(next, s_health_unit, sizeof(next));
+    next[idx] = unit;
+    if (!blob_set(SETTING_KV_HEALTH_UNIT, next, sizeof(next)))
+    {
+        return false;
+    }
+
+    memcpy(s_health_unit, next, sizeof(s_health_unit));
+    publish_changed(key);
     return true;
 }
 

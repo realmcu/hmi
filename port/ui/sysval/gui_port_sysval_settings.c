@@ -95,6 +95,49 @@ static void set_time_format(const gui_sysval_value_t *value,
     gui_port_sysval_respond_int(request, value->data.i);
 }
 
+static void get_brightness(gui_sysval_request_t *request)
+{
+    gui_port_sysval_respond_int(request, app_setting_get_brightness());
+}
+
+static void set_brightness(const gui_sysval_value_t *value,
+                           gui_sysval_request_t *request)
+{
+    if (value->data.i < 0 || value->data.i > APP_SETTING_BRIGHTNESS_MAX)
+    {
+        gui_sysval_respond(request, GUI_SYSVAL_STATUS_INVALID_VALUE, NULL);
+        return;
+    }
+    if (!app_setting_set_brightness((uint8_t)value->data.i))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
+    gui_port_sysval_respond_int(request, value->data.i);
+}
+
+static void get_screen_timeout(gui_sysval_request_t *request)
+{
+    gui_port_sysval_respond_int(request, app_setting_get_screen_timeout());
+}
+
+static void set_screen_timeout(const gui_sysval_value_t *value,
+                               gui_sysval_request_t *request)
+{
+    if (value->data.i < APP_SETTING_SCREEN_TIMEOUT_MIN_S ||
+        value->data.i > APP_SETTING_SCREEN_TIMEOUT_MAX_S)
+    {
+        gui_sysval_respond(request, GUI_SYSVAL_STATUS_INVALID_VALUE, NULL);
+        return;
+    }
+    if (!app_setting_set_screen_timeout((uint8_t)value->data.i))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
+    gui_port_sysval_respond_int(request, value->data.i);
+}
+
 static const char *distance_unit_name(void)
 {
     app_setting_display_format_t format;
@@ -185,7 +228,25 @@ void app_ui_sysval_publish_user_settings(void)
     publish_int(GUI_SYSVAL_KEY_USER_PROFILE_REVISION, profile.revision);
     publish_str(GUI_SYSVAL_KEY_SYSTEM_UNIT_DISTANCE, distance_unit_name());
     publish_str(GUI_SYSVAL_KEY_SYSTEM_UNIT_WEIGHT, weight_unit_name());
+    publish_int(GUI_SYSVAL_KEY_DISPLAY_BRIGHTNESS,
+                app_setting_get_brightness());
+    publish_int(GUI_SYSVAL_KEY_DISPLAY_TIMEOUT,
+                app_setting_get_screen_timeout());
 }
+
+static gui_sysval_adapter_t brightness_adapter = {
+    .key = GUI_SYSVAL_KEY_DISPLAY_BRIGHTNESS,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_brightness,
+    .set_request = set_brightness,
+};
+
+static gui_sysval_adapter_t screen_timeout_adapter = {
+    .key = GUI_SYSVAL_KEY_DISPLAY_TIMEOUT,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_screen_timeout,
+    .set_request = set_screen_timeout,
+};
 
 static gui_sysval_adapter_t distance_unit_adapter = {
     .key = GUI_SYSVAL_KEY_SYSTEM_UNIT_DISTANCE,
@@ -248,6 +309,8 @@ static int gui_port_sysval_settings_init(void)
     gui_sysval_adapter_t *const adapters[] = {
         &language_adapter,
         &time_format_adapter,
+        &brightness_adapter,
+        &screen_timeout_adapter,
         &distance_unit_adapter,
         &weight_unit_adapter,
         &profile_height_adapter,

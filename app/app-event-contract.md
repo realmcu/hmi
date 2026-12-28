@@ -167,6 +167,7 @@ low battery and starts again once `EVT_POWER_LEVEL` reaches 25%.
 | app_health | `EVT_HEALTH_STEPS_UPDATED` (`0x0500`) | `uint32_t` steps | On worker start, after each 15-minute TSDB append, on a day change and when an unbind discards the totals; steady-state updates are limited to 1 Hz |
 | app_health | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `uint8_t` bpm, 0 when no valid result | Any health state change: HR value, wear state, reading status, sensor state |
 | app_health | `EVT_HEALTH_SPO2_UPDATED` (`0x0502`) | `uint8_t` percent | SpO2 spot measurement produced a new percentage |
+| app_health | `EVT_HEALTH_ALERT` (`0x0503`) | `uint8_t[3]`: `[0]` 0x02 setting key (0x41 HR / 0x51 SpO2), `[1]` 1 = high / 0 = low, `[2]` measured value | HR or SpO2 reading crosses an enabled alert threshold inside its configured time window |
 | app_health | `EVT_HEALTH_DATA_RSP` (`0x1101`) | 28 bytes: `[0]` op, `[1:2]` status `int16`, `[3:6]` count `uint32`, `[7]` data length, `[8:25]` record, or today `[8:11]` steps / `[12:15]` distance / `[16:19]` calories / `[20:21]` active minutes / `[22]` HR bpm / `[23:26]` HR ts | Answering `EVT_HEALTH_DATA_REQ` |
 | app_health | `EVT_IMU_SAMPLE` (`0x1200`) | `int16_t[6]` accel x/y/z (512 LSB/g), gyro x/y/z (8.75 mdps/LSB) | Once per drained gsensor sample while the health worker is running; gyro axes are zero on the 3-axis SC7A20-A board |
 
@@ -282,6 +283,7 @@ None.
 | Module | Subscribed event | Callback | Purpose |
 | --- | --- | --- | --- |
 | app_haptic | `EVT_HAPTIC_REQUEST` (`0x0B00`) | `on_haptic_request` | Start/stop/pulse the motor, with UI-profile throttling |
+| app_haptic | `EVT_HEALTH_ALERT` (`0x0503`) | `on_health_alert` | Short popup vibration when HR/SpO2 crosses an enabled alert threshold |
 
 ## app_record
 
