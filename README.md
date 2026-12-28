@@ -14,20 +14,20 @@ west update
 
 ## 2. Build
 
+From the workspace root:
+
 ```bash
 export ZEPHYR_SDK_INSTALL_DIR=<zephyr-sdk-path>
 export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
 
-cd applications
-west build -b rtl87x3g_watch/rtl8783gbf
+BOARD=rtl87x3g_watch/rtl8783gbf scripts/build.sh
 ```
 
-The App image is `applications/bin/app.bin`. To use another AP, override the
-Kconfig values:
+`scripts/build.sh` is a thin wrapper for `west build`; add `-p` for a clean
+rebuild. The App image is `applications/bin/app.bin`.
 
-```bash
-west build -b rtl87x3g_watch/rtl8783gbf -- -DCONFIG_WIFI_DEMO_SSID='"my-ap"' -DCONFIG_WIFI_DEMO_PASSWORD='"my-password"'
-```
+To use another AP, edit `CONFIG_WIFI_DEMO_SSID` and
+`CONFIG_WIFI_DEMO_PASSWORD` in `applications/prj.conf` and rebuild.
 
 ## 3. Flash
 
