@@ -185,13 +185,13 @@ static void publish_health_state(void)
     {
         publish_bool(GUI_SYSVAL_KEY_HEALTH_WEARING, wearing);
     }
-    publish_int(APP_UI_SYSVAL_KEY_HEALTH_HEART_RATE_STATUS,
+    publish_int(GUI_SYSVAL_KEY_HEALTH_HEART_RATE_STATUS,
                 (int32_t)app_health_get_heart_rate_status());
-    publish_int(APP_UI_SYSVAL_KEY_HEALTH_SPO2_STATUS,
+    publish_int(GUI_SYSVAL_KEY_HEALTH_SPO2_STATUS,
                 (int32_t)app_health_get_spo2_status());
-    publish_int(APP_UI_SYSVAL_KEY_SENSOR_PPG_STATE,
+    publish_int(GUI_SYSVAL_KEY_SENSOR_PPG_STATE,
                 (int32_t)app_health_get_ppg_state());
-    publish_int(APP_UI_SYSVAL_KEY_SENSOR_ACCELEROMETER_STATE,
+    publish_int(GUI_SYSVAL_KEY_SENSOR_ACCELEROMETER_STATE,
                 (int32_t)app_health_get_accel_state());
 #endif
 }
