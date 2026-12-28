@@ -132,6 +132,17 @@ typedef struct
     uint32_t hr_ts;          /* wall-clock seconds of that HR, HEALTH_ROLLUP_HR_TS_NONE if none */
 } health_daily_rollup_t;
 
+/* Activity summed over part of one local day. */
+typedef struct
+{
+    uint32_t steps;
+    uint32_t distance_m;
+    uint32_t calories_dkcal;
+    uint16_t buckets;   /* sampled 15-minute buckets, 0 = no data */
+    int16_t  first_min; /* start of the earliest one, minutes since midnight;
+                         * -1 when there is none */
+} health_activity_span_t;
+
 /* Sensor assembly / runtime state, exposed as sensor/<name>/state (int). */
 typedef enum
 {

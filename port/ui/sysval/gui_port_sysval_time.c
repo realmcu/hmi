@@ -3,6 +3,12 @@
  */
 
 #include "app_log.h"
+#if __has_include("app_health.h")
+#include "app_health.h"
+#define SYSVAL_HAVE_HEALTH 1
+#else
+#define SYSVAL_HAVE_HEALTH 0
+#endif
 
 #include "posix.h"
 #include "posix_port.h"
@@ -94,6 +100,21 @@ static void get_time(gui_sysval_request_t *request)
     gui_port_sysval_respond_int(request, seconds_since_midnight);
 }
 
+static void get_time_synced(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    gui_port_sysval_respond_bool(request, app_health_time_synced());
+#else
+    gui_port_sysval_respond_error(request);
+#endif
+}
+
+static gui_sysval_adapter_t time_synced_adapter = {
+    .key = GUI_SYSVAL_KEY_SYSTEM_TIME_SYNCED,
+    .type = GUI_SYSVAL_TYPE_BOOL,
+    .get_request = get_time_synced,
+};
+
 static gui_sysval_adapter_t date_adapter = {
     .key = GUI_SYSVAL_KEY_SYSTEM_DATE,
     .type = GUI_SYSVAL_TYPE_INT,
@@ -111,6 +132,7 @@ static int gui_port_sysval_time_init(void)
     gui_sysval_adapter_t *const adapters[] = {
         &date_adapter,
         &time_adapter,
+        &time_synced_adapter,
     };
     return gui_port_sysval_register_adapters(
         adapters, sizeof(adapters) / sizeof(adapters[0]));

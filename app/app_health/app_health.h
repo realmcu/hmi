@@ -55,8 +55,9 @@ void app_health_stop_spo2(void);
  * -----------
  * Runtime samples are aggregated in a 15-minute bucket (fixed by product
  * spec) and appended to the "pedo" FlashDB TSDB — that is the durable
- * history. Today's running totals are RAM-only and restart at zero after a
- * reboot; app_health_get_today() reads them in O(1) without touching TSDB.
+ * history, one record per sampled bucket even when nothing moved. A bucket left
+ * unfinished by a stop or reboot is parked in KV until it can be written. Today's
+ * totals are kept in RAM and rebuilt from both when the worker starts; app_health_get_today() reads them in O(1) without touching TSDB.
  *
  * Consumer API
  * ------------
@@ -70,9 +71,39 @@ extern const app_module_t app_health_module;
 /**
  * @brief  Copy of the current wall-clock-day rollup (steps/distance/calories).
  *
- * Copies the latest in-memory rollup. Zero-initialised until the worker
- * is seeded or records its first bucket. */
+ * Copies the latest in-memory rollup. All zero until the worker has started
+ * this boot; app_health_get_today_age() tells the two apart. */
 void app_health_get_today(health_daily_rollup_t *out);
+
+/**
+ * @brief  Whether today's totals are established, and how current they are.
+ *
+ * @param age_s  Optional. Seconds since the totals were last current: 0 while
+ *               the accelerometer is being sampled.
+ * @return false before the worker has started this boot or after an unbind.
+ */
+bool app_health_get_today_age(uint32_t *age_s);
+
+/**
+ * @brief  Activity recorded in part of one local day, unflushed data included.
+ *
+ * A 15-minute bucket belongs to the range when its start does. Read-only: no
+ * sync watermark moves.
+ *
+ * @param yyyymmdd  Local date.
+ * @param start_min Minutes since midnight.
+ * @param span_min  Length in minutes; the range must end within the day.
+ * @return 0, -EINVAL on a bad date or range, other negative errno when the
+ *         store is unusable.
+ */
+int app_health_activity_query(uint32_t yyyymmdd, uint16_t start_min,
+                              uint16_t span_min, health_activity_span_t *out);
+
+/** Write the bucket being filled to flash, ahead of a reset or power-off. */
+void app_health_flush(void);
+
+/** True once the clock has been set by the phone this boot. */
+bool app_health_time_synced(void);
 
 /**
  * @brief  Take the next unread activity record, oldest first.

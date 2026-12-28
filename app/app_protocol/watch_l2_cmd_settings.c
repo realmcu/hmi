@@ -362,6 +362,12 @@ static void on_setting_changed(app_event_id_t id, const void *payload,
     }
     case APP_SETTING_ID_USER_PROFILE:
     {
+        app_setting_body_profile_t profile;
+        app_setting_get_body_profile(&profile);
+        if (profile.revision == 0u)
+        {
+            break; /* cleared on unbind: nothing to report */
+        }
         uint8_t value[APP_SETTING_USER_PROFILE_LEN];
         app_setting_get_user_profile(value);
         (void)send_settings_message(WATCH_L2_SET_USER_PROFILE,
@@ -611,6 +617,7 @@ static void on_device_control_execute(app_event_id_t id, const void *payload,
     case WATCH_L2_DEVICE_CONTROL_REBOOT:
         device_control_clear(action);
         HONEY_PROTOCOL_LOG("L2 DEVICE_CTRL execute reboot");
+        app_health_flush();
         (void)app_ble_ctrl_disconnect();
         chip_reset(RESET_ALL);
         break;
@@ -618,6 +625,7 @@ static void on_device_control_execute(app_event_id_t id, const void *payload,
     case WATCH_L2_DEVICE_CONTROL_POWER_OFF:
         device_control_clear(action);
         HONEY_PROTOCOL_LOG("L2 DEVICE_CTRL execute power-off");
+        app_health_flush();
         (void)app_ble_ctrl_disconnect();
         {
             const int32_t rc = power_mode_set(POWER_POWERDOWN_MODE);

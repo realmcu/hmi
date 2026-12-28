@@ -16,6 +16,7 @@ bool app_ui_sysval_get_charging(bool *charging);
 bool app_ui_sysval_get_connected(bool *connected);
 void app_ui_sysval_publish_all(void);
 void app_ui_sysval_publish_health_sync(void);
+void app_ui_sysval_publish_user_settings(void);
 
 #ifdef __cplusplus
 }

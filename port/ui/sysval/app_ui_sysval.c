@@ -161,6 +161,12 @@ static void publish_phone_flags(void)
 static void publish_health_today(void)
 {
 #if SYSVAL_HAVE_HEALTH
+    /* Totals that are not established yet read as an error, not as zero. */
+    if (!app_health_get_today_age(NULL))
+    {
+        return;
+    }
+
     health_daily_rollup_t today;
     app_health_get_today(&today);
 
@@ -193,6 +199,7 @@ static void publish_health_state(void)
                 (int32_t)app_health_get_ppg_state());
     publish_int(GUI_SYSVAL_KEY_SENSOR_ACCELEROMETER_STATE,
                 (int32_t)app_health_get_accel_state());
+    publish_bool(GUI_SYSVAL_KEY_SYSTEM_TIME_SYNCED, app_health_time_synced());
 #endif
 }
 
@@ -204,6 +211,7 @@ static void publish_setting_state(void)
                 format.hour_format == APP_SETTING_HOUR_FORMAT_12H ? 12 : 24);
     publish_str(GUI_SYSVAL_KEY_SYSTEM_LANGUAGE,
                 app_setting_language_tag(app_setting_get_language()));
+    app_ui_sysval_publish_user_settings();
 }
 
 static void publish_goal_state(void)
@@ -230,7 +238,8 @@ static void on_setting_changed(app_event_id_t id, const void *payload,
 
     const uint8_t setting_id = *(const uint8_t *)payload;
     if (setting_id == APP_SETTING_ID_LANGUAGE ||
-        setting_id == APP_SETTING_ID_DISPLAY_FORMAT)
+        setting_id == APP_SETTING_ID_DISPLAY_FORMAT ||
+        setting_id == APP_SETTING_ID_USER_PROFILE)
     {
         publish_setting_state();
     }
@@ -455,7 +464,9 @@ void app_ui_sysval_publish_all(void)
     {
         publish_bool(GUI_SYSVAL_KEY_CONNECTIVITY_BLUETOOTH_CONNECTED, connected);
     }
+#if SYSVAL_HAVE_HEALTH
     publish_health_today();
+#endif
     publish_health_state();
     app_ui_sysval_publish_health_sync();
     publish_setting_state();

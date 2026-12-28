@@ -60,7 +60,12 @@ typedef struct
 } app_setting_display_format_t;
 
 /* Wire payload sizes (opcode excluded) of the remaining 0x02 settings. */
+
+/* 0x02/0x10, big endian: gender u8, birth year u16, month u8, day u8,
+ * height u16 in mm, weight u16 in 0.1 kg. */
 #define APP_SETTING_USER_PROFILE_LEN     9u
+#define APP_SETTING_GENDER_FEMALE        0u
+#define APP_SETTING_GENDER_MALE          1u
 #define APP_SETTING_GOAL_LEN             14u
 #define APP_SETTING_FEMALE_HEALTH_LEN    10u
 #define APP_SETTING_HEALTH_DISPLAY_LEN   4u
@@ -102,6 +107,23 @@ bool app_setting_user_profile_valid(
     const uint8_t in[APP_SETTING_USER_PROFILE_LEN]);
 bool app_setting_set_user_profile(
     const uint8_t in[APP_SETTING_USER_PROFILE_LEN]);
+
+/* The stored profile as consumers need it. A field that was never set or is
+ * implausible holds the factory default (170 cm, 65 kg, 30 years, male). */
+typedef struct
+{
+    uint16_t height_mm;
+    uint16_t weight_hg; /* 0.1 kg */
+    uint8_t  age;       /* full years at the current wall-clock date */
+    bool     male;
+    uint16_t revision;  /* 0 = never set by the user */
+} app_setting_body_profile_t;
+
+/** Safe to call from any task. */
+void app_setting_get_body_profile(app_setting_body_profile_t *profile);
+
+/** Drop the stored profile and return to the factory default. */
+void app_setting_reset_user_profile(void);
 
 void app_setting_get_goal(app_setting_goal_t *out);
 bool app_setting_goal_valid(const app_setting_goal_t *goal);

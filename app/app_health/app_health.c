@@ -20,13 +20,16 @@
  * then attempts to arm. The subscriptions remain active so a later bind
  * can start a worker that has already stopped.
  *
+ * A low battery stops the worker until the level is back at
+ * HEALTH_RESUME_PERCENT.
+ *
  * Responsibilities:
  *  1. init() — subscribe to the two arming events plus EVT_POWER_LOW,
  *              warm up the store, and return. No worker is running yet.
  *  2. on_evt_time_synced() — mark s_time_synced, attempt arm.
  *  3. on_evt_user_bound()  — mark s_user_bound, attempt arm.
- *  4. on_evt_power_low()   — stop the worker; a graceful stop runs a
- *              final flush before yielding the gsa slot.
+ *  4. on_evt_power_low()   — stop the worker; a graceful stop parks the open
+ *              bucket in KV.
  *  5. app_health_publish_steps_updated() — publishes the latest daily step
  *              total after each successful TSDB append.
  *
@@ -42,6 +45,7 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_log.h"
+#include "app_setting.h"
 #include "posix.h"
 #include "posix_port.h"
 #include "ioctls/posix_ioctl_gsensor.h"
@@ -54,6 +58,9 @@
 #include <os_sync.h>
 
 APP_LOG_MODULE_REGISTER(app_health);
+
+/* Above the low-battery threshold of app_power, to leave some hysteresis. */
+#define HEALTH_RESUME_PERCENT 25u
 
 /* Both events land on app_task, so these lifecycle flags are serialised. */
 static bool s_time_synced;
@@ -235,6 +242,11 @@ void app_health_get_today(health_daily_rollup_t *out)
     health_worker_get_today(out);
 }
 
+bool app_health_time_synced(void)
+{
+    return s_time_synced;
+}
+
 #define HEALTH_FACTORY_STOP_POLLS   50u
 #define HEALTH_FACTORY_STOP_MS      10u
 
@@ -289,6 +301,10 @@ static void try_start_worker(void)
     if (rc != 0)
     {
         APP_LOGE("worker start failed rc=%d", rc);
+        if (rc != -EBUSY)
+        {
+            app_health_set_accel_fault(true);
+        }
         return;
     }
 
@@ -302,6 +318,8 @@ static void on_evt_time_synced(app_event_id_t id, const void *payload,
 
     s_time_synced = true;
     APP_LOGI("EVT_TIME_SYNCED received (user_bound=%d)", (int)s_user_bound);
+    publish_health_changed();
+    health_worker_sync_day();
     try_start_worker();
 }
 
@@ -316,18 +334,22 @@ static void on_evt_user_bound(app_event_id_t id, const void *payload,
 }
 
 /* Explicit unbind: the user asked the watch to forget the account. Stop
- * acquiring anything, and wipe today's KV so a subsequent bind by a
- * different user doesn't inherit a stranger's step count. TSDB history
- * is intentionally left alone here — data deletion is a separate policy
- * question and probably belongs to a dedicated cleanup command. */
+ * acquiring anything, and drop today's totals and the body profile so a
+ * different user doesn't inherit them. TSDB history is only hidden from local
+ * reads: deleting it is a separate policy question. */
 static void on_evt_user_unbound(app_event_id_t id, const void *payload,
                                 size_t len, void *user)
 {
     (void)id; (void)payload; (void)len; (void)user;
 
-    APP_LOGW("EVT_USER_UNBOUND — stopping worker + clearing today KV");
+    APP_LOGW("EVT_USER_UNBOUND — stopping worker + clearing today totals");
     s_user_bound = false;
     health_worker_stop(HEALTH_STOP_DISCARD);
+    if (health_worker_hide_history() != 0)
+    {
+        APP_LOGE("could not hide the previous user's activity");
+    }
+    app_setting_reset_user_profile();
 }
 
 static void on_evt_health_measure_req(app_event_id_t id, const void *payload,
@@ -383,6 +405,9 @@ static void on_evt_time_tick_1min(app_event_id_t id, const void *payload,
     (void)user;
 
     health_worker_on_minute_tick();
+    /* Retries a start refused while the previous session was winding down. */
+    try_start_worker();
+    health_worker_sync_day();
 }
 
 static void on_evt_time_day_changed(app_event_id_t id, const void *payload,
@@ -403,6 +428,25 @@ static void on_evt_power_low(app_event_id_t id, const void *payload,
     s_low_power = true;
     os_unlock(key);
     health_hrm_set_suspended(true);
+}
+
+static void on_evt_power_level(app_event_id_t id, const void *payload,
+                               size_t len, void *user)
+{
+    (void)id; (void)user;
+    if (!s_low_power || payload == NULL || len != sizeof(uint8_t) ||
+        *(const uint8_t *)payload < HEALTH_RESUME_PERCENT)
+    {
+        return;
+    }
+
+    APP_LOGI("battery recovered: resuming health sampling");
+    uint32_t key = os_lock();
+    s_low_power = false;
+    os_unlock(key);
+    health_hrm_set_suspended(false);
+    publish_health_changed();
+    try_start_worker();
 }
 
 /* Data service used by the L2 protocol: the caller keeps the read cursor by
@@ -578,6 +622,11 @@ static int health_init(void)
     {
         APP_LOGE("subscribe EVT_POWER_LOW failed");
         /* Not fatal — recording still works, just no low-battery guard. */
+    }
+    if (app_event_subscribe(EVT_POWER_LEVEL, on_evt_power_level, NULL) != 0)
+    {
+        APP_LOGE("subscribe EVT_POWER_LEVEL failed");
+        /* Not fatal — sampling then stays off after a low battery. */
     }
 
     if (app_event_subscribe(EVT_HEALTH_MEASURE_REQ,

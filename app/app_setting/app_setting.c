@@ -9,13 +9,20 @@
 #include "app_log.h"
 #include "flashdb_registry.h"
 
+#include "posix.h"
+#include "posix_port.h"
+#include "ioctls/posix_ioctl_rtc.h"
+
 #include <flashdb.h>
+#include <os_sync.h>
 #include <string.h>
+#include <time.h>
 
 #define SETTING_KV_LANGUAGE        "setting.language"
 #define SETTING_KV_DISPLAY_FORMAT  "setting.display_format"
 #define SETTING_KV_POWER_SAVE      "setting.power_save"
 #define SETTING_KV_USER_PROFILE    "setting.user_profile"
+#define SETTING_KV_PROFILE_REV     "setting.profile_rev"
 #define SETTING_KV_GOAL            "setting.goal"
 #define SETTING_KV_HANDEDNESS      "setting.handedness"
 #define SETTING_KV_FEMALE_HEALTH   "setting.female_health"
@@ -29,6 +36,10 @@
 #define GOAL_DEFAULT_SLEEP_MINUTES 480u
 #define GOAL_DEFAULT_DISTANCE_M    8000u
 #define GOAL_DEFAULT_ACTIVE_MIN    30u
+
+#define PROFILE_DEFAULT_HEIGHT_MM  1700u
+#define PROFILE_DEFAULT_WEIGHT_HG  650u
+#define PROFILE_DEFAULT_AGE        30u
 
 APP_LOG_MODULE_REGISTER(app_setting);
 
@@ -52,6 +63,8 @@ static app_setting_display_format_t s_display_format =
 
 static uint8_t s_power_save;
 static uint8_t s_user_profile[APP_SETTING_USER_PROFILE_LEN];
+static uint16_t s_profile_rev; /* 0 while no profile is stored */
+static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
 static app_setting_goal_t s_goal =
 {
     .steps = GOAL_DEFAULT_STEPS,
@@ -257,6 +270,15 @@ const uint8_t *app_setting_supported_languages(size_t *count)
     return s_supported_languages;
 }
 
+static void user_profile_store(const uint8_t in[APP_SETTING_USER_PROFILE_LEN],
+                               uint16_t revision)
+{
+    const uint32_t lock = os_lock();
+    memcpy(s_user_profile, in, sizeof(s_user_profile));
+    s_profile_rev = revision;
+    os_unlock(lock);
+}
+
 static void setting_load(void)
 {
     if (s_loaded)
@@ -304,12 +326,23 @@ static void setting_load(void)
         }
     }
 
-    if (blob_get(SETTING_KV_USER_PROFILE, s_user_profile,
-                 sizeof(s_user_profile)) &&
-        !app_setting_user_profile_valid(s_user_profile))
+    uint8_t profile[APP_SETTING_USER_PROFILE_LEN];
+    if (blob_get(SETTING_KV_USER_PROFILE, profile, sizeof(profile)))
     {
-        APP_LOGE("stored user profile invalid");
-        memset(s_user_profile, 0, sizeof(s_user_profile));
+        if (app_setting_user_profile_valid(profile))
+        {
+            uint16_t revision = 0u;
+            if (!blob_get(SETTING_KV_PROFILE_REV, &revision,
+                          sizeof(revision)) || revision == 0u)
+            {
+                revision = 1u;
+            }
+            user_profile_store(profile, revision);
+        }
+        else
+        {
+            APP_LOGE("stored user profile invalid");
+        }
     }
 
     uint8_t goal_raw[APP_SETTING_GOAL_LEN];
@@ -518,9 +551,111 @@ bool app_setting_set_user_profile(
         return false;
     }
 
-    memcpy(s_user_profile, in, sizeof(s_user_profile));
+    uint16_t revision = s_profile_rev;
+    if (revision == 0u ||
+        memcmp(s_user_profile, in, sizeof(s_user_profile)) != 0)
+    {
+        revision = (revision == UINT16_MAX) ? 1u : (uint16_t)(revision + 1u);
+        if (!blob_set(SETTING_KV_PROFILE_REV, &revision, sizeof(revision)))
+        {
+            APP_LOGE("profile revision not saved");
+        }
+    }
+
+    user_profile_store(in, revision);
     publish_changed(APP_SETTING_ID_USER_PROFILE);
     return true;
+}
+
+/* Full years between the birth date and the RTC date; 0 when unknown. */
+static uint32_t age_at_now(uint32_t year, uint32_t month, uint32_t day)
+{
+    if (s_rtc_fd == POSIX_FD_NULL)
+    {
+        (void)posix_port_init_all();
+        s_rtc_fd = posix_open("/dev/rtc0");
+    }
+
+    uint32_t sec = 0u;
+    struct tm now;
+    time_t when;
+    if (s_rtc_fd == POSIX_FD_NULL ||
+        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
+    {
+        return 0u;
+    }
+    when = (time_t)sec;
+    if (gmtime_r(&when, &now) == NULL)
+    {
+        return 0u;
+    }
+
+    const uint32_t now_year = (uint32_t)now.tm_year + 1900u;
+    const uint32_t now_md = (uint32_t)(now.tm_mon + 1) * 100u +
+                            (uint32_t)now.tm_mday;
+    const uint32_t had_birthday = (now_md >= month * 100u + day) ? 0u : 1u;
+    return now_year > year ? now_year - year - had_birthday : 0u;
+}
+
+void app_setting_get_body_profile(app_setting_body_profile_t *profile)
+{
+    setting_load();
+    if (profile == NULL)
+    {
+        return;
+    }
+
+    uint8_t raw[APP_SETTING_USER_PROFILE_LEN];
+    const uint32_t lock = os_lock();
+    memcpy(raw, s_user_profile, sizeof(raw));
+    const uint16_t revision = s_profile_rev;
+    os_unlock(lock);
+
+    profile->height_mm = PROFILE_DEFAULT_HEIGHT_MM;
+    profile->weight_hg = PROFILE_DEFAULT_WEIGHT_HG;
+    profile->age = PROFILE_DEFAULT_AGE;
+    profile->male = true;
+    profile->revision = revision;
+    if (revision == 0u)
+    {
+        return;
+    }
+
+    const uint16_t height = get_be16(&raw[5]);
+    const uint16_t weight = get_be16(&raw[7]);
+    const uint32_t age = age_at_now(get_be16(&raw[1]), raw[3], raw[4]);
+    profile->male = raw[0] == APP_SETTING_GENDER_MALE;
+    if (height >= 500u && height <= 2500u)
+    {
+        profile->height_mm = height;
+    }
+    if (weight >= 100u && weight <= 3000u)
+    {
+        profile->weight_hg = weight;
+    }
+    if (age >= 1u && age <= 120u)
+    {
+        profile->age = (uint8_t)age;
+    }
+}
+
+void app_setting_reset_user_profile(void)
+{
+    setting_load();
+    if (s_profile_rev == 0u)
+    {
+        return;
+    }
+
+    const bool deleted = blob_del(SETTING_KV_USER_PROFILE);
+    (void)blob_del(SETTING_KV_PROFILE_REV); /* may never have been written */
+    if (!deleted)
+    {
+        APP_LOGE("user profile delete failed");
+    }
+    static const uint8_t unset[APP_SETTING_USER_PROFILE_LEN];
+    user_profile_store(unset, 0u);
+    publish_changed(APP_SETTING_ID_USER_PROFILE);
 }
 
 void app_setting_get_goal(app_setting_goal_t *out)

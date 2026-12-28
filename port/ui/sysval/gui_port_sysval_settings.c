@@ -1,8 +1,10 @@
 /*
- * Language and clock-format sysval adapters backed by app_setting.
+ * Language, clock-format, unit and user-profile sysval adapters backed by
+ * app_setting.
  */
 
 #include "app_setting.h"
+#include "app_ui_sysval.h"
 #include "gui_components_init.h"
 #include "gui_port_sysval_common.h"
 #include "gui_sysval_keys.h"
@@ -93,6 +95,140 @@ static void set_time_format(const gui_sysval_value_t *value,
     gui_port_sysval_respond_int(request, value->data.i);
 }
 
+static const char *distance_unit_name(void)
+{
+    app_setting_display_format_t format;
+    app_setting_get_display_format(&format);
+    return format.distance_unit == APP_SETTING_DISTANCE_IMPERIAL
+               ? GUI_SYSVAL_UNIT_IMPERIAL : GUI_SYSVAL_UNIT_METRIC;
+}
+
+static const char *weight_unit_name(void)
+{
+    app_setting_display_format_t format;
+    app_setting_get_display_format(&format);
+    return format.weight_unit == APP_SETTING_WEIGHT_LB
+               ? GUI_SYSVAL_UNIT_LB : GUI_SYSVAL_UNIT_KG;
+}
+
+static void get_distance_unit(gui_sysval_request_t *request)
+{
+    gui_port_sysval_respond_str(request, distance_unit_name());
+}
+
+static void get_weight_unit(gui_sysval_request_t *request)
+{
+    gui_port_sysval_respond_str(request, weight_unit_name());
+}
+
+static const char *profile_sex_name(const app_setting_body_profile_t *profile)
+{
+    return profile->male ? GUI_SYSVAL_PROFILE_SEX_MALE
+                         : GUI_SYSVAL_PROFILE_SEX_FEMALE;
+}
+
+static void get_profile_height(gui_sysval_request_t *request)
+{
+    app_setting_body_profile_t profile;
+    app_setting_get_body_profile(&profile);
+    gui_port_sysval_respond_int(request, profile.height_mm);
+}
+
+static void get_profile_weight(gui_sysval_request_t *request)
+{
+    app_setting_body_profile_t profile;
+    app_setting_get_body_profile(&profile);
+    gui_port_sysval_respond_int(request, profile.weight_hg);
+}
+
+static void get_profile_age(gui_sysval_request_t *request)
+{
+    app_setting_body_profile_t profile;
+    app_setting_get_body_profile(&profile);
+    gui_port_sysval_respond_int(request, profile.age);
+}
+
+static void get_profile_sex(gui_sysval_request_t *request)
+{
+    app_setting_body_profile_t profile;
+    app_setting_get_body_profile(&profile);
+    gui_port_sysval_respond_str(request, profile_sex_name(&profile));
+}
+
+static void get_profile_revision(gui_sysval_request_t *request)
+{
+    app_setting_body_profile_t profile;
+    app_setting_get_body_profile(&profile);
+    gui_port_sysval_respond_int(request, profile.revision);
+}
+
+static void publish_int(const char *key, int32_t value)
+{
+    const gui_sysval_value_t v = gui_sysval_value_int(value);
+    (void)gui_sysval_publish(key, &v);
+}
+
+static void publish_str(const char *key, const char *value)
+{
+    const gui_sysval_value_t v = gui_sysval_value_str(value);
+    (void)gui_sysval_publish(key, &v);
+}
+
+void app_ui_sysval_publish_user_settings(void)
+{
+    app_setting_body_profile_t profile;
+    app_setting_get_body_profile(&profile);
+    publish_int(GUI_SYSVAL_KEY_USER_PROFILE_HEIGHT, profile.height_mm);
+    publish_int(GUI_SYSVAL_KEY_USER_PROFILE_WEIGHT, profile.weight_hg);
+    publish_int(GUI_SYSVAL_KEY_USER_PROFILE_AGE, profile.age);
+    publish_str(GUI_SYSVAL_KEY_USER_PROFILE_SEX, profile_sex_name(&profile));
+    publish_int(GUI_SYSVAL_KEY_USER_PROFILE_REVISION, profile.revision);
+    publish_str(GUI_SYSVAL_KEY_SYSTEM_UNIT_DISTANCE, distance_unit_name());
+    publish_str(GUI_SYSVAL_KEY_SYSTEM_UNIT_WEIGHT, weight_unit_name());
+}
+
+static gui_sysval_adapter_t distance_unit_adapter = {
+    .key = GUI_SYSVAL_KEY_SYSTEM_UNIT_DISTANCE,
+    .type = GUI_SYSVAL_TYPE_STR,
+    .get_request = get_distance_unit,
+};
+
+static gui_sysval_adapter_t weight_unit_adapter = {
+    .key = GUI_SYSVAL_KEY_SYSTEM_UNIT_WEIGHT,
+    .type = GUI_SYSVAL_TYPE_STR,
+    .get_request = get_weight_unit,
+};
+
+static gui_sysval_adapter_t profile_height_adapter = {
+    .key = GUI_SYSVAL_KEY_USER_PROFILE_HEIGHT,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_profile_height,
+};
+
+static gui_sysval_adapter_t profile_weight_adapter = {
+    .key = GUI_SYSVAL_KEY_USER_PROFILE_WEIGHT,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_profile_weight,
+};
+
+static gui_sysval_adapter_t profile_age_adapter = {
+    .key = GUI_SYSVAL_KEY_USER_PROFILE_AGE,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_profile_age,
+};
+
+static gui_sysval_adapter_t profile_sex_adapter = {
+    .key = GUI_SYSVAL_KEY_USER_PROFILE_SEX,
+    .type = GUI_SYSVAL_TYPE_STR,
+    .get_request = get_profile_sex,
+};
+
+static gui_sysval_adapter_t profile_revision_adapter = {
+    .key = GUI_SYSVAL_KEY_USER_PROFILE_REVISION,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_profile_revision,
+};
+
 static gui_sysval_adapter_t language_adapter = {
     .key = GUI_SYSVAL_KEY_SYSTEM_LANGUAGE,
     .type = GUI_SYSVAL_TYPE_STR,
@@ -112,6 +248,13 @@ static int gui_port_sysval_settings_init(void)
     gui_sysval_adapter_t *const adapters[] = {
         &language_adapter,
         &time_format_adapter,
+        &distance_unit_adapter,
+        &weight_unit_adapter,
+        &profile_height_adapter,
+        &profile_weight_adapter,
+        &profile_age_adapter,
+        &profile_sex_adapter,
+        &profile_revision_adapter,
     };
     return gui_port_sysval_register_adapters(
         adapters, sizeof(adapters) / sizeof(adapters[0]));

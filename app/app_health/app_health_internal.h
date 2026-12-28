@@ -84,6 +84,23 @@ int  health_db_append_spo2(health_spo2_record_t *rec);
  * stopped by the caller before this runs. */
 int  health_db_clear_all(void);
 
+typedef void (*health_db_pedo_cb_t)(const health_pedo_record_t *rec,
+                                    void *user);
+
+/* Visit the pedometer records with from <= ts < to, oldest first, skipping
+ * hidden ones. Read-only: the sync cursor and watermark are untouched. */
+int  health_db_pedo_foreach(uint32_t from, uint32_t to,
+                            health_db_pedo_cb_t cb, void *user);
+
+/* Hide every pedometer record stored so far from health_db_pedo_foreach(), so
+ * a later user does not inherit them. Sync still sees them. */
+int  health_db_pedo_hide_history(void);
+
+/* The bucket a stopped session left unfinished, kept until it is written. */
+bool health_db_load_open_bucket(health_pedo_record_t *rec);
+int  health_db_save_open_bucket(const health_pedo_record_t *rec);
+void health_db_clear_open_bucket(void);
+
 /* The sequential read cursor is NOT declared here: health_db.c defines
  * app_health_history_read() directly, since the batch cursor and the persisted
  * watermark it advances are both file-static there. See app_health.h. */
@@ -95,9 +112,9 @@ int  health_db_clear_all(void);
  * calling it again while already running is a no-op that returns 0.
  * -------------------------------------------------------------- */
 
-/* Start the acquisition task. Today's totals begin at zero — they are RAM-only
- * and nothing is restored from flash. Returns 0 on success (running or newly
- * created), negative if the gsa slot is contested or thread creation fails. */
+/* Start a sampling session, restoring today's totals from the stored buckets.
+ * The task is created on first use and kept. Returns 0 on success, -EBUSY if a
+ * session is running, -ENOMEM if the task cannot be created. */
 int  health_worker_start(void);
 
 /* Create worker synchronization objects. Called once during module init. */
@@ -112,6 +129,9 @@ typedef enum
 /* Request the worker to stop, either flushing or discarding pending data. */
 void health_worker_stop(health_stop_mode_t mode);
 
+/* health_db_pedo_hide_history(), serialised against flushes and queries. */
+int  health_worker_hide_history(void);
+
 /* True from successful start until the worker has completed cleanup. */
 bool health_worker_is_running(void);
 
@@ -122,11 +142,17 @@ void health_worker_get_today(health_daily_rollup_t *out);
 
 /* Bucket boundary reached: write the closed bucket to the TSDB. @c boundary_sec
  * is its exclusive end in wall clock seconds; the preceding natural-quarter
- * boundary becomes the record timestamp. A no-op when no worker is running. */
+ * boundary becomes the record timestamp. A no-op when the quarter was not
+ * sampled. */
 void health_worker_on_bucket_boundary(uint32_t boundary_sec);
 
-/* Local day rolled over: zero today's running totals. */
+/* Local day rolled over: restart today's totals. The bucket still being filled
+ * belongs to the day that ended and is not counted. */
 void health_worker_on_day_changed(void);
+
+/* Rebuild today's totals if the clock has moved to another day without a
+ * rollover event, e.g. a time sync across midnight. */
+void health_worker_sync_day(void);
 
 /* Wall-clock minute boundary reached (on app_task): close the current
  * minute's activity window and update the day's active-minute count. */

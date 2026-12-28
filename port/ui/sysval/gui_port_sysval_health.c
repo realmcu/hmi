@@ -23,9 +23,19 @@
 
 #include <os_sched.h>
 
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 static void get_today(gui_sysval_request_t *request)
 {
 #if SYSVAL_HAVE_HEALTH
+    if (!app_health_get_today_age(NULL))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
     health_daily_rollup_t today;
     app_health_get_today(&today);
     gui_port_sysval_respond_int(request, (int32_t)today.steps);
@@ -37,6 +47,11 @@ static void get_today(gui_sysval_request_t *request)
 static void get_distance(gui_sysval_request_t *request)
 {
 #if SYSVAL_HAVE_HEALTH
+    if (!app_health_get_today_age(NULL))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
     health_daily_rollup_t today;
     app_health_get_today(&today);
     gui_port_sysval_respond_int(request, (int32_t)today.distance_m);
@@ -48,10 +63,106 @@ static void get_distance(gui_sysval_request_t *request)
 static void get_calories(gui_sysval_request_t *request)
 {
 #if SYSVAL_HAVE_HEALTH
+    if (!app_health_get_today_age(NULL))
+    {
+        gui_port_sysval_respond_error(request);
+        return;
+    }
     health_daily_rollup_t today;
     app_health_get_today(&today);
     gui_port_sysval_respond_int(request,
                                 (int32_t)((today.calories_dkcal + 5u) / 10u));
+#else
+    gui_port_sysval_respond_error(request);
+#endif
+}
+
+static void get_pedometer_age(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    uint32_t age_s = 0;
+    if (app_health_get_today_age(&age_s))
+    {
+        gui_port_sysval_respond_int(request, (int32_t)age_s);
+    }
+    else
+    {
+        gui_port_sysval_respond_error(request);
+    }
+#else
+    gui_port_sysval_respond_error(request);
+#endif
+}
+
+#if SYSVAL_HAVE_HEALTH
+/* Reads ",<number>" and advances @p p past it. */
+static bool parse_field(const char **p, uint32_t *out)
+{
+    const char *s = *p;
+    if (s[0] != ',' || s[1] < '0' || s[1] > '9')
+    {
+        return false;
+    }
+    char *end = NULL;
+    *out = (uint32_t)strtoul(&s[1], &end, 10);
+    *p = end;
+    return true;
+}
+
+/* "pedo,<date>,<start>,<span>" -> "<steps>,<m>,<kcal>,<buckets>,<first>". */
+static int query_history(const char *query, char *result, size_t size)
+{
+    if (strncmp(query, "pedo", 4) != 0)
+    {
+        return -EINVAL;
+    }
+
+    const char *p = query + 4;
+    uint32_t date = 0u;
+    uint32_t start = 0u;
+    uint32_t span = 0u;
+    if (!parse_field(&p, &date) || !parse_field(&p, &start) ||
+        !parse_field(&p, &span) || *p != '\0' ||
+        start > UINT16_MAX || span > UINT16_MAX)
+    {
+        return -EINVAL;
+    }
+
+    health_activity_span_t activity;
+    const int rc = app_health_activity_query(date, (uint16_t)start,
+                                             (uint16_t)span, &activity);
+    if (rc != 0)
+    {
+        return rc;
+    }
+    (void)snprintf(result, size, "%u,%u,%u,%u,%d",
+                   (unsigned)activity.steps, (unsigned)activity.distance_m,
+                   (unsigned)((activity.calories_dkcal + 5u) / 10u),
+                   (unsigned)activity.buckets, (int)activity.first_min);
+    return 0;
+}
+#endif
+
+static void set_history_request(const gui_sysval_value_t *value,
+                                gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    char result[GUI_SYSVAL_STR_MAX];
+    const int rc = value != NULL
+                       ? query_history(value->data.s, result, sizeof(result))
+                       : -EINVAL;
+    if (rc == 0)
+    {
+        gui_port_sysval_respond_str(request, result);
+    }
+    else if (rc == -EINVAL)
+    {
+        gui_sysval_respond(request, GUI_SYSVAL_STATUS_INVALID_VALUE, NULL);
+    }
+    else
+    {
+        gui_port_sysval_respond_error(request);
+    }
 #else
     gui_port_sysval_respond_error(request);
 #endif
@@ -246,6 +357,18 @@ static gui_sysval_adapter_t calories_adapter = {
     .key = GUI_SYSVAL_KEY_HEALTH_PEDOMETER_CALORIES,
     .type = GUI_SYSVAL_TYPE_INT,
     .get_request = get_calories,
+};
+
+static gui_sysval_adapter_t pedometer_age_adapter = {
+    .key = GUI_SYSVAL_KEY_HEALTH_PEDOMETER_AGE,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_pedometer_age,
+};
+
+static gui_sysval_adapter_t history_request_adapter = {
+    .key = GUI_SYSVAL_KEY_HEALTH_HISTORY_REQUEST,
+    .type = GUI_SYSVAL_TYPE_STR,
+    .set_request = set_history_request,
 };
 
 static gui_sysval_adapter_t step_target_adapter = {
@@ -648,6 +771,8 @@ static int gui_port_sysval_health_init(void)
         &steps_adapter,
         &distance_adapter,
         &calories_adapter,
+        &pedometer_age_adapter,
+        &history_request_adapter,
         &step_target_adapter,
         &calorie_target_adapter,
         &sleep_target_adapter,

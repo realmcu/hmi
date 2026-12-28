@@ -22,6 +22,9 @@
  * to health_db_append, snapshots today and notifies app_health — all on the
  * event dispatcher, so a sector erase there stalls event dispatch.
  *
+ * Today's totals always equal today's stored records plus s_bucket_acc, which
+ * is how they are rebuilt after a restart.
+ *
  * Boundary ownership: this module no longer decides when a bucket ends.
  * app_period publishes the :00/:15/:30/:45 boundaries off the RTC,
  * so every consumer agrees on which bucket
@@ -33,9 +36,11 @@
  * task abstraction rather than an RTOS-specific API.
  */
 
+#include "app_health.h"
 #include "app_health_internal.h"
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_setting.h"
 #include "posix.h"
 #include "posix_port.h"
 #include "ioctls/posix_ioctl_rtc.h"
@@ -43,6 +48,9 @@
 
 #include <errno.h>
 #include <string.h>
+#include <time.h>
+
+#include <zephyr/sys/timeutil.h>
 
 #include <os_sched.h>
 #include <os_sync.h>
@@ -114,14 +122,20 @@ typedef struct
     uint32_t calories_x100; /* Q2 collapsed and scaled by 100 */
 } health_acc_t;
 
+#define HEALTH_BUCKET_SEC  (HEALTH_BUCKET_MIN * 60u)
+#define HEALTH_DAY_SEC     86400u
+
 static health_acc_t s_bucket_acc;
 static uint8_t      s_bucket_last_mode;
 static uint32_t     s_bucket_samples;
+static bool         s_bucket_sampled; /* the sensor delivered data */
+static bool         s_bucket_partial; /* part of the bucket was not sampled */
 static uint32_t     s_last_today_publish_ms;
 
-/* Zeroed by health_worker_on_day_changed(); app_period owns the notion of
- * "the wall-clock day rolled over", so no day index is tracked here. */
 static health_acc_t s_today_acc;
+static bool         s_today_valid;
+static uint32_t     s_today_day;     /* wall-clock day of the totals */
+static uint32_t     s_today_asof_ms; /* monotonic, last time they were current */
 
 /* A wall-clock minute counts as "active" when the pedometer accumulates at
  * least this many steps during it. HoneyProtocol leaves the exact activity
@@ -138,6 +152,7 @@ static bool s_stop_requested;
 static bool s_discard_requested;
 static bool s_worker_running;
 static void *s_worker_task_handle;
+static void *s_wake_sem; /* one token per sampling session */
 static void *s_state_mutex;
 static void *s_flush_mutex;
 #if HEALTH_USE_SD001_SAMPLE
@@ -168,21 +183,6 @@ static bool discard_is_requested(void)
     bool requested = s_discard_requested;
     os_unlock(key);
     return requested;
-}
-
-/* Runs on app_task. A couple of stores under the state lock. */
-void health_worker_on_day_changed(void)
-{
-    mutex_take(s_state_mutex);
-    memset(&s_today_acc, 0, sizeof(s_today_acc));
-    s_minute_steps   = 0u;
-    s_active_minutes = 0u;
-    s_today_hr_bpm   = 0u;
-    s_today_hr_ts    = 0u;
-    s_last_today_publish_ms = (uint32_t)os_sys_time_get();
-    mutex_give(s_state_mutex);
-    app_health_publish_steps_updated(0);
-    APP_LOGI("wall-clock day changed: today totals reset");
 }
 
 void health_worker_on_minute_tick(void)
@@ -276,15 +276,36 @@ static void pedometer_update_cb(const health_pedometer_t *info, void *context)
              (unsigned)dist_cm, (unsigned)bucket_steps, (unsigned)today_steps);
 }
 
+/* health_algorithm_init takes pointers that MUST outlive the SDK's use of them. */
+static health_profile_t s_profile;
+
+/* True when the profile in effect differs from the one last handed over. */
+static bool refresh_profile(void)
+{
+    app_setting_body_profile_t user;
+    app_setting_get_body_profile(&user);
+    /* The algorithm counts in 0.5 cm and 0.5 kg. */
+    const uint16_t height_q1 = (uint16_t)((user.height_mm + 2u) / 5u);
+    const uint16_t weight_q1 = (uint16_t)((user.weight_hg + 2u) / 5u);
+    if (s_profile.weight_q1 == weight_q1 &&
+        s_profile.height_q1 == height_q1 &&
+        s_profile.age_years == user.age &&
+        s_profile.male == user.male)
+    {
+        return false;
+    }
+    s_profile.weight_q1 = weight_q1;
+    s_profile.height_q1 = height_q1;
+    s_profile.age_years = user.age;
+    s_profile.male = user.male;
+    APP_LOGI("profile: height_q1=%u weight_q1=%u age=%u male=%u rev=%u",
+             (unsigned)height_q1, (unsigned)weight_q1, (unsigned)user.age,
+             (unsigned)user.male, (unsigned)user.revision);
+    return true;
+}
+
 static bool health_algorithm_driver_init(uint32_t odr_hz)
 {
-    /* health_algorithm_init takes pointers that MUST outlive the SDK's use of them;
-     * keep them file-static so the memory is trivially long-lived. */
-    static health_profile_t profile =
-    {
-        .weight_q1 = 130, .height_q1 = 340,
-        .age_years = 30, .male = true,
-    };
     static health_sensor_t sensor =
     {
         .odr_q10 = HEALTH_ODR_HZ * 1024u,
@@ -296,7 +317,9 @@ static bool health_algorithm_driver_init(uint32_t odr_hz)
         .pedometer = pedometer_update_cb,
     };
     sensor.odr_q10 = odr_hz * 1024u;
-    health_result_t result = health_algorithm_init(&profile, &sensor, &callbacks);
+    (void)refresh_profile();
+    health_result_t result = health_algorithm_init(&s_profile, &sensor,
+                                                   &callbacks);
     APP_LOGI("health_algorithm_init result=%d", (int)result);
     return result == HEALTH_OK || result == HEALTH_SLEEP_ONLY;
 }
@@ -305,12 +328,15 @@ static bool health_algorithm_driver_init(uint32_t odr_hz)
  * the sample loop collected while the flush was in flight, so a rejected write
  * costs no steps. The today total is untouched here — it never lost the
  * samples in the first place, since flush does not drain it. */
-static void bucket_merge_back(const health_acc_t *snap, uint8_t mode)
+static void bucket_merge_back(const health_acc_t *snap, uint8_t mode,
+                              bool sampled, bool partial)
 {
     mutex_take(s_state_mutex);
     s_bucket_acc.steps         += snap->steps;
     s_bucket_acc.distance_cm   += snap->distance_cm;
     s_bucket_acc.calories_x100 += snap->calories_x100;
+    s_bucket_sampled |= sampled;
+    s_bucket_partial |= partial;
     if (s_bucket_samples == 0u)
     {
         s_bucket_last_mode = mode;
@@ -338,106 +364,102 @@ static void today_snapshot(health_daily_rollup_t *out)
 /* --------------------------------------------------------------
  * Flush path.
  *
- * Two callers: the bucket-boundary tick (on app_task, via
- * health_worker_on_bucket_boundary) and the worker's own stop path.
+ * A TSDB record cannot be extended, so only a closed quarter is written there,
+ * by the bucket-boundary tick. A session that stops early parks its bucket in
+ * KV, and the next one picks it up.
  *
- * @c boundary_sec is the closing boundary reported by app_period. A scheduled
- * flush uses the preceding natural-quarter boundary as the record timestamp.
- * A partial flush passes 0 and maps the current time to the start of its
- * natural-quarter bucket. Thus every record describes [ts, ts + 15 minutes),
- * even when PARTIAL_BUCKET says only part of that logical interval was sampled.
+ * Both describe [ts, ts + 15 minutes), even when PARTIAL_BUCKET says only part
+ * of that interval was sampled. The today total is fed directly by the sample
+ * callback and is never drained here.
  *
- * Drains the bucket only — the today total is fed directly by the sample
- * callback and is never drained here, so a flush failure cannot make today's
- * step count go backwards.
- *
- * Empty buckets are skipped so a static device doesn't burn flash on
- * zero-value records. A rejected write puts the snapshot back into the bucket,
- * so no failure path loses steps.
+ * A sampled bucket is written even when nothing moved: a missing record means
+ * "not sampled". A rejected write puts the snapshot back into the bucket.
  * -------------------------------------------------------------- */
-static void flush_step_bucket(bool partial_bucket, uint32_t boundary_sec)
+static health_pedo_record_t make_record(uint32_t ts, const health_acc_t *acc,
+                                        uint8_t mode, bool partial)
+{
+    /* Clip to the record field widths. calories_x100 units are 0.01 cal, so
+     * 0.1 kcal is 10000 of them. */
+    const uint32_t dist_m = acc->distance_cm / 100u;
+    const uint32_t dkcal = acc->calories_x100 / 10000u;
+    const health_pedo_record_t rec =
+    {
+        .ts     = ts,
+        .steps      = (uint16_t)((acc->steps > 0xFFFFu) ? 0xFFFFu : acc->steps),
+        .distance_m = (uint16_t)((dist_m > 0xFFFFu) ? 0xFFFFu : dist_m),
+        .calories_dkcal = (uint16_t)((dkcal > 0xFFFFu) ? 0xFFFFu : dkcal),
+        .hr_avg     = 0,
+        .bucket_min = (uint8_t)HEALTH_BUCKET_MIN,
+        .mode       = mode,
+        .flags      = partial ? HEALTH_RECORD_FLAG_PARTIAL_BUCKET : 0u,
+    };
+    return rec;
+}
+
+static void flush_step_bucket(uint32_t boundary_sec)
 {
     mutex_take(s_flush_mutex);
-
-    /* Snapshot and clear the current bucket before writing it. */
-    health_acc_t snap;
-    uint8_t      mode;
-    mutex_take(s_state_mutex);
-    snap = s_bucket_acc;
-    mode = s_bucket_last_mode;
-    memset(&s_bucket_acc, 0, sizeof(s_bucket_acc));
-    s_bucket_samples = 0u;
-    mutex_give(s_state_mutex);
-
-    if (snap.steps == 0 && snap.distance_cm == 0 && snap.calories_x100 == 0)
+    if (discard_is_requested())
     {
         mutex_give(s_flush_mutex);
         return;
     }
 
-    /* Clip to record field widths. Overflow is impossible in practice for a
-     * 15-minute bucket (200 steps/min * 15 = 3000 << 0xFFFF) but the clip
-     * keeps the invariant explicit for future longer buckets. */
-    uint32_t steps_clip = (snap.steps > 0xFFFF) ? 0xFFFF : snap.steps;
-    uint32_t dist_m     = snap.distance_cm / 100u;
-    if (dist_m > 0xFFFF) { dist_m = 0xFFFF; }
-    /* calories_x100 units are 0.01 cal; 0.1 kcal is 100 cal = 10000 units. */
-    uint32_t calories_dkcal = snap.calories_x100 / 10000u;
-    if (calories_dkcal > 0xFFFF) { calories_dkcal = 0xFFFF; }
+    /* Snapshot and clear the current bucket before writing it. */
+    health_acc_t snap;
+    uint8_t      mode;
+    bool         sampled;
+    bool         partial;
+    mutex_take(s_state_mutex);
+    snap = s_bucket_acc;
+    mode = s_bucket_last_mode;
+    sampled = s_bucket_sampled;
+    partial = s_bucket_partial;
+    memset(&s_bucket_acc, 0, sizeof(s_bucket_acc));
+    s_bucket_samples = 0u;
+    s_bucket_sampled = false;
+    s_bucket_partial = false;
+    mutex_give(s_state_mutex);
 
-    const uint32_t bucket_sec = HEALTH_BUCKET_MIN * 60u;
-    uint32_t ts;
-    if (boundary_sec != 0u)
+    if (!sampled && snap.steps == 0u && snap.distance_cm < 100u &&
+        snap.calories_x100 < 10000u)
     {
-        if (boundary_sec < bucket_sec)
-        {
-            APP_LOGE("flush rejected: bucket boundary is invalid");
-            bucket_merge_back(&snap, mode);
-            mutex_give(s_flush_mutex);
-            return;
-        }
-        ts = boundary_sec - bucket_sec;
+        bucket_merge_back(&snap, mode, false, false);
+        mutex_give(s_flush_mutex);
+        return;
     }
-    else
-    {
-        uint32_t now = rtc_now();
-        if (now == 0u)
-        {
-            APP_LOGE("flush rejected: RTC time is invalid");
-            bucket_merge_back(&snap, mode);
-            mutex_give(s_flush_mutex);
-            return;
-        }
-        ts = now - (now % bucket_sec);
-    }
-    if (ts == 0u)
+
+    if (boundary_sec < HEALTH_BUCKET_SEC)
     {
         APP_LOGE("flush rejected: bucket start is invalid");
-        bucket_merge_back(&snap, mode);
+        bucket_merge_back(&snap, mode, sampled, partial);
         mutex_give(s_flush_mutex);
         return;
     }
 
     health_pedo_record_t rec =
-    {
-        .ts     = ts,
-        .steps      = (uint16_t)steps_clip,
-        .distance_m = (uint16_t)dist_m,
-        .calories_dkcal = (uint16_t)calories_dkcal,
-        .hr_avg     = 0,
-        .bucket_min = (uint8_t)HEALTH_BUCKET_MIN,
-        .mode       = mode,
-        .flags      = partial_bucket ? HEALTH_RECORD_FLAG_PARTIAL_BUCKET : 0u,
-    };
+        make_record(boundary_sec - HEALTH_BUCKET_SEC, &snap, mode, partial);
 
     int append_rc = health_db_append_pedo(&rec);
     if (append_rc != 0)
     {
         APP_LOGE("flush failed rc=%d; data retained in accumulator", append_rc);
-        bucket_merge_back(&snap, mode);
+        bucket_merge_back(&snap, mode, sampled,
+                          partial && append_rc != -EEXIST);
         mutex_give(s_flush_mutex);
         return;
     }
+
+    health_db_clear_open_bucket();
+
+    /* Carry what the record units cannot hold, so that the records plus the
+     * bucket still add up to today's totals. */
+    const health_acc_t rest =
+    {
+        .distance_cm = snap.distance_cm % 100u,
+        .calories_x100 = snap.calories_x100 % 10000u,
+    };
+    bucket_merge_back(&rest, mode, false, false);
 
     /* The today total already includes this bucket — it was accumulated as the
      * samples arrived — so just snapshot it for the event. */
@@ -447,9 +469,9 @@ static void flush_step_bucket(bool partial_bucket, uint32_t boundary_sec)
     mutex_give(s_state_mutex);
 
     APP_LOGI("flushed: steps=%u dist=%um cal=%u.%u kcal (today: %u steps)",
-             (unsigned)steps_clip, (unsigned)dist_m,
-             (unsigned)(calories_dkcal / 10u),
-             (unsigned)(calories_dkcal % 10u),
+             (unsigned)rec.steps, (unsigned)rec.distance_m,
+             (unsigned)(rec.calories_dkcal / 10u),
+             (unsigned)(rec.calories_dkcal % 10u),
              (unsigned)today.steps);
 
     app_health_publish_steps_updated(today.steps);
@@ -464,18 +486,281 @@ static void flush_step_bucket(bool partial_bucket, uint32_t boundary_sec)
  * append which happens to trigger a 4 KB sector erase stalls event dispatch
  * for the duration of the erase.
  *
- * A no-op when no worker is running: there is no bucket being filled, and
- * flushing would write a record for a period nothing was sampled. */
+ * A stopped session's bucket is written here too, at the end of its quarter. */
 void health_worker_on_bucket_boundary(uint32_t boundary_sec)
 {
     if (boundary_sec == 0u) { return; }
 
-    if (!health_worker_is_running())
+    flush_step_bucket(boundary_sec);
+}
+
+/* The bucket stays in RAM; the KV copy is for the next boot. */
+static void park_bucket(void)
+{
+    const uint32_t now = rtc_now();
+    mutex_take(s_flush_mutex);
+    mutex_take(s_state_mutex);
+    const bool sampled = s_bucket_sampled;
+    s_bucket_partial = true;
+    const health_pedo_record_t rec =
+        make_record(now - (now % HEALTH_BUCKET_SEC), &s_bucket_acc,
+                    s_bucket_last_mode, true);
+    mutex_give(s_state_mutex);
+    if (now != 0u && sampled && !discard_is_requested() &&
+        health_db_save_open_bucket(&rec) != 0)
+    {
+        APP_LOGE("could not park the open bucket");
+    }
+    mutex_give(s_flush_mutex);
+}
+
+/* After a reboot: continue the parked bucket, or write it if its quarter has
+ * ended. A rejected write carries the steps into the current bucket, as a
+ * rejected flush does, unless they belong to another day. Caller holds
+ * s_flush_mutex. */
+static void restore_open_bucket(uint32_t now)
+{
+    health_pedo_record_t rec;
+    mutex_take(s_state_mutex);
+    const bool have_bucket = s_bucket_sampled;
+    mutex_give(s_state_mutex);
+    if (have_bucket || !health_db_load_open_bucket(&rec))
     {
         return;
     }
 
-    flush_step_bucket(false, boundary_sec);
+    bool carry = (rec.ts == now - (now % HEALTH_BUCKET_SEC));
+    if (!carry)
+    {
+        const int rc = health_db_append_pedo(&rec);
+        if (rc != 0)
+        {
+            APP_LOGE("parked bucket not stored rc=%d", rc);
+            carry = (rc == -EEXIST || rc == -ERANGE) &&
+                    rec.ts / HEALTH_DAY_SEC == now / HEALTH_DAY_SEC;
+        }
+        if (rc == 0 || (rc != -EIO && !carry))
+        {
+            health_db_clear_open_bucket();
+        }
+    }
+    if (carry)
+    {
+        const health_acc_t acc =
+        {
+            .steps = rec.steps,
+            .distance_cm = (uint32_t)rec.distance_m * 100u,
+            .calories_x100 = (uint32_t)rec.calories_dkcal * 10000u,
+        };
+        bucket_merge_back(&acc, rec.mode, true, true);
+    }
+}
+
+void app_health_flush(void)
+{
+    park_bucket();
+}
+
+/* --------------------------------------------------------------
+ * Stored activity: today's totals and range queries.
+ * -------------------------------------------------------------- */
+
+typedef struct
+{
+    health_acc_t acc;
+    uint32_t     first_ts; /* 0 when no record */
+    uint32_t     last_ts;
+    uint16_t     buckets;
+} range_sum_t;
+
+static void range_add_record(const health_pedo_record_t *rec, void *user)
+{
+    range_sum_t *sum = (range_sum_t *)user;
+    sum->acc.steps         += rec->steps;
+    sum->acc.distance_cm   += (uint32_t)rec->distance_m * 100u;
+    sum->acc.calories_x100 += (uint32_t)rec->calories_dkcal * 10000u;
+    if (sum->first_ts == 0u)
+    {
+        sum->first_ts = rec->ts;
+    }
+    sum->last_ts = rec->ts;
+    sum->buckets++;
+}
+
+static void acc_add(health_acc_t *to, const health_acc_t *from)
+{
+    to->steps         += from->steps;
+    to->distance_cm   += from->distance_cm;
+    to->calories_x100 += from->calories_x100;
+}
+
+/* Rebuild the totals of @p day. @c include_bucket is false at a rollover, when
+ * the bucket still belongs to the day before. Caller holds s_flush_mutex. */
+static bool today_load(uint32_t day, bool include_bucket)
+{
+    range_sum_t sum = {0};
+    const uint32_t from = day * HEALTH_DAY_SEC;
+    const int rc = health_db_pedo_foreach(from, from + HEALTH_DAY_SEC,
+                                          range_add_record, &sum);
+    if (rc != 0)
+    {
+        APP_LOGE("today restore failed rc=%d", rc);
+        return false;
+    }
+
+    const bool sampling = health_worker_is_running();
+    mutex_take(s_state_mutex);
+    if (include_bucket)
+    {
+        acc_add(&sum.acc, &s_bucket_acc);
+    }
+    if (!s_today_valid || day != s_today_day)
+    {
+        s_minute_steps   = 0u;
+        s_active_minutes = 0u;
+        s_today_hr_bpm   = 0u;
+        s_today_hr_ts    = 0u;
+    }
+    s_today_acc = sum.acc;
+    s_today_day = day;
+    s_today_valid = true;
+    s_last_today_publish_ms = (uint32_t)os_sys_time_get();
+    if (sampling)
+    {
+        s_today_asof_ms = s_last_today_publish_ms;
+    }
+    mutex_give(s_state_mutex);
+
+    APP_LOGI("today totals: day=%u records=%u steps=%u",
+             (unsigned)day, (unsigned)sum.buckets, (unsigned)sum.acc.steps);
+    return true;
+}
+
+/* Reload the totals if the wall clock has left the day they belong to, or if a
+ * running session has none yet. */
+static void today_follow_clock(bool include_bucket)
+{
+    const uint32_t now = rtc_now();
+    if (now == 0u || s_flush_mutex == NULL)
+    {
+        return;
+    }
+
+    const uint32_t day = now / HEALTH_DAY_SEC;
+    health_daily_rollup_t today;
+    const bool running = health_worker_is_running() && !stop_is_requested();
+    bool loaded = false;
+    mutex_take(s_flush_mutex);
+    mutex_take(s_state_mutex);
+    const bool stale = s_today_valid ? (day != s_today_day) : running;
+    mutex_give(s_state_mutex);
+    if (stale && today_load(day, include_bucket))
+    {
+        loaded = true;
+        mutex_take(s_state_mutex);
+        today_snapshot(&today);
+        mutex_give(s_state_mutex);
+    }
+    mutex_give(s_flush_mutex);
+
+    if (loaded)
+    {
+        app_health_publish_steps_updated(today.steps);
+    }
+}
+
+void health_worker_on_day_changed(void)
+{
+    today_follow_clock(false);
+}
+
+void health_worker_sync_day(void)
+{
+    today_follow_clock(true);
+}
+
+/* Days since 1970-01-01 of a YYYYMMDD date; false if there is no such date. */
+static bool date_to_day(uint32_t yyyymmdd, uint32_t *day)
+{
+    struct tm calendar =
+    {
+        .tm_year = (int)(yyyymmdd / 10000u) - 1900,
+        .tm_mon = (int)((yyyymmdd / 100u) % 100u) - 1,
+        .tm_mday = (int)(yyyymmdd % 100u),
+    };
+    if (yyyymmdd < 20000101u || yyyymmdd > 21001231u)
+    {
+        return false;
+    }
+
+    const time_t when = (time_t)timeutil_timegm64(&calendar);
+    struct tm check;
+    if (gmtime_r(&when, &check) == NULL ||
+        check.tm_mon != (int)((yyyymmdd / 100u) % 100u) - 1 ||
+        check.tm_mday != (int)(yyyymmdd % 100u))
+    {
+        return false;
+    }
+    *day = (uint32_t)((uint64_t)when / HEALTH_DAY_SEC);
+    return true;
+}
+
+int app_health_activity_query(uint32_t yyyymmdd, uint16_t start_min,
+                              uint16_t span_min, health_activity_span_t *out)
+{
+    uint32_t day = 0u;
+    if (out == NULL || span_min == 0u ||
+        (uint32_t)start_min + span_min > HEALTH_DAY_SEC / 60u ||
+        !date_to_day(yyyymmdd, &day))
+    {
+        return -EINVAL;
+    }
+    if (s_flush_mutex == NULL)
+    {
+        return -EIO;
+    }
+
+    const uint32_t day_start = day * HEALTH_DAY_SEC;
+    const uint32_t from = day_start + (uint32_t)start_min * 60u;
+    const uint32_t to = from + (uint32_t)span_min * 60u;
+    range_sum_t sum = {0};
+
+    /* Holding off flushes keeps the bucket from being counted twice. */
+    mutex_take(s_flush_mutex);
+    const int rc = health_db_pedo_foreach(from, to, range_add_record, &sum);
+    if (rc == 0)
+    {
+        const uint32_t now = rtc_now();
+        const uint32_t current = now - (now % HEALTH_BUCKET_SEC);
+        mutex_take(s_state_mutex);
+        if (s_bucket_sampled && current >= from && current < to)
+        {
+            acc_add(&sum.acc, &s_bucket_acc);
+            if (sum.last_ts != current)
+            {
+                sum.buckets++;
+            }
+            if (sum.first_ts == 0u)
+            {
+                sum.first_ts = current;
+            }
+        }
+        mutex_give(s_state_mutex);
+    }
+    mutex_give(s_flush_mutex);
+    if (rc != 0)
+    {
+        return rc;
+    }
+
+    out->steps = sum.acc.steps;
+    out->distance_m = sum.acc.distance_cm / 100u;
+    out->calories_dkcal = sum.acc.calories_x100 / 10000u;
+    out->buckets = sum.buckets;
+    out->first_min = (sum.first_ts == 0u)
+                         ? -1
+                         : (int16_t)((sum.first_ts - day_start) / 60u);
+    return 0;
 }
 
 /* Throw away everything accumulated for today. Used by the explicit-unbind
@@ -489,13 +774,17 @@ static void discard_today(void)
     memset(&s_bucket_acc, 0, sizeof(s_bucket_acc));
     s_bucket_last_mode = 0u;
     s_bucket_samples   = 0u;
+    s_bucket_sampled   = false;
+    s_bucket_partial   = false;
     memset(&s_today_acc, 0, sizeof(s_today_acc));
+    s_today_valid    = false;
     s_minute_steps   = 0u;
     s_active_minutes = 0u;
     s_today_hr_bpm   = 0u;
     s_today_hr_ts    = 0u;
     s_last_today_publish_ms = (uint32_t)os_sys_time_get();
     mutex_give(s_state_mutex);
+    health_db_clear_open_bucket();
     mutex_give(s_flush_mutex);
     app_health_publish_steps_updated(0);
 }
@@ -504,10 +793,36 @@ static void discard_today(void)
  * Task body.
  * -------------------------------------------------------------- */
 
-static void worker_fn(void *context)
+/* One successful sensor read; @c fed when it carried samples. */
+static void note_sensor_read(bool fed)
 {
-    (void)context;
+    mutex_take(s_state_mutex);
+    s_today_asof_ms = (uint32_t)os_sys_time_get();
+    s_bucket_sampled |= fed;
+    mutex_give(s_state_mutex);
+}
 
+static void note_sensor_fault(void)
+{
+    mutex_take(s_state_mutex);
+    s_bucket_partial = true;
+    mutex_give(s_state_mutex);
+    app_health_set_accel_fault(true);
+}
+
+/* Applied between feeds, which keeps the algorithm calls serialised. */
+static void apply_profile_changes(void)
+{
+    if (refresh_profile() &&
+        health_algorithm_update_profile(&s_profile) != HEALTH_OK)
+    {
+        APP_LOGW("profile not applied to the step algorithm");
+    }
+}
+
+/* Sample until a stop is requested. */
+static void worker_session(void)
+{
 #if !HEALTH_USE_SD001_SAMPLE
     /* posix_port_init_all is idempotent internally in every example we've
      * seen, but the health path may be the first caller; leave the guard
@@ -520,7 +835,7 @@ static void worker_fn(void *context)
     {
         APP_LOGE("open /dev/gsensor0 failed");
         app_health_set_accel_fault(true);
-        goto done;
+        return;
     }
 
     posix_gsensor_config_t cfg =
@@ -535,7 +850,7 @@ static void worker_fn(void *context)
         APP_LOGE("gsensor SET_CONFIG failed");
         app_health_set_accel_fault(true);
         posix_close(gs);
-        goto done;
+        return;
     }
 
     /* The worker is the only FIFO consumer; keep the batch buffers off the
@@ -552,15 +867,8 @@ static void worker_fn(void *context)
 #if !HEALTH_USE_SD001_SAMPLE
         posix_close(gs);
 #endif
-        goto done;
+        return;
     }
-    /* Start the bucket clean; the today total is seeded by start() and must
-     * survive a worker restart within the same day. */
-    mutex_take(s_state_mutex);
-    memset(&s_bucket_acc, 0, sizeof(s_bucket_acc));
-    s_bucket_last_mode = 0u;
-    s_bucket_samples   = 0u;
-    mutex_give(s_state_mutex);
 #if HEALTH_USE_SD001_SAMPLE
     s_sample_index = 0u;
     APP_LOGW("using embedded SD_001 sample as pedometer input");
@@ -576,6 +884,7 @@ static void worker_fn(void *context)
 
     while (!stop_is_requested())
     {
+        apply_profile_changes();
 #if HEALTH_USE_SD001_SAMPLE
         int16_t accs[3] =
         {
@@ -599,6 +908,7 @@ static void worker_fn(void *context)
             .worn = true,
         };
         (void)health_algorithm_feed(&input);
+        note_sensor_read(true);
         os_delay(period_ms);
 #else
         if (use_fifo)
@@ -618,13 +928,14 @@ static void worker_fn(void *context)
                 }
                 if (read_errors >= HEALTH_ACCEL_FAULT_ERRORS)
                 {
-                    app_health_set_accel_fault(true);
+                    note_sensor_fault();
                 }
                 os_delay(HEALTH_GSENSOR_FIFO_POLL_MS);
                 continue;
             }
             read_errors = 0u;
             app_health_set_accel_fault(false);
+            note_sensor_read(s_fifo.count > 0u);
 
             if (s_fifo.overrun)
             {
@@ -680,13 +991,14 @@ static void worker_fn(void *context)
                     .worn = true,
                 };
                 (void)health_algorithm_feed(&input);
+                note_sensor_read(true);
                 publish_imu_sample(accs[0], accs[1], accs[2]);
             }
             else
             {
                 if (++read_errors >= HEALTH_ACCEL_FAULT_ERRORS)
                 {
-                    app_health_set_accel_fault(true);
+                    note_sensor_fault();
                 }
             }
             os_delay(period_ms);
@@ -694,30 +1006,45 @@ static void worker_fn(void *context)
 #endif
     }
 
-    if (discard_is_requested())
-    {
-        discard_today();
-    }
-    else
-    {
-        /* Stop path: one last flush so partial data isn't silently lost. */
-        flush_step_bucket(true, 0u);
-    }
+    /* A no-op when the session is being discarded. */
+    park_bucket();
 #if !HEALTH_USE_SD001_SAMPLE
     posix_close(gs);
 #endif
     APP_LOGI("worker stopped");
+}
 
-done:
-    void *task_handle = s_worker_task_handle;
-    s_worker_task_handle = NULL;
-    uint32_t key = os_lock();
-    s_stop_requested = false;
-    s_discard_requested = false;
-    s_worker_running = false;
-    os_unlock(key);
-    app_health_notify_accel();
-    (void)os_task_delete(task_handle);
+/* The task outlives its sessions: a task that deletes itself does not give its
+ * OSIF slot back, so it could not be created again. */
+static void worker_fn(void *context)
+{
+    (void)context;
+
+    for (;;)
+    {
+        (void)os_sem_take(s_wake_sem, 0xFFFFFFFFu);
+        worker_session();
+
+        bool discard;
+        do
+        {
+            uint32_t key = os_lock();
+            discard = s_discard_requested;
+            s_discard_requested = false;
+            if (!discard)
+            {
+                s_stop_requested = false;
+                s_worker_running = false;
+            }
+            os_unlock(key);
+            if (discard)
+            {
+                discard_today();
+            }
+        }
+        while (discard);
+        app_health_notify_accel();
+    }
 }
 
 /* --------------------------------------------------------------
@@ -734,6 +1061,10 @@ int health_worker_init(void)
     {
         return -ENOMEM;
     }
+    if (s_wake_sem == NULL && !os_sem_create(&s_wake_sem, "health", 0u, 1u))
+    {
+        return -ENOMEM;
+    }
     return 0;
 }
 
@@ -747,26 +1078,12 @@ int health_worker_start(void)
         return -EBUSY;
     }
     s_worker_running = true;
-    os_unlock(key);
-
-    /* Today's totals are RAM-only and start at zero: nothing is restored from
-     * flash, so a reboot mid-day loses the running total by design. The
-     * per-bucket records already in the TSDB remain the durable history. */
-    mutex_take(s_state_mutex);
-    memset(&s_today_acc, 0, sizeof(s_today_acc));
-    s_minute_steps   = 0u;
-    s_active_minutes = 0u;
-    s_today_hr_bpm   = 0u;
-    s_today_hr_ts    = 0u;
-    s_last_today_publish_ms = (uint32_t)os_sys_time_get();
-    mutex_give(s_state_mutex);
-
-    key = os_lock();
     s_stop_requested = false;
     s_discard_requested = false;
     os_unlock(key);
 
-    if (!os_task_create(&s_worker_task_handle, "health", worker_fn, NULL,
+    if (s_worker_task_handle == NULL &&
+        !os_task_create(&s_worker_task_handle, "health", worker_fn, NULL,
                         HEALTH_WORKER_STACK, HEALTH_WORKER_PRIO))
     {
         key = os_lock();
@@ -776,7 +1093,23 @@ int health_worker_start(void)
         APP_LOGE("health worker task creation failed");
         return -ENOMEM;
     }
-    app_health_publish_steps_updated(0);
+
+    health_daily_rollup_t today;
+    const uint32_t now = rtc_now();
+    mutex_take(s_flush_mutex);
+    if (now != 0u)
+    {
+        restore_open_bucket(now);
+        today_load(now / HEALTH_DAY_SEC, true);
+    }
+    mutex_take(s_state_mutex);
+    s_bucket_partial = true; /* sampling starts inside the bucket */
+    today_snapshot(&today);
+    mutex_give(s_state_mutex);
+    mutex_give(s_flush_mutex);
+
+    (void)os_sem_give(s_wake_sem);
+    app_health_publish_steps_updated(today.steps);
     app_health_notify_accel();
     return 0;
 }
@@ -801,6 +1134,15 @@ void health_worker_stop(health_stop_mode_t mode)
     }
 }
 
+int health_worker_hide_history(void)
+{
+    /* Keeps a flush or a query from straddling the cut-off. */
+    mutex_take(s_flush_mutex);
+    const int rc = health_db_pedo_hide_history();
+    mutex_give(s_flush_mutex);
+    return rc;
+}
+
 bool health_worker_is_running(void)
 {
     uint32_t key = os_lock();
@@ -819,4 +1161,20 @@ void health_worker_get_today(health_daily_rollup_t *out)
     mutex_take(s_state_mutex);
     today_snapshot(out);
     mutex_give(s_state_mutex);
+}
+
+bool app_health_get_today_age(uint32_t *age_s)
+{
+    if (s_state_mutex == NULL)
+    {
+        return false;
+    }
+    mutex_take(s_state_mutex);
+    const bool valid = s_today_valid;
+    if (valid && age_s != NULL)
+    {
+        *age_s = ((uint32_t)os_sys_time_get() - s_today_asof_ms) / 1000u;
+    }
+    mutex_give(s_state_mutex);
+    return valid;
 }
