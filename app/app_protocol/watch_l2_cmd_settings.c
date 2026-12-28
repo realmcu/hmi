@@ -34,8 +34,7 @@
 static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
 
 #define SETTINGS_PHONE_OS_KV_KEY   "setting.phone_os"
-#define SETTINGS_NOTIFY_VALUE_MAX  4u
-#define SETTINGS_MESSAGE_VALUE_MAX 8u
+#define SETTINGS_MESSAGE_VALUE_MAX APP_SETTING_WEATHER_MAX_LEN
 
 static int rtc_set_epoch(uint32_t sec)
 {
@@ -70,6 +69,7 @@ static int rtc_set_epoch(uint32_t sec)
 #define SETTINGS_OPCODE_READ       0x01u
 #define SETTINGS_OPCODE_READ_RSP   0x02u
 #define SETTINGS_OPCODE_NOTIFY     0x03u
+#define SETTINGS_OPCODE_RESET      0x04u
 
 /* No value table is defined for these identity fields in HoneyProtocol yet;
  * keep the values previously reported by this firmware. */
@@ -116,32 +116,6 @@ static bool phone_os_save(uint8_t phone_os)
     return true;
 }
 
-static bool send_settings_notify(uint8_t key, const uint8_t *value,
-                                 uint8_t value_len)
-{
-    if (value == NULL || value_len > SETTINGS_NOTIFY_VALUE_MAX)
-    {
-        return false;
-    }
-
-    uint8_t frame[5u + 1u + SETTINGS_NOTIFY_VALUE_MAX];
-    frame[0] = WATCH_L2_CMD_SETTINGS;
-    frame[1] = 0x00u;
-    frame[2] = key;
-    frame[3] = 0x00u;
-    frame[4] = (uint8_t)(1u + value_len);
-    frame[5] = SETTINGS_OPCODE_NOTIFY;
-    memcpy(&frame[6], value, value_len);
-
-    bool ok = honey_protocol_send_with_ack(frame,
-                                           (uint16_t)(6u + value_len));
-    if (!ok)
-    {
-        HONEY_PROTOCOL_LOG("L2 SETTINGS notify key=0x%02x send failed", key);
-    }
-    return ok;
-}
-
 static bool send_settings_message(uint8_t key, uint8_t opcode,
                                   const uint8_t *value, uint8_t value_len)
 {
@@ -167,6 +141,13 @@ static bool send_settings_message(uint8_t key, uint8_t opcode,
                            (unsigned)key, (unsigned)opcode);
     }
     return ok;
+}
+
+static bool send_settings_notify(uint8_t key, const uint8_t *value,
+                                 uint8_t value_len)
+{
+    return send_settings_message(key, SETTINGS_OPCODE_NOTIFY, value,
+                                 value_len);
 }
 
 static bool send_language_with_opcode(uint8_t opcode)
@@ -350,6 +331,9 @@ bool watch_l2_settings_notify_supported_languages(void)
     return send_supported_languages_with_opcode(SETTINGS_OPCODE_NOTIFY);
 }
 
+static void settings_goal_to_wire(const app_setting_goal_t *goal,
+                                  uint8_t raw[APP_SETTING_GOAL_LEN]);
+
 static void on_setting_changed(app_event_id_t id, const void *payload,
                                size_t len, void *user)
 {
@@ -369,6 +353,66 @@ static void on_setting_changed(app_event_id_t id, const void *payload,
     case APP_SETTING_ID_DISPLAY_FORMAT:
         (void)send_display_format_with_opcode(SETTINGS_OPCODE_NOTIFY);
         break;
+    case APP_SETTING_ID_POWER_SAVE:
+    {
+        const uint8_t value = app_setting_get_power_save();
+        (void)send_settings_message(WATCH_L2_SET_POWER_SAVE,
+                                    SETTINGS_OPCODE_NOTIFY, &value, 1u);
+        break;
+    }
+    case APP_SETTING_ID_USER_PROFILE:
+    {
+        uint8_t value[APP_SETTING_USER_PROFILE_LEN];
+        app_setting_get_user_profile(value);
+        (void)send_settings_message(WATCH_L2_SET_USER_PROFILE,
+                                    SETTINGS_OPCODE_NOTIFY, value,
+                                    (uint8_t)sizeof(value));
+        break;
+    }
+    case APP_SETTING_ID_GOAL:
+    {
+        app_setting_goal_t goal;
+        app_setting_get_goal(&goal);
+        uint8_t raw[APP_SETTING_GOAL_LEN];
+        settings_goal_to_wire(&goal, raw);
+        (void)send_settings_message(WATCH_L2_SET_GOAL, SETTINGS_OPCODE_NOTIFY,
+                                    raw, (uint8_t)sizeof(raw));
+        break;
+    }
+    case APP_SETTING_ID_HANDEDNESS:
+    {
+        const uint8_t value = app_setting_get_handedness();
+        (void)send_settings_message(WATCH_L2_SET_HANDEDNESS,
+                                    SETTINGS_OPCODE_NOTIFY, &value, 1u);
+        break;
+    }
+    case APP_SETTING_ID_FEMALE_HEALTH:
+    {
+        uint8_t value[APP_SETTING_FEMALE_HEALTH_LEN];
+        app_setting_get_female_health(value);
+        (void)send_settings_message(WATCH_L2_SET_FEMALE_HEALTH,
+                                    SETTINGS_OPCODE_NOTIFY, value,
+                                    (uint8_t)sizeof(value));
+        break;
+    }
+    case APP_SETTING_ID_HEALTH_DISPLAY:
+    {
+        uint8_t value[APP_SETTING_HEALTH_DISPLAY_LEN];
+        app_setting_get_health_display(value);
+        (void)send_settings_message(WATCH_L2_SET_HEALTH_DISPLAY,
+                                    SETTINGS_OPCODE_NOTIFY, value,
+                                    (uint8_t)sizeof(value));
+        break;
+    }
+    case APP_SETTING_ID_NOTIFY_SWITCH:
+    {
+        uint8_t value[APP_SETTING_NOTIFY_SWITCH_LEN];
+        app_setting_get_notify_switch(value);
+        (void)send_settings_message(WATCH_L2_SET_NOTIFY_SWITCH,
+                                    SETTINGS_OPCODE_NOTIFY, value,
+                                    (uint8_t)sizeof(value));
+        break;
+    }
     default:
         break;
     }
@@ -810,6 +854,284 @@ static void handle_supported_languages(const watch_l2_kv_t *kv)
     (void)send_supported_languages_with_opcode(SETTINGS_OPCODE_READ_RSP);
 }
 
+/* -------------------------------------------------------------------------
+ * HoneyProtocol 0x02 settings: power save, profile, goal, handedness,
+ * female health, health display, interval reminder, notification switch
+ * and weather.
+ * ---------------------------------------------------------------------- */
+
+static bool settings_is_set(const watch_l2_kv_t *kv, size_t data_len)
+{
+    return kv->val != NULL &&
+           kv->val_len == (uint16_t)(1u + data_len) &&
+           kv->val[0] == SETTINGS_OPCODE_SET;
+}
+
+static bool settings_is_read(const watch_l2_kv_t *kv, size_t data_len)
+{
+    return kv->val != NULL &&
+           kv->val_len == (uint16_t)(1u + data_len) &&
+           kv->val[0] == SETTINGS_OPCODE_READ;
+}
+
+static uint16_t settings_get_u16(const uint8_t *p)
+{
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
+static uint32_t settings_get_u32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static void settings_put_u16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+
+static void settings_put_u32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static void settings_goal_to_wire(const app_setting_goal_t *goal,
+                                  uint8_t raw[APP_SETTING_GOAL_LEN])
+{
+    settings_put_u32(&raw[0], goal->steps);
+    settings_put_u16(&raw[4], goal->calories);
+    settings_put_u16(&raw[6], goal->sleep_minutes);
+    settings_put_u32(&raw[8], goal->distance_m);
+    settings_put_u16(&raw[12], goal->active_minutes);
+}
+
+static void handle_power_save_setting(const watch_l2_kv_t *kv)
+{
+    if (settings_is_read(kv, 0u))
+    {
+        const uint8_t value = app_setting_get_power_save();
+        (void)send_settings_message(WATCH_L2_SET_POWER_SAVE,
+                                    SETTINGS_OPCODE_READ_RSP, &value, 1u);
+        return;
+    }
+    if (!settings_is_set(kv, 1u) || kv->val[1] > 1u)
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS invalid power-save value");
+        return;
+    }
+    if (!app_setting_set_power_save(kv->val[1]))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS power-save save failed");
+    }
+}
+
+static void handle_user_profile_setting(const watch_l2_kv_t *kv)
+{
+    if (!settings_is_set(kv, APP_SETTING_USER_PROFILE_LEN))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS invalid user-profile value");
+        return;
+    }
+    if (!app_setting_set_user_profile(&kv->val[1]))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS user-profile rejected");
+    }
+}
+
+static void handle_goal_setting(const watch_l2_kv_t *kv)
+{
+    if (settings_is_read(kv, 0u))
+    {
+        app_setting_goal_t goal;
+        app_setting_get_goal(&goal);
+        uint8_t raw[APP_SETTING_GOAL_LEN];
+        settings_goal_to_wire(&goal, raw);
+        (void)send_settings_message(WATCH_L2_SET_GOAL,
+                                    SETTINGS_OPCODE_READ_RSP,
+                                    raw, (uint8_t)sizeof(raw));
+        return;
+    }
+    if (!settings_is_set(kv, APP_SETTING_GOAL_LEN))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS invalid goal value");
+        return;
+    }
+    const app_setting_goal_t goal =
+    {
+        .steps = settings_get_u32(&kv->val[1]),
+        .calories = settings_get_u16(&kv->val[5]),
+        .sleep_minutes = settings_get_u16(&kv->val[7]),
+        .distance_m = settings_get_u32(&kv->val[9]),
+        .active_minutes = settings_get_u16(&kv->val[13]),
+    };
+    if (!app_setting_set_goal(&goal))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS goal rejected");
+    }
+}
+
+static void handle_handedness_setting(const watch_l2_kv_t *kv)
+{
+    if (settings_is_read(kv, 0u))
+    {
+        const uint8_t value = app_setting_get_handedness();
+        (void)send_settings_message(WATCH_L2_SET_HANDEDNESS,
+                                    SETTINGS_OPCODE_READ_RSP, &value, 1u);
+        return;
+    }
+    if (!settings_is_set(kv, 1u) || kv->val[1] > 1u)
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS invalid handedness value");
+        return;
+    }
+    if (!app_setting_set_handedness(kv->val[1]))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS handedness save failed");
+    }
+}
+
+static void handle_female_health_setting(const watch_l2_kv_t *kv)
+{
+    if (!settings_is_set(kv, APP_SETTING_FEMALE_HEALTH_LEN))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS invalid female-health value");
+        return;
+    }
+    if (!app_setting_set_female_health(&kv->val[1]))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS female-health rejected");
+    }
+}
+
+static void handle_health_display_setting(const watch_l2_kv_t *kv)
+{
+    if (settings_is_read(kv, 0u))
+    {
+        uint8_t raw[APP_SETTING_HEALTH_DISPLAY_LEN];
+        app_setting_get_health_display(raw);
+        (void)send_settings_message(WATCH_L2_SET_HEALTH_DISPLAY,
+                                    SETTINGS_OPCODE_READ_RSP,
+                                    raw, (uint8_t)sizeof(raw));
+        return;
+    }
+    if (!settings_is_set(kv, APP_SETTING_HEALTH_DISPLAY_LEN))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS invalid health-display value");
+        return;
+    }
+    if (!app_setting_set_health_display(&kv->val[1]))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS health-display save failed");
+    }
+}
+
+static void handle_interval_setting(const watch_l2_kv_t *kv)
+{
+    if (kv->val == NULL || kv->val_len < 1u)
+    {
+        return;
+    }
+    if (kv->val[0] == SETTINGS_OPCODE_SET)
+    {
+        if (kv->val_len != 1u + APP_SETTING_INTERVAL_LEN)
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS invalid interval len=%u",
+                               (unsigned)kv->val_len);
+            return;
+        }
+        const uint8_t type = kv->val[1];
+        if (!app_setting_set_interval(type, &kv->val[1]))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS interval rejected type=%u",
+                               (unsigned)type);
+            return;
+        }
+        /* The notification carries the 8-byte record including the type. */
+        (void)send_settings_message(WATCH_L2_SET_INTERVAL_REMINDER,
+                                    SETTINGS_OPCODE_NOTIFY, &kv->val[1],
+                                    APP_SETTING_INTERVAL_LEN);
+        return;
+    }
+    if (kv->val[0] == SETTINGS_OPCODE_READ)
+    {
+        if (kv->val_len != 2u)
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS invalid interval read len=%u",
+                               (unsigned)kv->val_len);
+            return;
+        }
+        uint8_t record[APP_SETTING_INTERVAL_LEN];
+        if (!app_setting_get_interval(kv->val[1], record))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS interval read bad type=%u",
+                               (unsigned)kv->val[1]);
+            return;
+        }
+        (void)send_settings_message(WATCH_L2_SET_INTERVAL_REMINDER,
+                                    SETTINGS_OPCODE_READ_RSP, record,
+                                    APP_SETTING_INTERVAL_LEN);
+    }
+}
+
+static void handle_notify_switch_setting(const watch_l2_kv_t *kv)
+{
+    if (settings_is_read(kv, 0u))
+    {
+        uint8_t raw[APP_SETTING_NOTIFY_SWITCH_LEN];
+        app_setting_get_notify_switch(raw);
+        (void)send_settings_message(WATCH_L2_SET_NOTIFY_SWITCH,
+                                    SETTINGS_OPCODE_READ_RSP,
+                                    raw, (uint8_t)sizeof(raw));
+        return;
+    }
+    if (!settings_is_set(kv, APP_SETTING_NOTIFY_SWITCH_LEN))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS invalid notify-switch value");
+        return;
+    }
+    if (!app_setting_set_notify_switch(&kv->val[1]))
+    {
+        HONEY_PROTOCOL_LOG("L2 SETTINGS notify-switch save failed");
+    }
+}
+
+static void handle_weather_setting(const watch_l2_kv_t *kv)
+{
+    if (kv->val == NULL || kv->val_len < 1u)
+    {
+        return;
+    }
+    if (kv->val[0] == SETTINGS_OPCODE_SET)
+    {
+        const uint8_t *data = &kv->val[1];
+        const size_t len = (size_t)kv->val_len - 1u;
+        if (!app_setting_set_weather(data, len))
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS weather rejected len=%u",
+                               (unsigned)len);
+            return;
+        }
+        (void)send_settings_message(WATCH_L2_SET_WEATHER,
+                                    SETTINGS_OPCODE_NOTIFY, data,
+                                    (uint8_t)len);
+        return;
+    }
+    if (kv->val[0] == SETTINGS_OPCODE_RESET)
+    {
+        if (kv->val_len != 1u)
+        {
+            HONEY_PROTOCOL_LOG("L2 SETTINGS invalid weather reset len=%u",
+                               (unsigned)kv->val_len);
+            return;
+        }
+        app_setting_clear_weather();
+    }
+}
+
 static void on_cmd_settings(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
 {
     if (version != 0u)
@@ -921,6 +1243,51 @@ static void on_cmd_settings(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n
                 HONEY_PROTOCOL_LOG("L2 SETTINGS failed to publish EVT_SETTING_CHANGED");
             }
             (void)send_settings_notify(WATCH_L2_SET_PHONE_OS, &phone_os, 1u);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_POWER_SAVE)
+        {
+            handle_power_save_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_USER_PROFILE)
+        {
+            handle_user_profile_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_GOAL)
+        {
+            handle_goal_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_HANDEDNESS)
+        {
+            handle_handedness_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_FEMALE_HEALTH)
+        {
+            handle_female_health_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_HEALTH_DISPLAY)
+        {
+            handle_health_display_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_INTERVAL_REMINDER)
+        {
+            handle_interval_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_NOTIFY_SWITCH)
+        {
+            handle_notify_switch_setting(&kvs[i]);
+            continue;
+        }
+        if (kvs[i].key == WATCH_L2_SET_WEATHER)
+        {
+            handle_weather_setting(&kvs[i]);
             continue;
         }
         if (kvs[i].key != WATCH_L2_SET_TIME) { continue; }

@@ -67,15 +67,15 @@ read them with `app_power_get_battery()` / `app_power_get_charging()`.
 
 ## app_setting
 
-Skeleton. `EVT_SETTING_CHANGED` (`0x0400`, payload `uint8_t` key id) is defined
-but not published yet; the FlashDB KV forwarding is still a TODO in
-`app_setting.c`.
+Persistent user settings shared by the protocol and UI layers, backed by the
+FlashDB `env` KVDB. `EVT_SETTING_CHANGED` (`0x0400`, payload `uint8_t`
+HoneyProtocol 0x02 key number) fires after a setting was persisted.
 
 ### Publish
 
 | Module | Published event | Payload | Publish timing |
 | --- | --- | --- | --- |
-| app_setting | `EVT_SETTING_CHANGED` (`0x0400`) | `uint8_t` key id | Not implemented |
+| app_setting | `EVT_SETTING_CHANGED` (`0x0400`) | `uint8_t` key id (0x02 key number) | After a setter persisted the new value |
 
 ### Subscribe
 
@@ -131,6 +131,7 @@ responses it needs for L2 replies.
 | app_protocol | `EVT_GOD_SYSTEM_CONFIG_UPDATE_END` (`0x0D00`) | `[const uint8_t *buf][uint32_t size]` | God-mode config image fully received and CRC-checked; `app_god` owns `buf` until DONE |
 | app_protocol | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `uint8_t[2]`: `[0]` op (`APP_HEALTH_OP_*`), `[1]` `app_health_domain_t` (COUNT/NEXT/COMMIT; omitted means PEDO) | Health sync / factory code needs one multi-domain history record or today's rollup |
 | app_protocol | `EVT_HEALTH_SYNC_STATUS` (`0x1102`) | `uint8_t` `watch_l2_health_sync_state_t` | Sync session state changed (count / transfer / wait-ACK / commit / idle) |
+| app_protocol | `EVT_NOTIFY_FIND_WATCH_TIMEOUT` (`0x1400`) | none | 0x04 find-watch timer fired (ISR); app_task stops the vibration and sends 0x31 reason 0x01 |
 
 ### Subscribe
 
@@ -149,6 +150,7 @@ responses it needs for L2 replies.
 | app_protocol | `EVT_HEALTH_SYNC_TIMEOUT` (`0x1103`) | `on_sync_timeout_event` | Abandon a 0x42 wait-ACK session after the protocol timeout |
 | app_protocol | `EVT_TIME_TICK_1MIN` (`0x0304`) | `on_time_tick_1min` (sport) | Push the 0x61 today aggregate while connected |
 | app_protocol | `EVT_IMU_SAMPLE` (`0x1200`) | `on_imu_sample` | Fill the 0x17 20-sample window / stream batch |
+| app_protocol | `EVT_NOTIFY_FIND_WATCH_TIMEOUT` (`0x1400`) | `on_find_watch_timeout` | Stop the find-watch vibration and send 0x31 on timeout |
 
 ## app_health
 

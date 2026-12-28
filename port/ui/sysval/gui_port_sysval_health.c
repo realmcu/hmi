@@ -16,6 +16,7 @@
 #endif
 #include "app_ui_sysval.h"
 
+#include "app_setting.h"
 #include "gui_components_init.h"
 #include "gui_port_sysval_common.h"
 #include "gui_sysval_keys.h"
@@ -58,12 +59,23 @@ static void get_calories(gui_sysval_request_t *request)
 
 static void get_step_target(gui_sysval_request_t *request)
 {
-    gui_port_sysval_respond_int(request, APP_UI_SYSVAL_STEP_TARGET_DEFAULT);
+    app_setting_goal_t goal;
+    app_setting_get_goal(&goal);
+    gui_port_sysval_respond_int(request, (int32_t)goal.steps);
 }
 
 static void get_calorie_target(gui_sysval_request_t *request)
 {
-    gui_port_sysval_respond_int(request, APP_UI_SYSVAL_CALORIE_TARGET_DEFAULT);
+    app_setting_goal_t goal;
+    app_setting_get_goal(&goal);
+    gui_port_sysval_respond_int(request, (int32_t)goal.calories);
+}
+
+static void get_sleep_target(gui_sysval_request_t *request)
+{
+    app_setting_goal_t goal;
+    app_setting_get_goal(&goal);
+    gui_port_sysval_respond_int(request, (int32_t)goal.sleep_minutes);
 }
 
 static void get_unavailable(gui_sysval_request_t *request)
@@ -246,6 +258,12 @@ static gui_sysval_adapter_t calorie_target_adapter = {
     .key = GUI_SYSVAL_KEY_HEALTH_PEDOMETER_CALORIE_TARGET,
     .type = GUI_SYSVAL_TYPE_INT,
     .get_request = get_calorie_target,
+};
+
+static gui_sysval_adapter_t sleep_target_adapter = {
+    .key = GUI_SYSVAL_KEY_HEALTH_SLEEP_TARGET,
+    .type = GUI_SYSVAL_TYPE_INT,
+    .get_request = get_sleep_target,
 };
 
 static gui_sysval_adapter_t heart_rate_adapter = {
@@ -632,6 +650,7 @@ static int gui_port_sysval_health_init(void)
         &calories_adapter,
         &step_target_adapter,
         &calorie_target_adapter,
+        &sleep_target_adapter,
         &heart_rate_adapter,
         &heart_rate_measuring_adapter,
         &heart_rate_age_adapter,

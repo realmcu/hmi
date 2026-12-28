@@ -46,8 +46,9 @@ extern "C" {
 #define APP_EVENT_MAX_PAYLOAD   32u
 
 /** Maximum concurrent (event_id, callback) subscriptions across the app. */
-/* App bring-up already needs ~58 slots; keep headroom for late subscribers. */
-#define APP_EVENT_MAX_SUBS      64u
+/* App bring-up needs ~64 slots with the 0x04 notify subscriptions; keep
+ * headroom for late subscribers and the temporarily disabled KWS (4 slots). */
+#define APP_EVENT_MAX_SUBS      80u
 
 /** Event id — concrete ids live in app_event_defs.h. */
 typedef uint16_t app_event_id_t;

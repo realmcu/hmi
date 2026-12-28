@@ -20,6 +20,15 @@ extern "C" {
  * the event directly to an opcode 0x03 notification. */
 #define APP_SETTING_ID_LANGUAGE        0x03u
 #define APP_SETTING_ID_DISPLAY_FORMAT  0x04u
+#define APP_SETTING_ID_POWER_SAVE      0x05u
+#define APP_SETTING_ID_USER_PROFILE    0x10u
+#define APP_SETTING_ID_GOAL            0x11u
+#define APP_SETTING_ID_HANDEDNESS      0x12u
+#define APP_SETTING_ID_FEMALE_HEALTH   0x13u
+#define APP_SETTING_ID_HEALTH_DISPLAY  0x25u
+#define APP_SETTING_ID_INTERVAL        0x61u
+#define APP_SETTING_ID_NOTIFY_SWITCH   0x80u
+#define APP_SETTING_ID_WEATHER         0x90u
 
 /* HoneyProtocol language codes (language-codes.rst) available in this UI. */
 #define APP_SETTING_LANGUAGE_ENGLISH            0x00u
@@ -50,6 +59,29 @@ typedef struct
     uint8_t weight_unit;
 } app_setting_display_format_t;
 
+/* Wire payload sizes (opcode excluded) of the remaining 0x02 settings. */
+#define APP_SETTING_USER_PROFILE_LEN     9u
+#define APP_SETTING_GOAL_LEN             14u
+#define APP_SETTING_FEMALE_HEALTH_LEN    10u
+#define APP_SETTING_HEALTH_DISPLAY_LEN   4u
+#define APP_SETTING_INTERVAL_LEN         8u
+#define APP_SETTING_INTERVAL_MAX_TYPE    3u   /* 1 sedentary, 2 drink, 3 medicine */
+#define APP_SETTING_NOTIFY_SWITCH_LEN    16u
+#define APP_SETTING_WEATHER_MAX_LEN      128u
+
+/* Health types this product can display (HoneyProtocol 0x05 type codes):
+ * activity 1, sleep 2, heart rate 3, SpO2 5. */
+#define APP_SETTING_HEALTH_DISPLAY_SUPPORTED 0x0000002Eu
+
+typedef struct
+{
+    uint32_t steps;
+    uint16_t calories;
+    uint16_t sleep_minutes;
+    uint32_t distance_m;
+    uint16_t active_minutes;
+} app_setting_goal_t;
+
 const uint8_t *app_setting_supported_languages(size_t *count);
 bool app_setting_language_supported(uint8_t language);
 const char *app_setting_language_tag(uint8_t language);
@@ -61,6 +93,48 @@ bool app_setting_display_format_valid(
     const app_setting_display_format_t *format);
 bool app_setting_set_display_format(
     const app_setting_display_format_t *format);
+
+uint8_t app_setting_get_power_save(void);
+bool app_setting_set_power_save(uint8_t enabled);
+
+void app_setting_get_user_profile(uint8_t out[APP_SETTING_USER_PROFILE_LEN]);
+bool app_setting_user_profile_valid(
+    const uint8_t in[APP_SETTING_USER_PROFILE_LEN]);
+bool app_setting_set_user_profile(
+    const uint8_t in[APP_SETTING_USER_PROFILE_LEN]);
+
+void app_setting_get_goal(app_setting_goal_t *out);
+bool app_setting_goal_valid(const app_setting_goal_t *goal);
+bool app_setting_set_goal(const app_setting_goal_t *goal);
+
+uint8_t app_setting_get_handedness(void);
+bool app_setting_set_handedness(uint8_t handedness);
+
+void app_setting_get_female_health(uint8_t out[APP_SETTING_FEMALE_HEALTH_LEN]);
+bool app_setting_female_health_valid(
+    const uint8_t in[APP_SETTING_FEMALE_HEALTH_LEN]);
+bool app_setting_set_female_health(
+    const uint8_t in[APP_SETTING_FEMALE_HEALTH_LEN]);
+
+void app_setting_get_health_display(uint8_t out[APP_SETTING_HEALTH_DISPLAY_LEN]);
+bool app_setting_set_health_display(
+    const uint8_t in[APP_SETTING_HEALTH_DISPLAY_LEN]);
+
+bool app_setting_get_interval(uint8_t type,
+                              uint8_t out[APP_SETTING_INTERVAL_LEN]);
+bool app_setting_interval_valid(uint8_t type,
+                                const uint8_t in[APP_SETTING_INTERVAL_LEN]);
+bool app_setting_set_interval(uint8_t type,
+                              const uint8_t in[APP_SETTING_INTERVAL_LEN]);
+
+void app_setting_get_notify_switch(uint8_t out[APP_SETTING_NOTIFY_SWITCH_LEN]);
+bool app_setting_set_notify_switch(
+    const uint8_t in[APP_SETTING_NOTIFY_SWITCH_LEN]);
+
+size_t app_setting_get_weather(uint8_t *out, size_t size);
+bool app_setting_weather_valid(const uint8_t *data, size_t len);
+bool app_setting_set_weather(const uint8_t *data, size_t len);
+void app_setting_clear_weather(void);
 
 extern const app_module_t app_setting_module;
 

@@ -186,6 +186,13 @@ enum
      * never on the protocol handler task and never in ISR context.
      */
     EVT_DEVICE_CONTROL_EXECUTE = 0x1300, /* payload: uint8_t action */
+
+    /* L2 0x04 notification / interaction (0x1400~)
+     *
+     * The 0x04 handler arms a find-watch timeout and publishes this from the
+     * timer ISR. Stopping the vibration and sending 0x31 then run on app_task.
+     */
+    EVT_NOTIFY_FIND_WATCH_TIMEOUT = 0x1400, /* payload: none */
 };
 
 #ifdef __cplusplus

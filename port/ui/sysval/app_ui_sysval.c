@@ -206,6 +206,18 @@ static void publish_setting_state(void)
                 app_setting_language_tag(app_setting_get_language()));
 }
 
+static void publish_goal_state(void)
+{
+    app_setting_goal_t goal;
+    app_setting_get_goal(&goal);
+    publish_int(GUI_SYSVAL_KEY_HEALTH_PEDOMETER_STEP_TARGET,
+                (int32_t)goal.steps);
+    publish_int(GUI_SYSVAL_KEY_HEALTH_PEDOMETER_CALORIE_TARGET,
+                (int32_t)goal.calories);
+    publish_int(GUI_SYSVAL_KEY_HEALTH_SLEEP_TARGET,
+                (int32_t)goal.sleep_minutes);
+}
+
 static void on_setting_changed(app_event_id_t id, const void *payload,
                                size_t len, void *user)
 {
@@ -221,6 +233,10 @@ static void on_setting_changed(app_event_id_t id, const void *payload,
         setting_id == APP_SETTING_ID_DISPLAY_FORMAT)
     {
         publish_setting_state();
+    }
+    else if (setting_id == APP_SETTING_ID_GOAL)
+    {
+        publish_goal_state();
     }
 }
 
@@ -443,6 +459,7 @@ void app_ui_sysval_publish_all(void)
     publish_health_state();
     app_ui_sysval_publish_health_sync();
     publish_setting_state();
+    publish_goal_state();
     publish_media_state();
 #if SYSVAL_HAVE_MEDIA
     publish_int(GUI_SYSVAL_KEY_MEDIA_MUSIC_VOLUME, app_media_volume_get());
