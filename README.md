@@ -62,8 +62,16 @@ Release U2 + U3 and boot normally. The demo connects to the AP (default
 
 ## 4. View log
 
-Release U2 + U3, reset the board, and capture the FT232 port at **2000000**
-with `scripts/tool/log-tool/ConsoleDebugAnalyzer` (Windows:
-`DebugAnalyzer.exe`). Use the `app.trace` from the same build
-(`applications/bin/app.trace`; `firmware/app.trace` matches the prebuilt
-image).
+Put the EVB in log capture mode (release U2 + U3, P2_0 -> FT232 RXD), reset
+the board, and capture the log port at **2000000**:
+
+```bash
+PORT=/dev/ttyUSB0
+stty -F "$PORT" 2000000 cs8 -cstopb -parenb -crtscts -hupcl raw -echo
+timeout 20 cat "$PORT" > /tmp/z2demo.raw
+python3 scripts/tool/log-tool/rtklog.py /tmp/z2demo.raw applications/bin/app.trace
+```
+
+`firmware/app.trace` matches the prebuilt image. On Windows, capture the port
+to a file with any serial tool (2000000, 8N1) and run
+`python scripts\tool\log-tool\rtklog.py capture.raw applications\bin\app.trace`.
