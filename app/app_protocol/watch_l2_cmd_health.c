@@ -9,8 +9,10 @@
  *     0x41 completion, 0x42 phone acknowledgement and per-domain commit.
  *   - Multi-domain sync session state (count / transfer / wait-ACK / commit)
  *     exposed through watch_l2_health_get_sync_overview().
- *   - 0x60 today request -> 0x61 23-byte aggregate; 0x61 is also pushed
- *     every wall-clock minute while connected (default policy).
+ *   - 0x0B device capability request -> 0x2B TLV capability list.
+ *   - 0x60 today request -> 0x61 23-byte aggregate; 0x62/0x63 configures
+ *     the connected-only periodic push policy (RAM only, default every
+ *     minute all day).
  *
  * Unsupported history domains (blood pressure, HRV, stress, temperature,
  * glucose, sport summary) are not stored by this firmware and return an
@@ -49,6 +51,27 @@
 
 #define L2_HEALTH_FLAG_HAS_HR      (1u << 0)
 
+#define HEALTH_TODAY_POLICY_DEFAULT_INTERVAL_MIN 1u
+#define HEALTH_TODAY_POLICY_MAX_INTERVAL_MIN     1440u
+#define HEALTH_DEVICE_INFO_WIDTH                 360u
+#define HEALTH_DEVICE_INFO_HEIGHT                360u
+#define HEALTH_DEVICE_INFO_JPEG_MAX_BYTES        40960u
+#define HEALTH_DEVICE_INFO_JPEG_QUALITY          60u
+/* bit0 projection only: this firmware has no QR pairing or CRC32 verifier. */
+#define HEALTH_DEVICE_INFO_FEATURES              0x01u
+#define HEALTH_DEVICE_INFO_CHUNK_MAX             2048u
+#define HEALTH_DEVICE_INFO_FPS                   1u
+
+typedef struct
+{
+    uint8_t enabled;       /* 0 disabled; 1 enabled */
+    uint8_t start_hour;
+    uint8_t start_minute;
+    uint8_t end_hour;
+    uint8_t end_minute;
+    uint16_t interval_min;
+} health_today_policy_t;
+
 typedef struct
 {
     uint8_t req_key;                /* 0x05 request key */
@@ -86,6 +109,15 @@ static const health_domain_desc_t s_domain_desc[HEALTH_SYNC_DOMAIN_COUNT] =
 };
 
 static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
+static health_today_policy_t s_today_policy =
+{
+    .enabled = 1u,
+    .start_hour = 0u,
+    .start_minute = 0u,
+    .end_hour = 0u,
+    .end_minute = 0u,
+    .interval_min = HEALTH_TODAY_POLICY_DEFAULT_INTERVAL_MIN,
+};
 
 /* Wall clock seconds from the POSIX RTC device; 0 when unreadable. */
 static uint32_t rtc_now(void)
@@ -180,6 +212,184 @@ static void put_u32(uint8_t *out, uint32_t value)
     out[1] = (uint8_t)(value >> 16);
     out[2] = (uint8_t)(value >> 8);
     out[3] = (uint8_t)value;
+}
+
+static void today_policy_copy(health_today_policy_t *out)
+{
+    const uint32_t lock = os_lock();
+    *out = s_today_policy;
+    os_unlock(lock);
+}
+
+static void today_policy_pack(uint8_t out[WATCH_L2_HEALTH_TODAY_POLICY_LEN],
+                              const health_today_policy_t *policy)
+{
+    out[0] = policy->enabled;
+    out[1] = policy->start_hour;
+    out[2] = policy->start_minute;
+    out[3] = policy->end_hour;
+    out[4] = policy->end_minute;
+    put_u16(&out[5], policy->interval_min);
+}
+
+static bool today_policy_from_raw(const uint8_t raw[WATCH_L2_HEALTH_TODAY_POLICY_LEN],
+                                  health_today_policy_t *out)
+{
+    if (raw[0] > 1u || raw[1] > 23u || raw[2] > 59u ||
+        raw[3] > 23u || raw[4] > 59u)
+    {
+        return false;
+    }
+    const uint16_t interval = ((uint16_t)raw[5] << 8) | raw[6];
+    if (interval < 1u || interval > HEALTH_TODAY_POLICY_MAX_INTERVAL_MIN)
+    {
+        return false;
+    }
+
+    out->enabled = raw[0];
+    out->start_hour = raw[1];
+    out->start_minute = raw[2];
+    out->end_hour = raw[3];
+    out->end_minute = raw[4];
+    out->interval_min = interval;
+    return true;
+}
+
+static bool send_today_policy_response(uint8_t result)
+{
+    enum { POLICY_RSP_VALUE_LEN = 1u + WATCH_L2_HEALTH_TODAY_POLICY_LEN };
+    health_today_policy_t policy;
+    uint8_t value[POLICY_RSP_VALUE_LEN];
+
+    today_policy_copy(&policy);
+    value[0] = result;
+    today_policy_pack(&value[1], &policy);
+    return health_send(WATCH_L2_HEALTH_KEY_TODAY_POLICY_RSP,
+                       value, (uint16_t)sizeof(value));
+}
+
+static void handle_today_policy(const watch_l2_kv_t *kv)
+{
+    if (kv->val_len == 0u)
+    {
+        (void)send_today_policy_response(0u);
+        return;
+    }
+
+    health_today_policy_t policy;
+    if (kv->val_len != WATCH_L2_HEALTH_TODAY_POLICY_LEN ||
+        !today_policy_from_raw(kv->val, &policy))
+    {
+        HONEY_PROTOCOL_LOG("L2 HEALTH invalid today policy len=%u",
+                           (unsigned)kv->val_len);
+        (void)send_today_policy_response(1u);
+        return;
+    }
+
+    const uint32_t lock = os_lock();
+    s_today_policy = policy;
+    os_unlock(lock);
+    (void)send_today_policy_response(0u);
+}
+
+static bool today_policy_allows_push(uint32_t boundary)
+{
+    health_today_policy_t policy;
+    today_policy_copy(&policy);
+    if (!policy.enabled || boundary == 0u)
+    {
+        return false;
+    }
+
+    const time_t when = (time_t)boundary;
+    struct tm calendar;
+    if (gmtime_r(&when, &calendar) == NULL)
+    {
+        return false;
+    }
+
+    const uint16_t now_min = (uint16_t)calendar.tm_hour * 60u +
+                             (uint16_t)calendar.tm_min;
+    const uint16_t start_min = (uint16_t)policy.start_hour * 60u +
+                               policy.start_minute;
+    const uint16_t end_min = (uint16_t)policy.end_hour * 60u +
+                             policy.end_minute;
+    uint16_t elapsed;
+
+    if (start_min == end_min)
+    {
+        /* Equal start/end means all day, anchored at midnight. */
+        elapsed = now_min;
+    }
+    else if (start_min < end_min)
+    {
+        if (now_min < start_min || now_min >= end_min)
+        {
+            return false;
+        }
+        elapsed = (uint16_t)(now_min - start_min);
+    }
+    else
+    {
+        /* The window crosses midnight. */
+        if (now_min < end_min)
+        {
+            elapsed = (uint16_t)(1440u - start_min + now_min);
+        }
+        else if (now_min >= start_min)
+        {
+            elapsed = (uint16_t)(now_min - start_min);
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return (elapsed % policy.interval_min) == 0u;
+}
+
+static bool send_device_capabilities(void)
+{
+    uint8_t value[34];
+    uint16_t pos = 0u;
+
+    value[pos++] = 0x01u;
+    put_u16(&value[pos], 4u);
+    pos += 2u;
+    put_u16(&value[pos], HEALTH_DEVICE_INFO_WIDTH);
+    pos += 2u;
+    put_u16(&value[pos], HEALTH_DEVICE_INFO_HEIGHT);
+    pos += 2u;
+
+    value[pos++] = 0x02u;
+    put_u16(&value[pos], 4u);
+    pos += 2u;
+    put_u32(&value[pos], HEALTH_DEVICE_INFO_JPEG_MAX_BYTES);
+    pos += 4u;
+
+    value[pos++] = 0x03u;
+    put_u16(&value[pos], 1u);
+    pos += 2u;
+    value[pos++] = HEALTH_DEVICE_INFO_JPEG_QUALITY;
+
+    value[pos++] = 0x04u;
+    put_u16(&value[pos], 4u);
+    pos += 2u;
+    put_u32(&value[pos], HEALTH_DEVICE_INFO_FEATURES);
+    pos += 4u;
+
+    value[pos++] = 0x05u;
+    put_u16(&value[pos], 2u);
+    pos += 2u;
+    put_u16(&value[pos], HEALTH_DEVICE_INFO_CHUNK_MAX);
+    pos += 2u;
+
+    value[pos++] = 0x06u;
+    put_u16(&value[pos], 1u);
+    pos += 2u;
+    value[pos++] = HEALTH_DEVICE_INFO_FPS;
+
+    return health_send(WATCH_L2_HEALTH_KEY_DEVICE_INFO, value, pos);
 }
 
 static bool send_sync_end(uint8_t result, uint32_t actual_count)
@@ -913,9 +1123,8 @@ static void handle_history_request(const watch_l2_kv_t *kv)
     start_history_sync(mask_for_request(kv->key));
 }
 
-/* HoneyProtocol 0x05 rule 4: default push policy is enabled, all day,
- * every 1 minute. Only while connected; missed pushes are not backfilled.
- * 0x62/0x63 will make the policy configurable in its own task. */
+/* HoneyProtocol 0x05 rule 4: only while connected; missed pushes are not
+ * backfilled. 0x62/0x63 changes the in-RAM schedule for later ticks. */
 static void on_time_tick_1min(app_event_id_t id, const void *payload,
                               size_t len, void *user)
 {
@@ -930,6 +1139,10 @@ static void on_time_tick_1min(app_event_id_t id, const void *payload,
     uint32_t boundary;
     memcpy(&boundary, payload, sizeof(boundary));
     if (boundary == 0u)
+    {
+        return;
+    }
+    if (!today_policy_allows_push(boundary))
     {
         return;
     }
@@ -976,6 +1189,20 @@ static void on_cmd_health(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
             continue;
         }
 
+        if (kv->key == WATCH_L2_HEALTH_KEY_DEVICE_INFO_REQ)
+        {
+            if (kv->val_len == 0u)
+            {
+                (void)send_device_capabilities();
+            }
+            else
+            {
+                HONEY_PROTOCOL_LOG("L2 HEALTH device-info bad len=%u",
+                                   (unsigned)kv->val_len);
+            }
+            continue;
+        }
+
         switch (kv->key)
         {
         case WATCH_L2_HEALTH_KEY_SYNC_ACK:
@@ -999,6 +1226,9 @@ static void on_cmd_health(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
                 HONEY_PROTOCOL_LOG("L2 HEALTH today request bad len=%u",
                                    (unsigned)kv->val_len);
             }
+            break;
+        case WATCH_L2_HEALTH_KEY_TODAY_POLICY_REQ:
+            handle_today_policy(kv);
             break;
         default:
             break;
