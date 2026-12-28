@@ -13,8 +13,66 @@ over SDIO (`sdhc0`, SDIO function 1) - see `wifi_sdio.c`.  A peer can connect
 to the chip's IP on port 5001 and send data; the LoC prints packet/byte
 counters and a byte checksum in the `sdio rx:` log line.
 
-The west manifest `demo/rtl8783g-wifi-demo-gerrit.yml` checks this branch out
-to `applications/` at the workspace root.
+The west manifests `demo/rtl8783g-wifi-demo-github.yml` (public GitHub,
+`realmcu/HMI-MANIFEST`) and `demo/rtl8783g-wifi-demo-gerrit.yml` (internal
+Gerrit) check this branch out to `applications/` at the workspace root and
+the `script` branch of this repository out to `scripts/`.
+
+## Quick start with prebuilt images
+
+This branch ships prebuilt images under `firmware/` so the demo can be run on
+a clean RTL8783GBF EVB without building anything:
+
+| File | Flash address | Purpose |
+|---|---|---|
+| `firmware/rtl8783g-wifi-demo-app.bin` | 8783 `0x7009E000` | demo App (built from this branch) |
+| `firmware/wifi_fw_img.bin` | 8783 `userdata1` `0x704D1000` | z2plus firmware package (32-byte header + image, offset `0xC000`) |
+| `firmware/app.trace` | host PC | trace table for ConsoleDebugAnalyzer |
+
+The flash scripts, the bundled `mpcli` and the RTL8783G runtime live in the
+`script` branch of this repository:
+
+```bash
+git clone -b rtl8783g-wifi-demo https://github.com/realmcu/hmi.git applications
+git clone -b script https://github.com/realmcu/hmi.git scripts
+```
+
+On a clean RTL8783GBF EVB (FT232 connected, download mode: hold U2 + U3):
+
+1. Flash the RTL8783G runtime (skip only if the board already runs a matching
+   runtime):
+
+   Windows:
+   ```bat
+   set CHIP=RTL8783G
+   scripts\flash-runtime-win32.bat COMx
+   ```
+   Linux:
+   ```bash
+   CHIP=RTL8783G scripts/flash-runtime-linux.sh /dev/ttyUSBx
+   ```
+2. Flash the App to `0x7009E000`:
+   ```bat
+   scripts\flash-win32-app.bat applications\firmware\rtl8783g-wifi-demo-app.bin COMx
+   ```
+   ```bash
+   scripts/flash-linux-app.sh applications/firmware/rtl8783g-wifi-demo-app.bin /dev/ttyUSBx
+   ```
+3. Flash the z2plus firmware package to `userdata1` (`0x704D1000`):
+   ```bat
+   set ADDR=0x704D1000 && scripts\flash-win32-app.bat applications\firmware\wifi_fw_img.bin COMx
+   ```
+   ```bash
+   ADDR=0x704D1000 scripts/flash-linux-app.sh applications/firmware/wifi_fw_img.bin /dev/ttyUSBx
+   ```
+4. Boot normally (release U2/U3). The demo powers the z2plus module, probes
+   AT, and if the module does not answer it flashes the z2plus firmware from
+   `userdata1` over `uart3` (1 Mbaud XMODEM, takes tens of seconds), then
+   power-cycles it back into normal boot.
+
+The prebuilt App uses the default Kconfig values below (`rtk-wifi-demo` /
+`12345678`). Rebuild with the overrides in [Configuration](#configuration)
+to use your own AP.
 
 ## Build
 
@@ -71,4 +129,8 @@ capture:
 
 - Download mode: press U2 and U3, flash with `scripts/flash-linux-app.sh`.
 - Log capture: release U2 and U3 (P2_0 -> FT232 RXD, boot from flash), reset
-  the board and capture the log with the ConsoleDebugAnalyzer.
+  the board and capture the log with the ConsoleDebugAnalyzer. Use
+  `firmware/app.trace` together with the runtime traces in
+  `scripts/tool/log-tool/` (`ConsoleDebugAnalyzer/config.json` must point at
+  `firmware/app.trace`, or at `applications/bin/app.trace` when building from
+  source).
