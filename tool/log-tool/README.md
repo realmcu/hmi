@@ -8,7 +8,8 @@ tool/log-tool/
 
 两个版本是独立程序，必须使用同一份固件构建出的 trace。
 
-Windows 工具当前为 Realtek Wiki 发布的 `DebugAnalyzer v4.2.2.3`。
+Windows 工具（仓库内）为 Realtek Wiki 发布的 `DebugAnalyzer v4.0.0.28`；它只解 RTL8773G，
+RTL8783G 需要 `v4.2.2.6` 或更新版本，见下文「RTL8783G（BB2Ultra）」一节。
 
 ## Windows
 
@@ -80,6 +81,113 @@ stack patch `v0.0.113 / f952028a`、upperstack `v0.0.6`、DSP `V3.0.5.85`。工�
 校验 SHA256；校验失败会拒绝启动抓取。停止抓取后还会检查日志中的 Boot ROM 哈希、
 Stack Patch `0.0.113.0 / f952028a`、Boot Patch 和 Upperstack 解码标记，全部匹配才
 输出 `TRACE_EVIDENCE=OK`。
+
+## RTL8783G（BB2Ultra）
+
+RTL8783G 的日志编码和 RTL8773G 不同，8773G 的 trace 和工具不能直接解 8783G 的日志。
+另外 8783G 的 runtime trace 在内部 SDK 发布包里（Wiki「BB2Ultra Common SDK」的
+Trace 链接，标注**内部使用，不可给客户**），所以不入库，放在仓库外的本地目录即可。
+
+### 工具版本
+
+必须使用 **DebugAnalyzer v4.2.2.6 或更新**（Wiki「DebugAnalyzer Refactor Edition」，
+页面里有各版本 zip 附件）。仓库自带的 `DebugAnalyzer/DebugAnalyzer.exe`（v4.0.0.28）和
+`ConsoleDebugAnalyzer.out`（v1.0.2.4-port）只解得出 RTL8773G；抓 8783G 时 `.log` 里
+只有版本头一行（实测 2026-12-28，`Parsing: Success` 但没有解码行）。
+
+### trace 文件
+
+runtime trace 来自 SDK 发布包 `RTL87X3G_MCU_SDK_Common_Zephyr_v1.0.0.21-trace.zip`
+（v1.0.0.21，对应 sys patch `v1.0.90 / 97ecba95`、stack patch `v0.0.113 / f952028a`、
+upperstack `v0.0.6`、DSP `V3.0.5.85`）。解压后按下表传给工具：
+
+| 参数 | 文件（zip 内路径） |
+|---|---|
+| `-ar` | `ROM.trace` |
+| `-ri` | `LOG1.h` |
+| `-pi` | `patch_log.h` |
+| `-spi` | `stack_patch_log.h` |
+| `-aus` | `8783GBF/8M/upperstack.trace` |
+| `-ap`、`-bpt` | `8783GBF/8M/boot_patch0.trace` |
+| `-da` | `8783GBF/8M/DSP_APP.trace` |
+| `-du` | `8783GBF/8M/DSP_SDK_AUDIO.trace` |
+| `-dv` | `8783GBF/8M/DSP_SDK_VOICE.trace` |
+| `-apf`、`-aa` | 本次构建的 `applications/bin/app.trace` |
+
+`applications/bin/app.trace` 就是 build 目录下的 `zephyr/realtek_log.trace`（post_build
+会复制到 `bin/`）；必须和板子上运行的 App 是同一次构建，换 App 后要重新拷。
+
+### 抓取（板子接 Windows）
+
+先启动工具，再复位板子：
+
+```powershell
+$t = "D:\trace8783"                        # trace 解压目录
+$app = "X:\workspace\wifi-8783g\applications\bin\app.trace"
+DebugAnalyzer.exe -j0 -fs -sp COM3 -br 2000000 `
+  -ar "$t\ROM.trace" -ri "$t\LOG1.h" `
+  -apf $app -aa $app -aus "$t\upperstack.trace" `
+  -ap "$t\boot_patch0.trace" -bpt "$t\boot_patch0.trace" `
+  -pi "$t\patch_log.h" -spi "$t\stack_patch_log.h" `
+  -da "$t\DSP_APP.trace" -du "$t\DSP_SDK_AUDIO.trace" -dv "$t\DSP_SDK_VOICE.trace" `
+  -fp "$t\out"
+```
+
+另开终端复位：
+
+```bat
+%USERPROFILE%\.rtl87-flash\tool\mpcli\mpcli.exe -c COM4 -T RTL87X3G -M 5 -b 2000000 -r
+```
+
+### Linux 上抓、回放到 Windows 解码
+
+板子接在 Linux 时，先用 `ConsoleDebugAnalyzer.out` 抓（它不解码，但生成的 `.bin`
+自带时间戳，可回放）。照同目录 `config.json` 的格式新建一份 8783 的配置
+（下文记作 `config-8783.json`），把 `fmtStrFiles` 指向上面这些 trace 和
+`applications/bin/app.trace`，然后启动工具并复位板子：
+
+```bash
+cd scripts/tool/log-tool/ConsoleDebugAnalyzer
+./ConsoleDebugAnalyzer.out -p /dev/ttyUSB1 -b 2000000 -partNum RTL87X3G -f ./config-8783.json
+```
+
+把生成的 `output/devttyUSB1_*.bin` 拷到 Windows，用 `-ff`（Decode from File）解码，
+参数同「抓取」一节，只把 `-fs -sp COM3 -br 2000000` 换成 `-ff -bp <bin 路径>`：
+
+```powershell
+DebugAnalyzer.exe -j0 -ff -bp "C:\cap\devttyUSB1_xxx.bin" -fp "$t\out" `
+  -ar "$t\ROM.trace" -ri "$t\LOG1.h" `
+  -apf $app -aa $app -aus "$t\upperstack.trace" `
+  -ap "$t\boot_patch0.trace" -bpt "$t\boot_patch0.trace" `
+  -pi "$t\patch_log.h" -spi "$t\stack_patch_log.h" `
+  -da "$t\DSP_APP.trace" -du "$t\DSP_SDK_AUDIO.trace" -dv "$t\DSP_SDK_VOICE.trace"
+```
+
+### 成功解码的标志
+
+实测 2026-12-28（复位启动）能看到：
+
+- `[BOOT] BB2Ultra Boot ROM: 0x6785068f1165968e11f08ec47bfc7321`
+- `[BOOT] Run into ROM MP Loader, wire mode:0x2, access flag:0x0`
+- `osif-zephyr init success!`、`>>> SYS Patch`、`*** Booting Zephyr OS build ... ***`
+- `>>> Stack Patch git_ver:0.0.113.0, commit-id:f952028a`、`UPPERSTACK init success!`
+- `[APP] !**wifi demo start: rtl87x3g_watch/rtl8783gbf`、`[PATCH]`、`[MODULE_LOWERSTACK]`
+
+上面 `Stack Patch` 一行是 v1.0.0.21 runtime 的值。如果板子烧的是
+`scripts/tool/mpcli/fw/runtime_system_bin/RTL8783G` 自带的旧 runtime，这行是
+`git_ver:0.0.111.0, commit-id:81d128fb`（sys patch 1.0.50 / a5947190）：trace 与
+runtime 不是严格同版本，日志仍能解，但严格匹配要换同版本 trace 或先烧 v1.0.0.21 的 runtime。
+
+### Linux 上不解全量日志：rtklog.py
+
+没有内部 trace 时，`rtklog.py` 只用 `applications/bin/app.trace` 解 App 层日志：
+
+```bash
+python3 scripts/tool/log-tool/rtklog.py capture.raw applications/bin/app.trace
+```
+
+能解出 `!**at:`、`!**sdio rx:`、`*** Booting Zephyr OS build ...`、`[Zephyr] <wrn> ...`
+等行；`[BOOT]`/`[PATCH]`/`[MODULE_LOWERSTACK]` 这些要有 runtime trace + DebugAnalyzer。
 
 ## 常见问题
 

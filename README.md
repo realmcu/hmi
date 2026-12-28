@@ -372,6 +372,8 @@ File and address are mandatory positional arguments in every direct-address scri
 
 Capture and decode the watch log with `tool/log-tool`. Both the Windows and Linux builds use the trace files produced by the same firmware build; keep the App trace under `applications/bin/` (e.g. `watch360.trace`) in sync whenever the App is rebuilt. The complete option and trace-file mapping is in `tool/log-tool/README.md`.
 
+For RTL8783G (BB2Ultra) the log format, trace bundle and required DebugAnalyzer version are different: see the "RTL8783G（BB2Ultra）" section of `tool/log-tool/README.md`.
+
 ### Windows: board connected to the Windows workstation
 
 The current Windows mapping exposes this workspace as `X:\workspace\watch-360360`. Use the deployment

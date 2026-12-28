@@ -1,21 +1,43 @@
 #!/usr/bin/env python3
-"""Decode Realtek RTK log frames (0x7e + length) from a raw UART capture.
+"""Decode Realtek RTK log frames from a raw UART capture.
 
 usage: rtklog.py <raw-capture.bin> <app.trace>
 
-The format strings are resolved from the app trace table of the same build
-(applications/bin/app.trace or firmware/app.trace).
+RTL87x3G (BB2Ultra) frames are delimited by 0x7e and start with a length byte:
+
+    7e <len> <payload: len-2 bytes> 20 <19-byte timestamp> 7e
+
+The payload starts with a 3-byte sequence number, flags, module/level info,
+the subtype and a 4-byte tick.  Only the subtypes needed for application
+logs are decoded here:
+
+    0x10 FORMAT  format string address (4 bytes) + 4-byte arguments
+    0x11 DIRECT  plain text
+    0x01 STRING  string table record, id in payload[2], text from payload[6]
+
+Format strings come from the app trace table of the same build
+(applications/bin/app.trace or firmware/app.trace).  String arguments carry a
+0xDA magic and an id into the STRING records, which may appear before or
+after the log frame that references them.
 """
 
 import struct
 import sys
 
-TRACE_BASE = 0xE0640000
+DEFAULT_TRACE_BASE = 0xE0640000
+TS_LEN = 19  # "MM-DD#HH:MM:SS.mmm("
+STR = {}
 
 
 def load_trace(path):
     with open(path, "rb") as f:
         return f.read()
+
+
+def trace_base(trace):
+    if trace[:8] == b"TRACEADR":
+        return int.from_bytes(trace[10:14], "little") << 16
+    return DEFAULT_TRACE_BASE
 
 
 def cstr(data, off):
@@ -70,47 +92,50 @@ def fmt_value(fmt, args):
     return "".join(out)
 
 
-STR = {}
+def iter_frames(buf):
+    """Yield frame payloads, using the length byte so 0x7e in data is safe."""
+    n = len(buf)
+    pos = buf.find(b"\x7e")
+    while 0 <= pos and pos + 2 < n:
+        ln = buf[pos + 1]
+        if ln >= 6:
+            end = pos + ln  # 0x7e + len + payload
+            if (end + 1 + TS_LEN < n and buf[end] == 0x20
+                    and buf[end + 1 + TS_LEN] == 0x7e):
+                yield buf[pos + 2:end]
+                pos = end + 1 + TS_LEN
+                continue
+            if end < n and buf[end] == 0x7e:
+                yield buf[pos + 2:end]
+                pos = end
+                continue
+        pos = buf.find(b"\x7e", pos + 1)
 
 
 def decode(buf, trace):
-    frames = []
-    i = 0
-    while i < len(buf) - 1:
-        if buf[i] == 0x7E:
-            ln = buf[i + 1]
-            if 2 <= ln <= 255 and i + ln <= len(buf):
-                frames.append(buf[i:i + ln])
-                i += ln
-                continue
-        i += 1
+    frames = list(iter_frames(buf))
 
+    # Collect the string table first: records can be interleaved freely with
+    # the log frames that reference them.
+    for p in frames:
+        if len(p) > 6 and p[4] == 0x01 and p[5] == 0x01:
+            STR[p[2]] = p[6:].decode("utf-8", "replace")
+
+    base = trace_base(trace)
     lines = []
-    for f in frames:
-        # string table record: 7e <len> .. id @4 .. 01 01 <text> 7e
-        if len(f) > 8 and f[6] == 0x01 and f[7] == 0x01 and 0x20 <= f[8] < 0x7F:
-            sid = f[8 - 4]
-            s = f[8:]
-            try:
-                STR[sid] = s.decode("utf-8", "replace")
-            except Exception:
-                pass
+    for p in frames:
+        if len(p) < 6:
             continue
-        p = f.find(b"\x01\x10")
-        if p >= 0 and p + 10 <= len(f):
-            addr = struct.unpack("<I", f[p + 6:p + 10])[0]
-            if TRACE_BASE <= addr < TRACE_BASE + len(trace):
-                fmt = cstr(trace, addr - TRACE_BASE)
-                rest = f[p + 10:]
-                args = [struct.unpack("<I", rest[k:k + 4])[0]
-                        for k in range(0, len(rest) // 4 * 4, 4)]
+        if p[5] == 0x10 and len(p) >= 14:
+            addr = struct.unpack("<I", p[10:14])[0]
+            off = addr - base
+            if 0 <= off < len(trace):
+                fmt = cstr(trace, off)
+                args = [struct.unpack("<I", p[k:k + 4])[0]
+                        for k in range(14, 14 + (len(p) - 14) // 4 * 4, 4)]
                 lines.append(fmt_value(fmt, args))
-            continue
-        # direct text (subtype 0x11)
-        q = f.find(b"\x01\x11")
-        if q >= 0:
-            txt = f[q + 6:].split(b"\x7e")[0]
-            lines.append(txt.decode("utf-8", "replace"))
+        elif p[5] == 0x11 and len(p) > 10:
+            lines.append(p[10:].decode("utf-8", "replace"))
     return lines
 
 
