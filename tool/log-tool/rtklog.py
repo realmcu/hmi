@@ -436,7 +436,7 @@ class Decoder:
 
         Bee2 payload:  seq(1) tick16(2) type(1) subtype(1) body
           subtype 0x00 DIRECT  body = text
-          subtype 0x10 FORMAT  body = module(1) fmt_off(2) 0x80 argc(1) args(4*argc)
+          subtype 0x10 FORMAT  body = module(1) fmt_off(2) level(1) argc(1) args(4*argc)
           subtype 0x40 STRING  body = string value (for %s of the next FORMAT)
           subtype 0x30 BDADDR / 0x50 BINARY  special parameters
         Format strings live in a flat trace blob addressed by byte offset.
@@ -463,9 +463,12 @@ class Decoder:
             elif st == BEE2_SUBTYPE_BINARY:
                 self.binaries[0] = p[6:]
 
-            elif st == BEE2_SUBTYPE_FORMAT and len(p) >= 10 and p[9] == 0x80:
+            elif st == BEE2_SUBTYPE_FORMAT and len(p) >= 10:
                 module = p[6]
                 addr = p[7] | (p[8] << 8)
+                # p[9] is the level/flags byte (0x80 for the INFO-level buffer
+                # logs, 0x00 for ERROR-level ones).  The official 1.0.2.5 tool
+                # only decodes the 0x80 ones; accept all levels here.
                 fmt = self.query_fmt(addr)
                 if fmt is None:
                     continue

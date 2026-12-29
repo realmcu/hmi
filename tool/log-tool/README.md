@@ -213,9 +213,10 @@ python3 scripts/tool/log-tool/rtklog.py capture.raw applications/bin/app.trace
 - 帧：`7e <len> <payload(len-2)> [0x20 <19字节时间戳>] 7e`
 - payload：`seq(1) tick16(2) type(1) subtype(1) body`
   - `0x00 DIRECT`：body 即文本（printf / DBG_DIRECT，8762D 日志绝大多数是这种）
-  - `0x10 FORMAT`：`module(1) fmt_off(2) 0x80 argc(1) args(4*argc)`，`fmt_off` 是 Bee2 平铺
-    trace 文件（`wristband.trace` / `App.trace`，没有 TRACEADR 头）里的字节偏移；
-    只有带 `0x80` 那类会被解码（和工具行为一致）
+  - `0x10 FORMAT`（DBG_BUFFER 日志）：`module(1) fmt_off(2) level(1) argc(1) args(4*argc)`，
+    `fmt_off` 是 Bee2 平铺 trace 文件（`wristband.trace` / `App.trace`，没有 TRACEADR 头）
+    里的字节偏移；`level` 为 `0x80`（INFO）或 `0x00`（ERROR）等。仓库里
+    ConsoleDebugAnalyzer 1.0.2.5 只解 `0x80` 那部分，`rtklog.py` 按 level 都解
   - `0x40 STRING` / `0x30 BDADDR` / `0x50 BINARY`：特殊参数
 - trace：把 8762D 的 `.trace`（平铺字符串表）直接放进 `fmtStrFiles.appTraceFile`（或
   `--trace-dir`）。`rtklog.py` 会自动识别「TRACEADR 头 / 平铺字符串表」两种 trace 格式；
@@ -226,8 +227,10 @@ python3 scripts/tool/log-tool/rtklog.py capture.bin -f <8762d config.json>
 ```
 
 验证（2026-12-29）：对 8762D 工程的 3 份 DataFile（`COM10_*.bin`）和 1 份 8762D 板子实抓，
-rtklog.py 与 `ConsoleDebugAnalyzer.out -partNum RTL87X2D` 的输出逐行一致（298 行里 294 行
+rtklog.py 与 `ConsoleDebugAnalyzer.out -partNum RTL87X2D` 能解出的行逐行一致（298 行里 294 行
 完全相同；剩下 4 行是 `%s` 参数为 0xdadadada 时工具打印乱码，我们打印 `!!ERROR!!`）。
+另外官方 1.0.2.5 会跳过 `level != 0x80` 的 DBG_BUFFER 帧（错误级日志），rtklog.py 也一起解
+（`COM10_2026-12-09_14-08-10.bin` 多解出 44 行 `[OS]/[EFLASH]` 等 buffer 日志）。
 
 ## 常见问题
 
