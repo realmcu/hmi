@@ -33,20 +33,6 @@ extern "C" {
 #define EVT_HAPTIC_REQ_STOP         2u
 #define EVT_HAPTIC_REQ_PULSE        3u
 
-/* EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE status (last payload byte). */
-#define EVT_GOD_STATUS_OK              0u
-#define EVT_GOD_STATUS_BUSY            1u
-#define EVT_GOD_STATUS_INVALID_SIZE    2u
-#define EVT_GOD_STATUS_BAD_SEQ         3u
-#define EVT_GOD_STATUS_INCOMPLETE      4u
-#define EVT_GOD_STATUS_CRC_MISMATCH    5u
-#define EVT_GOD_STATUS_NO_SESSION      6u
-#define EVT_GOD_STATUS_INVALID_IMAGE   7u
-#define EVT_GOD_STATUS_NO_MEMORY       8u
-#define EVT_GOD_STATUS_WRITE_FAIL      9u
-#define EVT_GOD_STATUS_VERIFY_FAIL     10u
-#define EVT_GOD_STATUS_UNSUPPORTED_OP  11u
-
 #ifdef __cplusplus
 }
 #endif

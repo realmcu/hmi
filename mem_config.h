@@ -53,7 +53,10 @@ example:
 #define UPPERSTACK_GLOBAL_SIZE         (4 * 1024)
 
 /** @brief data ram size for app global variables and code, could be changed, but (APP_GLOBAL_SIZE + HEAP_DATA_ON_SIZE) must be 65k */
-#define APP_GLOBAL_SIZE                (80 * 1024)
+/* Current app .data + .bss is about 28 KB. 70 KB leaves ~42 KB of spare static
+ * space for new globals/buffers. Boot-time heap use is ~34 KB after trimming
+ * the protocol task stacks, so the remaining 41 KB leaves ~7 KB for runtime. */
+#define APP_GLOBAL_SIZE                (70 * 1024)
 
 /** @brief data ram size for heap, could be changed, but (UPPERSTACK_GLOBAL_SIZE + APP_GLOBAL_SIZE + HEAP_DATA_ON_SIZE) must be 115k, and can't less than 10KB  */
 #define HEAP_DATA_ON_SIZE              (115 * 1024 - APP_GLOBAL_SIZE - UPPERSTACK_GLOBAL_SIZE)

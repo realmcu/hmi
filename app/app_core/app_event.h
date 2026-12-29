@@ -47,7 +47,7 @@ extern "C" {
 
 /** Maximum concurrent (event_id, callback) subscriptions across the app. */
 /* App bring-up consumes most slots before audio-owned modules subscribe.
- * Keep headroom for late subscribers such as app_record and app_god. */
+ * Keep headroom for late subscribers such as app_record. */
 #define APP_EVENT_MAX_SUBS      48u
 
 /** Event id — concrete ids live in app_event_defs.h. */

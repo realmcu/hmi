@@ -18,7 +18,6 @@
 #define WATCH_L2_CMD_REMOTE       0x0fu   /* remote camera control */
 #define WATCH_L2_CMD_FILE_XFER    0x10u   /* file transfer */
 #define WATCH_L2_CMD_MODEL        0x12u   /* canonical app-model snapshot */
-#define WATCH_L2_CMD_GOD_MODE     0x15u   /* privileged debug operations */
 #define WATCH_L2_CMD_STATUS       0x16u   /* device status (battery / charging) */
 #define WATCH_L2_CMD_DEBUG        0x17u   /* debug data query */
 

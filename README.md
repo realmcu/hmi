@@ -10,7 +10,7 @@ configuration from there.
 | Path | Content |
 | --- | --- |
 | `CMakeLists.txt` | project setup, linker script generation, link and packaging |
-| `app/` | application layer: `app_core/` (event bus, registry, app task), `app_bluetooth/`, `app_protocol/`, and the module APIs `app_god/`, `app_haptic/`, `app_health/`, `app_power/` |
+| `app/` | application layer: `app_core/` (event bus, registry, app task), `app_bluetooth/`, `app_protocol/`, and the module APIs `app_haptic/`, `app_health/`, `app_power/` |
 | `port/` | board/product ports: `flashdb/`, `posix/` |
 | `main.c` | application entry |
 | `platform/` | SDK glue: system init, newlib stubs, DFU module |
@@ -60,12 +60,14 @@ The board config follows the internal HoneyComb `board/evb_stack_img/honeygui`
 project and the C18 400K flash layout: files sit in the project root,
 `tools/firmware/flash_map.h` is generated from `tools/firmware/flash map.ini`
 (8 MByte flash, 400 KByte app area, 16 KByte FTL, 400 KByte OTA tmp and 128 KByte
-app data at `0x008FA000`), and `mem_config.h` gives the app 80 KByte of the
+app data at `0x008FA000`), and `mem_config.h` gives the app 70 KByte of the
 144 KByte data RAM.
 
 `app.ld` is run through the C preprocessor (it includes `mem_config.h` and
 `tools/firmware/flash_map.h`), producing `build/app.ld.gen`, which is passed to
-`-T`. Override the config directory with `-DWRISTBAND_BOARD_DIR=<dir>`.
+`-T`. `APP_GLOBAL_SIZE` reserves 70 KByte for application globals and leaves
+about 41 KByte for the OSIF heap used by task stacks. Override the config
+directory with `-DWRISTBAND_BOARD_DIR=<dir>`.
 
 ## Output
 

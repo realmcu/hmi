@@ -17,7 +17,7 @@
   owning module.
 - Event id ranges used on this product: `0x100` BLE, `0x200` power, `0x300`
   time, `0x400` setting, `0x500` health, `0xA00` user bind, `0xB00` on-demand
-  requests, `0xD00` god, `0x1100` health data service, `0x1200` IMU.
+  requests, `0x1100` health data service, `0x1200` IMU.
   The watch ranges `0x600` media, `0x700` phone, `0x800` notify, `0x900` OTA,
   `0xC00` record, `0xE00` KWS, `0xF00` VAD and `0x1000` audio are unused on
   this BLE-only, screenless, audio-less product.
@@ -109,23 +109,6 @@ None.
 | --- | --- | --- |
 | `EVT_HAPTIC_REQUEST` (`0x0B00`) | `on_haptic_request` | Start/stop/pulse `/dev/motor0` |
 
-## app_god
-
-Privileged system-config write. Runs the flash erase/program on its own task;
-the protocol layer frees the session buffer after DONE.
-
-### Publish
-
-| Event | Payload | Publish timing |
-| --- | --- | --- |
-| `EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE` (`0x0D01`) | `[const uint8_t *buf][uint8_t status]` | After validation + flash write/rollback completes |
-
-### Subscribe
-
-| Event | Callback | Purpose |
-| --- | --- | --- |
-| `EVT_GOD_SYSTEM_CONFIG_UPDATE_END` (`0x0D00`) | `on_god_cmd` | Take ownership of the received image |
-
 ## app_bluetooth
 
 ### Publish
@@ -152,7 +135,6 @@ None.
 | `EVT_HAPTIC_REQUEST` (`0x0B00`) | `uint32_t` packed | Factory command |
 | `EVT_POWER_VOLTAGE_REQ` (`0x0B02`) | none | Factory battery voltage query |
 | `EVT_HEALTH_MEASURE_REQ` (`0x0B01`) | `uint8_t` (`EVT_HEALTH_REQ_*`) | Factory HR start/stop |
-| `EVT_GOD_SYSTEM_CONFIG_UPDATE_END` (`0x0D00`) | `[const uint8_t *buf][uint32_t size]` | God-mode image fully received and CRC-checked |
 | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `uint8_t` op (`EVT_HEALTH_OP_*`) | Sport sync / today request |
 
 ### Subscribe
@@ -162,7 +144,6 @@ None.
 | `EVT_BLE_CONN_PARAM` (`0x0102`) | conn_param | Cache latest parameters |
 | `EVT_BLE_DISCONNECTED` (`0x0101`) | conn_param / sport / xfer / debug | Clear cache and abort in-flight sessions |
 | `EVT_POWER_VOLTAGE_RSP` (`0x0B03`) | factory | Answer the voltage query |
-| `EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE` (`0x0D01`) | god_mode | Free session buffer and report result |
 | `EVT_HEALTH_DATA_RSP` (`0x1101`) | sport | Build sport-sync pages |
 | `EVT_IMU_SAMPLE` (`0x1200`) | debug | Fill the 0x17 6-axis ring buffer / stream |
 

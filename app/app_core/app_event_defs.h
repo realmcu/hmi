@@ -96,16 +96,6 @@ enum
     EVT_HEALTH_MEASURE_REQ   = 0x0B01, /* payload: uint8_t (EVT_HEALTH_REQ_*) */
     EVT_POWER_VOLTAGE_REQ    = 0x0B02, /* payload: none */
     EVT_POWER_VOLTAGE_RSP    = 0x0B03, /* payload: int16_t millivolts */
-    /* God mode / privileged operations (0xD00~)
-     *
-     * The protocol layer owns the session buffer. It publishes END with
-     * [const uint8_t *buf][uint32_t size]; app_god validates/writes the
-     * buffer and publishes DONE with [const uint8_t *buf][uint8_t status].
-     * The protocol layer frees the buffer after DONE.
-     */
-    EVT_GOD_SYSTEM_CONFIG_UPDATE_END  = 0x0D00, /* payload: buf + size */
-    EVT_GOD_SYSTEM_CONFIG_UPDATE_DONE = 0x0D01, /* payload: buf + status (EVT_GOD_STATUS_*) */
-
     /* Audio lifecycle (0x1000~) */
     EVT_AUDIO_READY          = 0x1000, /* payload: none */
 
