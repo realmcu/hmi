@@ -708,19 +708,20 @@ def main(argv=None):
         idx_dirs.add(args.app_trace)
 
     log1_files, patch_files, stack_files = [], [], []
+    index_targets = {
+        'log1.h': log1_files,
+        'patch_log.h': patch_files,
+        'stack_patch_log.h': stack_files,
+    }
     for d in idx_dirs:
-        for fn in ('LOG1.h',):
-            p = os.path.join(d, fn)
-            if os.path.exists(p):
-                log1_files.append(p)
-        for fn in ('patch_log.h',):
-            p = os.path.join(d, fn)
-            if os.path.exists(p):
-                patch_files.append(p)
-        for fn in ('stack_patch_log.h',):
-            p = os.path.join(d, fn)
-            if os.path.exists(p):
-                stack_files.append(p)
+        try:
+            entries = os.listdir(d)
+        except OSError:
+            continue
+        for nm in entries:
+            target = index_targets.get(nm.lower())
+            if target is not None:
+                target.append(os.path.join(d, nm))
 
     dec = Decoder(traces,
                   parse_index_header(log1_files),
