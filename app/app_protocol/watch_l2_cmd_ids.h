@@ -11,7 +11,6 @@
 #define WATCH_L2_CMD_CONTROL      0x07u   /* device control */
 #define WATCH_L2_CMD_DUMP_STACK   0x08u   /* dump stack (not yet implemented) */
 #define WATCH_L2_CMD_TEST_FLASH   0x09u   /* flash read test (not yet implemented) */
-#define WATCH_L2_CMD_LOG          0x0au   /* log transfer */
 #define WATCH_L2_CMD_CONN_PARAM   0x0cu   /* BLE connection parameters */
 #define WATCH_L2_CMD_WIFI_PROV    0x0du   /* WiFi provisioning */
 #define WATCH_L2_CMD_STREAM       0x0eu   /* live video stream */
