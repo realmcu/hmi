@@ -13,6 +13,11 @@ Trace files are the TRACEADR-headed *.trace files produced by the SDK build
 (applications/bin/app.trace, ROM.trace, upperstack.trace, boot_patch0.trace,
 DSP_*.trace) plus the index headers LOG1.h / patch_log.h / stack_patch_log.h.
 
+For Bee2 / RTL8762D the trace files are flat string blobs loaded into fixed
+address windows (ROM 0x000000, Platform 0x0A0000, Upperstack 0x140000,
+App 0x800000, Patch 0xC00000); the index headers there are LOG1.h / Patch.h /
+Stack_patch.h.
+
 Pure Python 3 (stdlib only), no third-party dependencies.
 """
 
@@ -65,6 +70,29 @@ BEE2_SUBTYPE_BDADDR = 0x30
 BEE2_SUBTYPE_STRING = 0x40
 BEE2_SUBTYPE_BINARY = 0x50
 BEE2_SUBTYPE_INDEX = 0x60
+BEE2_SUBTYPE_STACK_INDEX = 0x61
+BEE2_SUBTYPE_DOUBLE = 0x80
+BEE2_LOWERSTACK_TYPE = 0xF9
+BEE2_KNOWN_SUBTYPES = frozenset((
+    0x00, 0x10, 0x11, 0x12, 0x20, 0x24, 0x28, 0x2C,
+    0x30, 0x40, 0x50, 0x60, 0x61, 0x70, 0x80,
+))
+
+# Bee2 trace files are loaded into these 64KB-aligned address windows
+# (DebugAnalyzer FormatStringV2 / s_dictTraceRange).
+FLAT_TRACE_BASES = {
+    'romtracefile': 0x000000,
+    'platformtracefile': 0x0A0000,
+    'upperstacktracefile': 0x140000,
+    'apptracefile': 0x800000,
+    'patchtracefile': 0xC00000,
+    'patchextensiontracefile': 0xC00000,
+    'dspaudiotracefile': 0x1000000,
+    'dspvoicetracefile': 0x1010000,
+    'dsppatchtracefile': 0x1020000,
+    'dspapptracefile': 0x1028000,
+}
+DEFAULT_FLAT_BASE = 0x800000  # App trace
 
 # magic byte of "special" parameters (the value in a %s / %b / %llx slot)
 MAGIC_STRING = 0xDA
@@ -76,7 +104,8 @@ MAGIC_DOUBLE = 0xDF
 TS_LEN = 19  # "MM-DD#HH:MM:SS.mmm("
 
 FMT_RE = re.compile(r'%([-+ #0]*)(\d*)(?:\.(\d+))?(ll|l|h)?([diuxXoscp%bf])')
-HASH_DEFINE = re.compile(r'^\s*#define\s+(\w+)\s+(\d+)\s*//\s*"(.*)"\s*$')
+HASH_DEFINE = re.compile(
+    r'^\s*#define\s+(\w+)\s+(0[xX][0-9a-fA-F]+|\d+)\s*//\s*"(.*)"\s*$')
 
 
 class TraceFile:
@@ -104,23 +133,43 @@ class TraceFile:
 class FlatTrace:
     """Bee2 / 8762D trace table: a plain blob of NUL-terminated strings.
 
-    Format string addresses are byte offsets from the start of the table.
+    The blob is addressed by a 24-bit virtual address: the high byte selects
+    the trace file window (ROM / Platform / Upperstack / App / Patch) and the
+    low 16 bits are the byte offset inside it.
     """
 
-    def __init__(self, path):
+    def __init__(self, path, base=DEFAULT_FLAT_BASE):
         with open(path, 'rb') as f:
             self.data = f.read()
         self.path = path
-        self.start = 0
-        self.end = len(self.data)
+        self.base = base
+        self.start = base
+        self.end = base + len(self.data)
 
     def lookup(self, addr):
-        if 0 <= addr < len(self.data):
-            end = self.data.find(b'\0', addr)
+        off = addr - self.base
+        if 0 <= off < len(self.data):
+            end = self.data.find(b'\0', off)
             if end < 0:
                 end = len(self.data)
-            return self.data[addr:end].decode('latin1')
+            return self.data[off:end].decode('latin1')
         return None
+
+
+def guess_flat_base(path):
+    """Pick a Bee2 trace window from the conventional file name."""
+    low = os.path.basename(path).lower()
+    if 'rom' in low:
+        return 0x000000
+    if 'platform' in low:
+        return 0x0A0000
+    if 'upper' in low:
+        return 0x140000
+    if 'patch' in low:
+        return 0xC00000
+    if 'dsp' in low or 'adsp' in low:
+        return 0x1028000
+    return DEFAULT_FLAT_BASE
 
 
 class StringTable:
@@ -137,9 +186,9 @@ class StringTable:
         for line in text.splitlines():
             m = HASH_DEFINE.match(line)
             if m:
-                self.table[int(m.group(2))] = (m.group(3)
-                                               .replace('\\"', '"')
-                                               .replace('\\\\', '\\'))
+                self.table[int(m.group(2), 0)] = (m.group(3)
+                                                  .replace('\\"', '"')
+                                                  .replace('\\\\', '\\'))
         return self
 
     def get(self, idx):
@@ -155,28 +204,29 @@ def parse_index_header(paths):
     return t
 
 
-def load_trace_file(path):
+def load_trace_file(path, base=None):
     """Load a TRACEADR trace (RTL87x3G) or a flat Bee2 (8762D) trace blob."""
     with open(path, 'rb') as f:
         head = f.read(8)
     if head == b'TRACEADR':
         return TraceFile(path)
-    return FlatTrace(path)
+    if base is None:
+        base = guess_flat_base(path)
+    return FlatTrace(path, base)
 
 
 def load_trace_dir_from_config(cfg_path):
+    """Return [(path, flat_base_or_None)] for the configured trace files."""
     with open(cfg_path, 'r', encoding='utf-8') as f:
         cfg = json.load(f)
     fmt = cfg.get('fmtStrFiles', {}) or {}
     out = []
     seen = set()
-    for k in ('romTraceFile', 'platformTraceFile', 'appTraceFile',
-              'upperstackTraceFile', 'patchTraceFile',
-              'dspAppTraceFile', 'dspAudioTraceFile', 'dspVoiceTraceFile'):
-        p = fmt.get(k)
-        if p and p not in seen and os.path.exists(p):
-            seen.add(p)
-            out.append(p)
+    for k, p in fmt.items():
+        if not p or p in seen or not os.path.exists(p):
+            continue
+        seen.add(p)
+        out.append((p, FLAT_TRACE_BASES.get(k.lower())))
     return out
 
 
@@ -193,7 +243,8 @@ def discover_traces(search_dirs):
                 low = fn.lower()
                 if low.endswith('.trace'):
                     trace_paths.append(full)
-                elif low in ('log1.h', 'patch_log.h', 'stack_patch_log.h'):
+                elif low in ('log1.h', 'patch_log.h', 'stack_patch_log.h',
+                             'patch.h', 'stack_patch.h'):
                     index_paths.append(full)
     return trace_paths, index_paths
 
@@ -243,7 +294,10 @@ class Decoder:
         self.uint64s = {}
         self.doubles = {}
         self.bdaddrs = {}
-        self.bee2_strings = []
+        # Bee2 special parameters are delivered as their own frames and then
+        # consumed in order by the next FORMAT / INDEX frame.
+        self.bee2_q = {'string': [], 'binary': [], 'bdaddr': [],
+                       'double': [], 'uint64': []}
 
     # -- trace lookup ----------------------------------------------------
     def query_fmt(self, addr):
@@ -253,10 +307,26 @@ class Decoder:
                 return s
         return None
 
+    def _qpop(self, kind):
+        q = self.bee2_q.get(kind)
+        if q:
+            return q.pop(0)
+        return None
+
     # -- value formatting ------------------------------------------------
-    def _fmt_arg(self, conv, flags, width, prec, v, _lm=None):
+    def _fmt_arg(self, conv, flags, width, prec, v, _lm=None, bee2=False):
         if conv == 's':
             magic = (v >> 24) & 0xFF
+            if bee2:
+                if magic == MAGIC_BDADDR:
+                    raw = self._qpop('bdaddr')
+                    if raw is None:
+                        return '!!ERROR!!'
+                    return '::'.join('%02X' % b for b in reversed(raw))
+                if magic == MAGIC_STRING:
+                    s = self._qpop('string')
+                    return s if s is not None else '!!ERROR!!'
+                return '!!ERROR!!'
             if magic == MAGIC_BDADDR:
                 return self._bdaddr(v & 0xFF)
             if magic == MAGIC_STRING:
@@ -265,13 +335,26 @@ class Decoder:
             # plain pointer value
             return self.strings.get(v & 0xFF, '!!ERROR!!')
         if conv == 'b':
+            if bee2:
+                raw = self._qpop('binary')
+                if raw is None:
+                    return '!!ERROR!!'
+                return ' '.join('%02X' % b for b in raw)
             return self._binary(v)
         if conv == 'p':
             return '0x%08x' % v
         if conv == 'c':
             return chr(v & 0xFF)
         # length modifier ll -> 64-bit special parameter
-        if v >> 24 == MAGIC_UINT64:
+        if bee2 and v >> 24 == MAGIC_UINT64:
+            val = self._qpop('uint64')
+            if val is None:
+                val = 0
+        elif bee2 and v >> 24 == MAGIC_DOUBLE:
+            val = self._qpop('double')
+            if val is None:
+                val = 0.0
+        elif v >> 24 == MAGIC_UINT64:
             val = self.uint64s.get(v & 0xFF, 0)
         elif v >> 24 == MAGIC_DOUBLE:
             val = self.doubles.get(v & 0xFF, 0.0)
@@ -329,7 +412,8 @@ class Decoder:
                 continue
             v = args[ai]
             ai += 1
-            out.append(self._fmt_arg(conv, flags, width, prec, v, _lm))
+            out.append(self._fmt_arg(conv, flags, width, prec, v, _lm,
+                                     bee2=bee2))
         out.append(fmt[pos:])
         return ''.join(out)
 
@@ -437,12 +521,20 @@ class Decoder:
     def decode_bee2(self, frames):
         """Decode Bee2 / RTL8762D (SBee2) log frames.
 
-        Bee2 payload:  seq(1) tick16(2) type(1) subtype(1) body
-          subtype 0x00 DIRECT  body = text
-          subtype 0x10 FORMAT  body = module(1) fmt_off(2) level(1) argc(1) args(4*argc)
-          subtype 0x40 STRING  body = string value (for %s of the next FORMAT)
-          subtype 0x30 BDADDR / 0x50 BINARY  special parameters
-        Format strings live in a flat trace blob addressed by byte offset.
+        Bee2 payload:  seq(1) checkSum(1) tick16(2) type(1) subtype(1) body
+          subtype 0x00 DIRECT      body = text
+          subtype 0x10 FORMAT      body = module(1) addr(3) argc(1) args
+          subtype 0x60 INDEX       body = module(1) level(1) msgIndex1(2)
+                                           msgIndex2(1) paraNum(1) args
+          subtype 0x61 STACK_INDEX same as INDEX, Stack_patch.h table
+          subtype 0x40 STRING / 0x30 BDADDR / 0x50 BINARY / 0x80 DOUBLE
+                                   queued special parameters
+          type 0xF9 LOWERSTACK     body = msgIndex(2) fileNum(1) lineNum(2)
+                                           paraNum(1) args    (LOG1.h table)
+
+        FORMAT addresses are 24-bit: the high byte selects the trace file
+        window (ROM 0x00 / Platform 0x0A / Upperstack 0x14 / App 0x80 /
+        Patch 0xC0) and the low 16 bits are the byte offset inside it.
         """
         for p, ts in frames:
             if len(p) < 6:
@@ -450,38 +542,83 @@ class Decoder:
             seq = p[0]
             tick = p[2] | (p[3] << 8)
             itm = '%d' % tick
+            typ = p[4]
             st = p[5]
 
-            if st == BEE2_SUBTYPE_DIRECT:
+            if typ == BEE2_LOWERSTACK_TYPE and len(p) >= 12:
+                idx = p[6] | (p[7] << 8)
+                file_num = p[8]
+                line_num = p[9] | (p[10] << 8)
+                argc = p[11]
+                fmt = self.log1.get(idx)
+                if fmt is None:
+                    continue
+                args = [struct.unpack('<I', p[k:k + 4])[0]
+                        for k in range(12, 12 + 4 * argc, 4)
+                        if k + 4 <= len(p)]
+                msg = self.format_message(fmt, args, bee2=True)
+                yield (ts, seq, itm,
+                       '[MODULE_LOWERSTACK] File[%03d], Line[%04d] %s'
+                       % (file_num, line_num, msg))
+
+            elif st == BEE2_SUBTYPE_DIRECT:
                 text = p[6:].split(b'\0')[0].decode('utf-8', 'replace')
                 yield ts, seq, itm, text
 
             elif st == BEE2_SUBTYPE_STRING:
-                self.bee2_strings.append(
+                self.bee2_q['string'].append(
                     p[6:].split(b'\0')[0].decode('utf-8', 'replace'))
 
             elif st == BEE2_SUBTYPE_BDADDR and len(p) >= 12:
-                self.bdaddrs[0] = p[6:12]
+                self.bee2_q['bdaddr'].append(p[6:12])
 
             elif st == BEE2_SUBTYPE_BINARY:
-                self.binaries[0] = p[6:]
+                self.bee2_q['binary'].append(p[6:])
 
-            elif st == BEE2_SUBTYPE_FORMAT and len(p) >= 10:
+            elif st == BEE2_SUBTYPE_DOUBLE and len(p) >= 14:
+                self.bee2_q['double'].append(struct.unpack('<d', p[6:14])[0])
+
+            elif st == BEE2_SUBTYPE_FORMAT and len(p) >= 11:
                 module = p[6]
-                addr = p[7] | (p[8] << 8)
-                # p[9] is the level/flags byte (0x80 for the INFO-level buffer
-                # logs, 0x00 for ERROR-level ones).  The official 1.0.2.5 tool
-                # only decodes the 0x80 ones; accept all levels here.
+                addr = p[7] | (p[8] << 8) | (p[9] << 16)
                 fmt = self.query_fmt(addr)
                 if fmt is None:
                     continue
-                argc = p[10] if len(p) > 10 else 0
+                argc = p[10]
                 args = [struct.unpack('<I', p[k:k + 4])[0]
                         for k in range(11, 11 + 4 * argc, 4)
                         if k + 4 <= len(p)]
                 msg = self.format_message(fmt, args, bee2=True)
                 tag = MODULE_NAMES.get(module, 'UNKNOWN')
                 yield ts, seq, itm, '[%s] %s' % (tag, msg)
+
+            elif st in (BEE2_SUBTYPE_INDEX,
+                        BEE2_SUBTYPE_STACK_INDEX) and len(p) >= 12:
+                # LogHeaderIndex: module(1) level(1) msgIndex1(2)
+                #                 msgIndex2(1) paraNum(1) args...
+                module = p[6]
+                idx = p[8] | (p[9] << 8) | (p[10] << 16)
+                argc = p[11]
+                if st == BEE2_SUBTYPE_INDEX:
+                    table, name = self.patch, 'Patch'
+                else:
+                    table, name = self.stack_patch, 'Stack Patch'
+                fmt = table.get(idx)
+                if fmt is None:
+                    msg = ("!!!ERROR!!!! String index[%d] doesn't exist "
+                           "in %s index file." % (idx, name))
+                else:
+                    args = [struct.unpack('<I', p[k:k + 4])[0]
+                            for k in range(12, 12 + 4 * argc, 4)
+                            if k + 4 <= len(p)]
+                    msg = self.format_message(fmt, args, bee2=True)
+                tag = MODULE_NAMES.get(module, 'UNKNOWN')
+                yield ts, seq, itm, '[%s] %s' % (tag, msg)
+
+            elif st not in BEE2_KNOWN_SUBTYPES:
+                # official DebugAnalyzer: "Invalid subType: <xx>"
+                tag = MODULE_NAMES.get(p[6], 'UNKNOWN')
+                yield ts, seq, itm, '[%s] Invalid subType: %02x' % (tag, st)
 
     # -- HCI snoop (for .cfa / btsnoop output) ----------------------------
     @staticmethod
@@ -666,7 +803,7 @@ def main(argv=None):
     ap.add_argument('-f', '--config',
                     help='ConsoleDebugAnalyzer config.json (fmtStrFiles)')
     ap.add_argument('--trace-dir', action='append', default=[],
-                    help='directory with *.trace / LOG1.h (repeatable)')
+                    help='directory with *.trace / LOG1.h / Patch.h / Stack_patch.h (repeatable)')
     ap.add_argument('-o', '--output', help='write decoded log to file')
     ap.add_argument('--cfa',
                     help='write HCI snoop frames as a btsnoop .cfa file')
@@ -675,9 +812,9 @@ def main(argv=None):
     traces = []
     seen = set()
 
-    def add_trace(p):
+    def add_trace(p, base=None):
         try:
-            t = load_trace_file(p)
+            t = load_trace_file(p, base)
         except Exception:
             return
         if t.path not in seen:
@@ -685,8 +822,8 @@ def main(argv=None):
             traces.append(t)
 
     if args.config:
-        for p in load_trace_dir_from_config(args.config):
-            add_trace(p)
+        for p, base in load_trace_dir_from_config(args.config):
+            add_trace(p, base)
 
     if args.app_trace and os.path.isfile(args.app_trace):
         add_trace(args.app_trace)
@@ -711,7 +848,9 @@ def main(argv=None):
     index_targets = {
         'log1.h': log1_files,
         'patch_log.h': patch_files,
+        'patch.h': patch_files,
         'stack_patch_log.h': stack_files,
+        'stack_patch.h': stack_files,
     }
     for d in idx_dirs:
         try:

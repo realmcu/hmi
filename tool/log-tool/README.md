@@ -224,17 +224,29 @@ python3 scripts/tool/log-tool/rtklog.py -p /dev/ttyUSB1 -b 2000000 -f config.jso
 
 同一个 `rtklog.py` 也支持 Bee2 格式（8762D / SBee2，`TYPE_RTL8762D = 0x21`），按帧头自动切换：
 
-- 帧：`7e <len> <payload(len-2)> [0x20 <19字节时间戳>] 7e`
-- payload：`seq(1) tick16(2) type(1) subtype(1) body`
+- 帧：`7e <len> <payload> [0x20 <19字节时间戳>] 7e`，`checkSum = 0x7e ^ len ^ seq`
+- payload：`seq(1) checkSum(1) tick16(2) type(1) subtype(1) body`
   - `0x00 DIRECT`：body 即文本（printf / DBG_DIRECT，8762D 日志绝大多数是这种）
-  - `0x10 FORMAT`（DBG_BUFFER 日志）：`module(1) fmt_off(2) level(1) argc(1) args(4*argc)`，
-    `fmt_off` 是 Bee2 平铺 trace 文件（`wristband.trace` / `App.trace`，没有 TRACEADR 头）
-    里的字节偏移；`level` 为 `0x80`（INFO）或 `0x00`（ERROR）等。仓库里
-    ConsoleDebugAnalyzer 1.0.2.5 只解 `0x80` 那部分，`rtklog.py` 按 level 都解
-  - `0x40 STRING` / `0x30 BDADDR` / `0x50 BINARY`：特殊参数
-- trace：把 8762D 的 `.trace`（平铺字符串表）直接放进 `fmtStrFiles.appTraceFile`（或
-  `--trace-dir`）。`rtklog.py` 会自动识别「TRACEADR 头 / 平铺字符串表」两种 trace 格式；
-  8762D 工程 `wristband/tools/log/log-tool/default.ini` 里有各槽位名称。
+  - `0x10 FORMAT`（DBG_BUFFER 日志）：`module(1) addr(3) argc(1) args(4*argc)`。
+    `addr` 是 24 位虚拟地址：高字节选 trace 文件窗口，低 16 位是文件内偏移
+    （ROM `0x00`、Platform `0x0A`、Upperstack `0x14`、App `0x80`、Patch `0xC0`），
+    和官方 DebugAnalyzer 的 `FormatStringV2` 一致
+  - `0x60 INDEX` / `0x61 STACK_INDEX`（`PATCH_PRINT_*` / `DBG_INDEX`）：
+    `module(1) level(1) msgIndex1(2) msgIndex2(1) paraNum(1) args`，
+    `msgIndex = msgIndex2 * 65536 + msgIndex1`，分别查 `Patch.h` / `Stack_patch.h`
+    里的 `#define NAME index // "格式串"`（和 87x3G 的 `patch_log.h` 同格式，也支持十六进制 index）
+  - type `0xF9` LOWERSTACK（`DBG_LOWERSTACK`）：`msgIndex(2) fileNum(1) lineNum(2) paraNum(1) args`，
+    查 `LOG1.h` 索引表（打印 `[MODULE_LOWERSTACK] File[xxx], Line[xxxx] ...`）
+  - `0x40 STRING` / `0x30 BDADDR` / `0x50 BINARY` / `0x80 DOUBLE`：特殊参数，先各自的
+    队列里入队，后面 FORMAT/INDEX 帧里的 `%s` / `%b` / `%llx` 等魔法值（0xDA/0xCD/0xBD/0xDF/0xDE）
+    按出现顺序消费
+  - 未知 subtype：输出 `Invalid subType: <xx>`（官方 `LogErrorMessage` 行为）
+- trace：把 8762D 的 `.trace`（平铺字符串表，没有 TRACEADR 头）放进 `fmtStrFiles` 对应槽位
+  （`appTraceFile` 默认按 App 窗口 `0x800000` 寻址，`romTraceFile` / `platformTraceFile` /
+  `upperstackTraceFile` / `patchTraceFile` 分别对应其它窗口；`--trace-dir` 里按文件名
+  `rom/platform/upperstack/app/patch` 猜测窗口，缺省当 App trace）。索引头
+  `LOG1.h` / `Patch.h` / `Stack_patch.h`（或 `patch_log.h` / `stack_patch_log.h`）在
+  trace 同目录自动查找；8762D 工程 `wristband/tools/log/log-tool/default.ini` 里有各槽位名称。
 
 ```bash
 python3 scripts/tool/log-tool/rtklog.py capture.bin -f <8762d config.json>
