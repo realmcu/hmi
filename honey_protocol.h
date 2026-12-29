@@ -55,6 +55,19 @@ bool honey_protocol_send_with_ack(const uint8_t *data, uint16_t len);
  */
 bool honey_protocol_send_without_ack(const uint8_t *data, uint16_t len);
 
+/**
+ * @brief  Try to queue a framed payload without an L1 ACK, never blocking.
+ *
+ * This is intended for best-effort streams such as the live log path. If the
+ * protocol TX queue is full or the protocol tasks are not ready, the payload
+ * is dropped and false is returned immediately.
+ *
+ * @param data  Payload pointer; must not exceed HONEY_PROTOCOL_MAX_PAYLOAD_LEN bytes.
+ * @param len   Payload length.
+ * @return true when the payload was queued for delivery, false when dropped.
+ */
+bool honey_protocol_try_send_without_ack(const uint8_t *data, uint16_t len);
+
 #ifdef __cplusplus
 }
 #endif

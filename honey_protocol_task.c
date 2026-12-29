@@ -234,7 +234,8 @@ bool honey_protocol_run_on_dispatch(honey_protocol_dispatch_fn_t fn, void *arg)
     return true;
 }
 
-static bool honey_protocol_send_queue(const uint8_t *data, uint16_t len, bool ack_required)
+static bool honey_protocol_send_queue(const uint8_t *data, uint16_t len, bool ack_required,
+                                      uint32_t wait_ms)
 {
     if (data == NULL || len == 0u)
     {
@@ -249,9 +250,12 @@ static bool honey_protocol_send_queue(const uint8_t *data, uint16_t len, bool ac
     send->ack_required = ack_required;
     memcpy(send->data, data, len);
     if (s_tx_queue_handle == NULL ||
-        os_msg_send(s_tx_queue_handle, &send, 0xFFFFFFFFUL) != true)
+        os_msg_send(s_tx_queue_handle, &send, wait_ms) != true)
     {
-        HONEY_PROTOCOL_LOG("honey_protocol_send_queue: tx queue send failed");
+        if (wait_ms != 0u)
+        {
+            HONEY_PROTOCOL_LOG("honey_protocol_send_queue: tx queue send failed");
+        }
         free(send);
         return false;
     }
@@ -269,7 +273,7 @@ static bool honey_protocol_send_with_policy(const uint8_t *data, uint16_t len,
     {
         return honey_protocol_send_direct(data, len, ack_required);
     }
-    return honey_protocol_send_queue(data, len, ack_required);
+    return honey_protocol_send_queue(data, len, ack_required, 0xFFFFFFFFUL);
 }
 
 bool honey_protocol_send_with_ack(const uint8_t *data, uint16_t len)
@@ -280,6 +284,13 @@ bool honey_protocol_send_with_ack(const uint8_t *data, uint16_t len)
 bool honey_protocol_send_without_ack(const uint8_t *data, uint16_t len)
 {
     return honey_protocol_send_with_policy(data, len, false);
+}
+
+bool honey_protocol_try_send_without_ack(const uint8_t *data, uint16_t len)
+{
+    /* Always go through the queue so this call cannot block on the transport.
+     * The send task drains the queued payload after its current transfer. */
+    return honey_protocol_send_queue(data, len, false, 0u);
 }
 
 void honey_protocol_task_init(honey_protocol_send_fn_t send, honey_protocol_receive_fn_t receive,
