@@ -178,16 +178,33 @@ DebugAnalyzer.exe -j0 -ff -bp "C:\cap\devttyUSB1_xxx.bin" -fp "$t\out" `
 `git_ver:0.0.111.0, commit-id:81d128fb`（sys patch 1.0.50 / a5947190）：trace 与
 runtime 不是严格同版本，日志仍能解，但严格匹配要换同版本 trace 或先烧 v1.0.0.21 的 runtime。
 
-### Linux 上不解全量日志：rtklog.py
+### 纯 Python 解码器：rtklog.py（Linux / Windows / macOS）
 
-没有内部 trace 时，`rtklog.py` 只用 `applications/bin/app.trace` 解 App 层日志：
+`rtklog.py` 是纯 Python 3（stdlib only）的 RTL87x3G（BB2U）日志解码器，不依赖
+ConsoleDebugAnalyzer / DebugAnalyzer，Linux、Windows、macOS 都能跑。支持：
+
+- 0x10 FORMAT（按 TRACEADR 地址查 trace 字符串）、0x11 DIRECT 文本、0x01 STRING 表
+- 0x17 LOWERSTACK（LOG1.h 索引，带 `LR[0x...]`）、0x18 INDEX / 0x19 STACK_INDEX
+  （patch_log.h / stack_patch_log.h 索引的 `[PATCH]`/`[BOOT]` 日志）
+- 特殊参数：`%s` 字符串 / BDADDR、`%b` 二进制、`%llx` UINT64（0x01/0x00/0x02/0x04 帧）
+- 输入可以是 `cat` 的裸串口数据，也可以是 ConsoleDebugAnalyzer/DebugAnalyzer 写的带时间戳 `.bin`
 
 ```bash
+# 全量解码：用和 ConsoleDebugAnalyzer 同格式的 config.json（fmtStrFiles），
+# LOG1.h / patch_log.h / stack_patch_log.h 在 trace 文件同目录自动查找
+python3 scripts/tool/log-tool/rtklog.py capture.bin -f config.json -o out.log
+
+# 只给 trace 目录（递归找 *.trace / LOG1.h 等）
+python3 scripts/tool/log-tool/rtklog.py capture.bin --trace-dir /path/to/trace
+
+# 只有 applications/bin/app.trace 时，只解 App 层（和旧版 rtklog.py 行为一致）
 python3 scripts/tool/log-tool/rtklog.py capture.raw applications/bin/app.trace
 ```
 
-能解出 `!**at:`、`!**sdio rx:`、`*** Booting Zephyr OS build ...`、`[Zephyr] <wrn> ...`
-等行；`[BOOT]`/`[PATCH]`/`[MODULE_LOWERSTACK]` 这些要有 runtime trace + DebugAnalyzer。
+闭环验证（2026-12-29）：同一份 8783G 抓包，rtklog.py 解出的 645 行（seq / 时间 / 模块 /
+文本）与 Windows DebugAnalyzer 4.2.2.6 的解码结果逐行一致；8773G 的抓包回放也一致
+（ConsoleDebugAnalyzer 1.0.2.5 目前只解 FORMAT/DIRECT，不解 lowerstack/patch，也不解
+`secure_boot_failed_line %d` 这类缺参转义符，rtklog.py 按 Windows 版的规则处理）。
 
 ## 常见问题
 

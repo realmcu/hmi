@@ -1,148 +1,464 @@
 #!/usr/bin/env python3
-"""Decode Realtek RTK log frames from a raw UART capture.
+"""Decode Realtek RTL87x3G (BB2U) RTK log captures on Linux, Windows and macOS.
 
-usage: rtklog.py <raw-capture.bin> <app.trace>
+Usage:
+    rtklog.py <capture> [--trace-dir DIR] [-f config.json] [-o out.log]
+    rtklog.py <capture> applications/bin/app.trace      (app level only)
 
-RTL87x3G (BB2Ultra) frames are delimited by 0x7e and start with a length byte:
+<capture> is either a raw serial capture ("cat /dev/ttyUSB1", no timestamps) or
+a .bin written by ConsoleDebugAnalyzer / DebugAnalyzer (with host timestamps).
 
-    7e <len> <payload: len-2 bytes> 20 <19-byte timestamp> 7e
+Trace files are the TRACEADR-headed *.trace files produced by the SDK build
+(applications/bin/app.trace, ROM.trace, upperstack.trace, boot_patch0.trace,
+DSP_*.trace) plus the index headers LOG1.h / patch_log.h / stack_patch_log.h.
 
-The payload starts with a 3-byte sequence number, flags, module/level info,
-the subtype and a 4-byte tick.  Only the subtypes needed for application
-logs are decoded here:
-
-    0x10 FORMAT  format string address (4 bytes) + 4-byte arguments
-    0x11 DIRECT  plain text
-    0x01 STRING  string table record, id in payload[2], text from payload[6]
-
-Format strings come from the app trace table of the same build
-(applications/bin/app.trace or firmware/app.trace).  String arguments carry a
-0xDA magic and an id into the STRING records, which may appear before or
-after the log frame that references them.
+Pure Python 3 (stdlib only), no third-party dependencies.
 """
 
+import argparse
+import json
+import os
+import re
 import struct
 import sys
 
-DEFAULT_TRACE_BASE = 0xE0640000
+# --------------------------------------------------------------------------
+# module names (MODULE_ID of RTL87x3G, see SDK trace.h)
+# --------------------------------------------------------------------------
+MODULE_NAMES = {
+    0: "PATCH", 1: "OS", 2: "OSIF", 3: "BOOT", 4: "PM", 5: "AES", 6: "FS",
+    7: "DEBUG", 8: "PHY", 9: "DVFS", 12: "DM", 13: "BTM", 14: "AUDIO",
+    15: "REMOTE", 17: "ENGAGE", 18: "SYS", 22: "UART", 23: "EFLASH",
+    24: "CODEC", 25: "DIPC", 26: "MMI", 27: "USB", 28: "SDIO", 29: "CHARGER",
+    30: "DSP", 31: "CONSOLE", 32: "CTC", 33: "IO", 34: "SHM", 35: "LOADER",
+    36: "TEST", 48: "APP", 49: "DFU", 50: "RFCOMM", 51: "PROFILE",
+    52: "PROTOCOL", 53: "GAP", 54: "BTE", 55: "BTIF", 56: "GATT", 57: "SMP",
+    58: "SDP", 59: "L2CAP", 60: "HCI", 61: "SNOOP", 62: "UPPER", 63: "LOWER",
+}
+
+# subtype of the log frame (trace.h: T_LOG_SUBTYPE)
+SUBTYPE_BDADDR = 0x00
+SUBTYPE_STRING = 0x01
+SUBTYPE_BINARY = 0x02
+SUBTYPE_DOUBLE = 0x03
+SUBTYPE_UINT64 = 0x04
+SUBTYPE_FORMAT = 0x10
+SUBTYPE_DIRECT = 0x11
+SUBTYPE_TEXT = 0x12
+SUBTYPE_DOWN_SNOOP = 0x15
+SUBTYPE_UP_SNOOP = 0x16
+SUBTYPE_LOWERSTACK = 0x17
+SUBTYPE_INDEX = 0x18
+SUBTYPE_STACK_INDEX = 0x19
+
+# magic byte of "special" parameters (the value in a %s / %b / %llx slot)
+MAGIC_STRING = 0xDA
+MAGIC_BINARY = 0xCD
+MAGIC_UINT64 = 0xDE
+MAGIC_BDADDR = 0xBD
+MAGIC_DOUBLE = 0xDF
+
 TS_LEN = 19  # "MM-DD#HH:MM:SS.mmm("
-STR = {}
+
+FMT_RE = re.compile(r'%([-+ #0]*)(\d*)(?:\.(\d+))?(ll|l|h)?([diuxXoscp%bf])')
+HASH_DEFINE = re.compile(r'^\s*#define\s+(\w+)\s+(\d+)\s*//\s*"(.*)"\s*$')
 
 
-def load_trace(path):
-    with open(path, "rb") as f:
-        return f.read()
+class TraceFile:
+    """One TRACEADR-headed trace file: format strings addressed by SDK address."""
 
+    def __init__(self, path):
+        with open(path, 'rb') as f:
+            self.data = f.read()
+        if self.data[:8] != b'TRACEADR' or len(self.data) < 16:
+            raise ValueError('not a TRACEADR trace file: %s' % path)
+        self.start, self.end = struct.unpack('<II', self.data[8:16])
+        self.path = path
 
-def trace_base(trace):
-    if trace[:8] == b"TRACEADR":
-        return int.from_bytes(trace[10:14], "little") << 16
-    return DEFAULT_TRACE_BASE
-
-
-def cstr(data, off):
-    if off < 0 or off >= len(data):
+    def lookup(self, addr):
+        if self.start <= addr < self.end:
+            off = addr - self.start
+            if 0 <= off < len(self.data):
+                end = self.data.find(b'\0', off)
+                if end < 0:
+                    end = len(self.data)
+                return self.data[off:end].decode('latin1')
         return None
-    end = data.find(b"\0", off)
-    if end < 0:
-        end = len(data)
-    return data[off:end].decode("latin1", "replace")
 
 
-def args_s(v):
-    if (v >> 24) == 0xDA:
-        return STR.get(v & 0xFF, "<str%#x>" % (v & 0xFFFFFF))
-    return "0x%x" % v
+class StringTable:
+    """Index-based format table parsed from LOG1.h / patch_log.h / stack_patch_log.h."""
+
+    def __init__(self, path=None):
+        self.table = {}
+        if path:
+            self.load(path)
+
+    def load(self, path):
+        with open(path, 'rb') as f:
+            text = f.read().decode('utf-8', 'replace')
+        for line in text.splitlines():
+            m = HASH_DEFINE.match(line)
+            if m:
+                self.table[int(m.group(2))] = (m.group(3)
+                                               .replace('\\"', '"')
+                                               .replace('\\\\', '\\'))
+        return self
+
+    def get(self, idx):
+        return self.table.get(idx)
 
 
-def fmt_value(fmt, args):
+def parse_index_header(paths):
+    """Parse a set of .h index files, return StringTable."""
+    t = StringTable()
+    for p in paths:
+        if p and os.path.exists(p):
+            t.load(p)
+    return t
+
+
+def load_trace_dir_from_config(cfg_path):
+    with open(cfg_path, 'r', encoding='utf-8') as f:
+        cfg = json.load(f)
+    fmt = cfg.get('fmtStrFiles', {}) or {}
     out = []
-    ai = 0
-    i = 0
-    while i < len(fmt):
-        if fmt[i] == "%" and i + 1 < len(fmt):
-            j = i + 1
-            while j < len(fmt) and fmt[j] in "0123456789.-+#hl":
-                j += 1
-            spec = fmt[j] if j < len(fmt) else ""
-            if spec == "%":
-                out.append("%")
-                i = j + 1
+    seen = set()
+    for k in ('romTraceFile', 'platformTraceFile', 'appTraceFile',
+              'upperstackTraceFile', 'patchTraceFile',
+              'dspAppTraceFile', 'dspAudioTraceFile', 'dspVoiceTraceFile'):
+        p = fmt.get(k)
+        if p and p not in seen and os.path.exists(p):
+            seen.add(p)
+            out.append(p)
+    return out
+
+
+def discover_traces(search_dirs):
+    """Find *.trace / index headers in the given directories (recursive)."""
+    trace_paths = []
+    index_paths = []
+    for d in search_dirs:
+        if not d or not os.path.isdir(d):
+            continue
+        for root, _dirs, files in os.walk(d):
+            for fn in files:
+                full = os.path.join(root, fn)
+                low = fn.lower()
+                if low.endswith('.trace'):
+                    trace_paths.append(full)
+                elif low in ('log1.h', 'patch_log.h', 'stack_patch_log.h'):
+                    index_paths.append(full)
+    return trace_paths, index_paths
+
+
+TS_RE = re.compile(r'^\d\d-\d\d#\d\d:\d\d:\d\d\.\d\d\d\($')
+
+
+def parse_frames(buf):
+    """Split a capture into frames.
+
+    Frame on the wire:  7e <len> <payload: len-2> 7e
+    A capture saved by ConsoleDebugAnalyzer/DebugAnalyzer carries a host
+    timestamp before the closing 7e:   ... payload 0x20 <19 bytes> 7e
+    """
+    frames = []
+    n = len(buf)
+    pos = buf.find(b'\x7e')
+    while 0 <= pos and pos + 2 < n:
+        ln = buf[pos + 1]
+        if ln >= 6 and pos + ln <= n:
+            end = pos + ln  # 7e + len + payload
+            if end + 1 + TS_LEN <= n and buf[end] == 0x20:
+                try:
+                    ts = buf[end + 1:end + 1 + TS_LEN].decode('ascii')
+                except UnicodeDecodeError:
+                    ts = ''
+                if TS_RE.match(ts):
+                    frames.append((buf[pos + 2:end], ts[:-1]))
+                    pos = buf.find(b'\x7e', end + 1 + TS_LEN)
+                    continue
+            if end < n and buf[end] == 0x7e:
+                frames.append((buf[pos + 2:end], None))
+                pos = end
+                continue
+        pos = buf.find(b'\x7e', pos + 1)
+    return frames
+
+
+class Decoder:
+    def __init__(self, traces, log1=None, patch=None, stack_patch=None):
+        self.traces = traces
+        self.log1 = log1 or StringTable()
+        self.patch = patch or StringTable()
+        self.stack_patch = stack_patch or StringTable()
+        self.strings = {}
+        self.binaries = {}
+        self.uint64s = {}
+        self.doubles = {}
+        self.bdaddrs = {}
+
+    # -- trace lookup ----------------------------------------------------
+    def query_fmt(self, addr):
+        for t in self.traces:
+            s = t.lookup(addr)
+            if s is not None:
+                return s
+        return None
+
+    # -- value formatting ------------------------------------------------
+    def _fmt_arg(self, conv, flags, width, prec, v, _lm=None):
+        if conv == 's':
+            magic = (v >> 24) & 0xFF
+            if magic == MAGIC_BDADDR:
+                return self._bdaddr(v & 0xFF)
+            if magic == MAGIC_STRING:
+                s = self.strings.get(v & 0xFF)
+                return s if s is not None else '!!ERROR!!'
+            # plain pointer value
+            return self.strings.get(v & 0xFF, '!!ERROR!!')
+        if conv == 'b':
+            return self._binary(v)
+        if conv == 'p':
+            return '0x%08x' % v
+        if conv == 'c':
+            return chr(v & 0xFF)
+        # length modifier ll -> 64-bit special parameter
+        if v >> 24 == MAGIC_UINT64:
+            val = self.uint64s.get(v & 0xFF, 0)
+        elif v >> 24 == MAGIC_DOUBLE:
+            val = self.doubles.get(v & 0xFF, 0.0)
+        else:
+            val = v
+        if conv in ('d', 'i'):
+            if isinstance(val, float):
+                val = int(val)
+            if val >= 0x80000000 and val <= 0xFFFFFFFF:
+                val -= 0x100000000
+            spec = '%' + flags + width + ('.%s' % prec if prec else '') + 'd'
+            return spec % val
+        if conv in ('u', 'x', 'X', 'o'):
+            if conv == 'x' and _lm == 'll':
+                conv = 'X'  # 64-bit hex in the official tool is upper case
+            return ('%' + flags + width + ('.%s' % prec if prec else '')
+                    + conv) % val
+        if conv in ('f', 'e', 'g'):
+            return ('%' + flags + width + ('.%s' % prec if prec else '')
+                    + conv) % float(val)
+        return str(v)
+
+    def _bdaddr(self, idx):
+        raw = self.bdaddrs.get(idx)
+        if raw is None:
+            return '!!ERROR!!'
+        return '::'.join('%02X' % b for b in reversed(raw))
+
+    def _binary(self, v):
+        raw = self.binaries.get(v & 0xFF)
+        if raw is None:
+            return '!!ERROR!!'
+        return ' '.join('%02X' % b for b in raw)
+
+    def format_message(self, fmt, args):
+        if not args and '%' in fmt:
+            # official decoder prints the format string verbatim when the
+            # frame carries no parameters at all
+            return fmt
+        out = []
+        ai = 0
+        pos = 0
+        for m in FMT_RE.finditer(fmt):
+            out.append(fmt[pos:m.start()])
+            pos = m.end()
+            flags, width, prec, _lm, conv = m.groups()
+            if conv == '%':
+                out.append('%')
                 continue
             if ai >= len(args):
-                out.append(fmt[i:j + 1])
-                i = j + 1
+                # official decoder drops a conversion that has no argument
                 continue
             v = args[ai]
             ai += 1
-            if spec == "s":
-                out.append(args_s(v))
-            elif spec == "u":
-                out.append(str(v))
-            elif spec == "d":
-                out.append(str(v if v < 0x80000000 else v - 0x100000000))
-            elif spec in "xX":
-                out.append(format(v, spec))
-            else:
-                out.append(hex(v))
-            i = j + 1
-        else:
-            out.append(fmt[i])
-            i += 1
-    return "".join(out)
+            out.append(self._fmt_arg(conv, flags, width, prec, v, _lm))
+        out.append(fmt[pos:])
+        return ''.join(out)
 
+    # -- special parameter frames ---------------------------------------
+    def _store_special(self, p):
+        st = p[5]
+        pid = p[2]
+        if st == SUBTYPE_STRING:
+            s = p[6:]
+            nul = s.find(b'\0')
+            if nul >= 0:
+                s = s[:nul]
+            self.strings[pid] = s.decode('utf-8', 'replace')
+        elif st == SUBTYPE_BINARY:
+            self.binaries[pid] = p[6:]
+        elif st == SUBTYPE_UINT64 and len(p) >= 14:
+            self.uint64s[pid] = int.from_bytes(p[6:14], 'little')
+        elif st == SUBTYPE_DOUBLE and len(p) >= 14:
+            self.doubles[pid] = struct.unpack('<d', p[6:14])[0]
+        elif st == SUBTYPE_BDADDR and len(p) >= 12:
+            self.bdaddrs[pid] = p[6:12]
 
-def iter_frames(buf):
-    """Yield frame payloads, using the length byte so 0x7e in data is safe."""
-    n = len(buf)
-    pos = buf.find(b"\x7e")
-    while 0 <= pos and pos + 2 < n:
-        ln = buf[pos + 1]
-        if ln >= 6:
-            end = pos + ln  # 0x7e + len + payload
-            if (end + 1 + TS_LEN < n and buf[end] == 0x20
-                    and buf[end + 1 + TS_LEN] == 0x7e):
-                yield buf[pos + 2:end]
-                pos = end + 1 + TS_LEN
+    # -- frame decode ----------------------------------------------------
+    def decode(self, frames):
+        """Yield (timestamp, seq, internal_time, message) tuples."""
+        # Collect special parameters first: string/binary/uint64/bdaddr
+        # records may be interleaved anywhere relative to log frames.
+        for p, _ts in frames:
+            if len(p) > 6 and p[5] in (SUBTYPE_STRING, SUBTYPE_BINARY,
+                                       SUBTYPE_UINT64, SUBTYPE_DOUBLE,
+                                       SUBTYPE_BDADDR):
+                self._store_special(p)
+
+        for p, ts in frames:
+            if len(p) < 10:
                 continue
-            if end < n and buf[end] == 0x7e:
-                yield buf[pos + 2:end]
-                pos = end
-                continue
-        pos = buf.find(b"\x7e", pos + 1)
+            st = p[5]
+            seq = p[0]
+            tick = struct.unpack('<I', p[6:10])[0]
+            itm = '%d.%03d' % (tick // 1000, tick % 1000)
+
+            if st == SUBTYPE_FORMAT and len(p) >= 14:
+                addr = struct.unpack('<I', p[10:14])[0]
+                fmt = self.query_fmt(addr)
+                if fmt is None:
+                    continue
+                argc = p[3]
+                args = [struct.unpack('<I', p[k:k + 4])[0]
+                        for k in range(14, 14 + 4 * argc, 4)
+                        if k + 4 <= len(p)]
+                msg = self.format_message(fmt, args)
+                tag = MODULE_NAMES.get(p[2], 'UNKNOWN')
+                yield ts, seq, itm, '[%s] %s' % (tag, msg)
+
+            elif st == SUBTYPE_DIRECT:
+                yield ts, seq, itm, p[10:].decode('utf-8', 'replace')
+
+            elif st == SUBTYPE_LOWERSTACK and len(p) >= 14:
+                idx = struct.unpack('<H', p[2:4])[0]
+                argc = p[10]
+                lr = p[11] | (p[12] << 8) | (p[13] << 16)
+                fmt = self.log1.get(idx)
+                if fmt is None:
+                    continue
+                args = [struct.unpack('<I', p[k:k + 4])[0]
+                        for k in range(14, 14 + 4 * argc, 4)
+                        if k + 4 <= len(p)]
+                yield (ts, seq, itm,
+                       '[MODULE_LOWERSTACK] LR[0x%06X]%s'
+                       % (lr, self.format_message(fmt, args)))
+
+            elif st == SUBTYPE_INDEX and len(p) >= 14:
+                idx = struct.unpack('<I', p[10:14])[0]
+                fmt = self.patch.get(idx)
+                if fmt is None:
+                    continue
+                argc = p[3]
+                args = [struct.unpack('<I', p[k:k + 4])[0]
+                        for k in range(14, 14 + 4 * argc, 4)
+                        if k + 4 <= len(p)]
+                yield (ts, seq, itm,
+                       '[PATCH] %s' % self.format_message(fmt, args))
+
+            elif st == SUBTYPE_STACK_INDEX and len(p) >= 14:
+                idx = struct.unpack('<I', p[10:14])[0]
+                fmt = self.stack_patch.get(idx)
+                if fmt is None:
+                    continue
+                argc = p[3]
+                args = [struct.unpack('<I', p[k:k + 4])[0]
+                        for k in range(14, 14 + 4 * argc, 4)
+                        if k + 4 <= len(p)]
+                yield (ts, seq, itm,
+                       '[PATCH] %s' % self.format_message(fmt, args))
 
 
-def decode(buf, trace):
-    frames = list(iter_frames(buf))
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description='Decode RTL87x3G (BB2U) RTK log captures.')
+    ap.add_argument('capture', help='raw capture or DebugAnalyzer .bin')
+    ap.add_argument('app_trace', nargs='?',
+                    help='app trace (platformTraceFile); optional')
+    ap.add_argument('-f', '--config',
+                    help='ConsoleDebugAnalyzer config.json (fmtStrFiles)')
+    ap.add_argument('--trace-dir', action='append', default=[],
+                    help='directory with *.trace / LOG1.h (repeatable)')
+    ap.add_argument('-o', '--output', help='write decoded log to file')
+    args = ap.parse_args(argv)
 
-    # Collect the string table first: records can be interleaved freely with
-    # the log frames that reference them.
-    for p in frames:
-        if len(p) > 6 and p[4] == 0x01 and p[5] == 0x01:
-            STR[p[2]] = p[6:].decode("utf-8", "replace")
+    traces = []
+    seen = set()
 
-    base = trace_base(trace)
-    lines = []
-    for p in frames:
-        if len(p) < 6:
-            continue
-        if p[5] == 0x10 and len(p) >= 14:
-            addr = struct.unpack("<I", p[10:14])[0]
-            off = addr - base
-            if 0 <= off < len(trace):
-                fmt = cstr(trace, off)
-                args = [struct.unpack("<I", p[k:k + 4])[0]
-                        for k in range(14, 14 + (len(p) - 14) // 4 * 4, 4)]
-                lines.append(fmt_value(fmt, args))
-        elif p[5] == 0x11 and len(p) > 10:
-            lines.append(p[10:].decode("utf-8", "replace"))
-    return lines
+    def add_trace(p):
+        try:
+            t = TraceFile(p)
+        except Exception:
+            return
+        if t.path not in seen:
+            seen.add(t.path)
+            traces.append(t)
+
+    if args.config:
+        for p in load_trace_dir_from_config(args.config):
+            add_trace(p)
+
+    if args.app_trace and os.path.isfile(args.app_trace):
+        add_trace(args.app_trace)
+
+    search_dirs = list(args.trace_dir)
+    if args.app_trace and os.path.isdir(args.app_trace):
+        search_dirs.append(args.app_trace)
+    for d in search_dirs:
+        tp, ip = discover_traces([d])
+        for p in tp:
+            add_trace(p)
+
+    # index headers: look next to the trace files and in the trace dirs
+    idx_dirs = set()
+    for t in traces:
+        idx_dirs.add(os.path.dirname(t.path))
+    idx_dirs.update(search_dirs)
+    if args.app_trace and os.path.isdir(args.app_trace):
+        idx_dirs.add(args.app_trace)
+
+    log1_files, patch_files, stack_files = [], [], []
+    for d in idx_dirs:
+        for fn in ('LOG1.h',):
+            p = os.path.join(d, fn)
+            if os.path.exists(p):
+                log1_files.append(p)
+        for fn in ('patch_log.h',):
+            p = os.path.join(d, fn)
+            if os.path.exists(p):
+                patch_files.append(p)
+        for fn in ('stack_patch_log.h',):
+            p = os.path.join(d, fn)
+            if os.path.exists(p):
+                stack_files.append(p)
+
+    dec = Decoder(traces,
+                  parse_index_header(log1_files),
+                  parse_index_header(patch_files),
+                  parse_index_header(stack_files))
+
+    with open(args.capture, 'rb') as f:
+        buf = f.read()
+
+    out_lines = []
+    for n, (ts, seq, itm, msg) in enumerate(dec.decode(parse_frames(buf)), 1):
+        out_lines.append('%07d  %s  %03d  %s  %s'
+                         % (n, ts if ts else '-', seq, itm, msg))
+
+    text = '\n'.join(out_lines) + ('\n' if out_lines else '')
+    if args.output:
+        with open(args.output, 'w', encoding='utf-8') as f:
+            f.write(text)
+    else:
+        sys.stdout.write(text)
 
 
-if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit(__doc__.strip())
-    buf = open(sys.argv[1], "rb").read()
-    trace = load_trace(sys.argv[2])
-    for line in decode(buf, trace):
-        print(line)
+if __name__ == '__main__':
+    main()
