@@ -1,10 +1,10 @@
 /*
  * app_period.c — wall-clock boundary events.
  *
- * The clock is not owned here: every reader and writer talks to the POSIX
- * RTC device (/dev/rtc0) through POSIX_RTC_IOCTL_GET/SET_EPOCH. This module
- * only listens to the RTC 1 Hz update callback and publishes the 15-minute
- * and day boundaries, so consumers never re-derive them.
+ * Holds the firmware's only descriptor on the POSIX RTC device (/dev/rtc0);
+ * everyone else reads and sets the time through app_period_now/set(). It also
+ * listens to the RTC 1 Hz update callback and publishes the 15-minute and day
+ * boundaries, so consumers never re-derive them.
  */
 
 #include "app_period.h"
@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include <time.h>
+#include <os_sync.h>
 #include <os_timer.h>
 
 APP_LOG_MODULE_REGISTER(app_period);
@@ -29,26 +30,67 @@ APP_LOG_MODULE_REGISTER(app_period);
 static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
 static void *s_diag_timer;
 
-/* Runs from the RTC 1 Hz callback (ISR context) and from the diag timer. */
-static uint32_t rtc_epoch_get(void)
+/* Storage and settings may ask for the time before this module starts, from
+ * different tasks, so whoever comes first opens the device. */
+static posix_fd_t rtc_fd_get(void)
+{
+    if (s_rtc_fd != POSIX_FD_NULL || posix_port_in_isr())
+    {
+        return s_rtc_fd;
+    }
+
+    (void)posix_port_init_all();
+    posix_fd_t fd = posix_open(APP_PERIOD_RTC_PATH);
+    if (fd == POSIX_FD_NULL)
+    {
+        APP_LOGE("open %s failed", TRACE_STRING(APP_PERIOD_RTC_PATH));
+        return POSIX_FD_NULL;
+    }
+
+    const uint32_t lock = os_lock();
+    const bool lost_race = s_rtc_fd != POSIX_FD_NULL;
+    if (!lost_race)
+    {
+        s_rtc_fd = fd;
+    }
+    os_unlock(lock);
+    if (lost_race)
+    {
+        (void)posix_close(fd);
+    }
+    return s_rtc_fd;
+}
+
+/* Also runs from the RTC 1 Hz callback (ISR context). */
+uint32_t app_period_now(void)
 {
     uint32_t sec = 0u;
+    posix_fd_t fd = rtc_fd_get();
 
-    if (s_rtc_fd == POSIX_FD_NULL)
-    {
-        return 0u;
-    }
-    if (posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
+    if (fd == POSIX_FD_NULL ||
+        posix_ioctl(fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
     {
         return 0u;
     }
     return sec;
 }
 
+int app_period_set(uint32_t sec)
+{
+    posix_fd_t fd = rtc_fd_get();
+
+    if (fd == POSIX_FD_NULL ||
+        posix_ioctl(fd, POSIX_RTC_IOCTL_SET_EPOCH, &sec) != POSIX_OK)
+    {
+        return -1;
+    }
+    return 0;
+}
+
 static void app_period_diag_cb(void *timer)
 {
     (void)timer;
-    uint32_t now = rtc_epoch_get();
+    uint32_t now = app_period_now();
     if (now == 0u)
     {
         APP_LOGW("period diag: RTC unreadable");
@@ -72,7 +114,7 @@ static void rtc_second_cb(posix_fd_t fd, void *arg)
     (void)fd;
     (void)arg;
 
-    uint32_t now = rtc_epoch_get();
+    uint32_t now = app_period_now();
     if (now == 0u)
     {
         return;
@@ -96,17 +138,15 @@ static void rtc_second_cb(posix_fd_t fd, void *arg)
 
 static int tick_start(void)
 {
-    (void)posix_port_init_all();
-    s_rtc_fd = posix_open(APP_PERIOD_RTC_PATH);
-    if (s_rtc_fd == POSIX_FD_NULL)
+    posix_fd_t fd = rtc_fd_get();
+    if (fd == POSIX_FD_NULL)
     {
-        APP_LOGE("open %s failed; boundary events disabled",
-                 TRACE_STRING(APP_PERIOD_RTC_PATH));
+        APP_LOGE("boundary events disabled");
         return -1;
     }
 
     posix_rtc_update_t u = { .callback = rtc_second_cb, .arg = NULL };
-    int rc = posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_SET_UPDATE_CB, &u);
+    int rc = posix_ioctl(fd, POSIX_RTC_IOCTL_SET_UPDATE_CB, &u);
     if (rc != POSIX_OK)
     {
         APP_LOGE("RTC SET_UPDATE_CB failed rc=%d; boundary events disabled", rc);

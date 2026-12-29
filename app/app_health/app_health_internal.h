@@ -137,9 +137,6 @@ int  health_worker_hide_history(void);
 bool health_worker_is_running(void);
 /* True once a stop was asked for, even while the task still runs. */
 bool health_worker_is_stopping(void);
-/* Wall clock seconds, 0 when unreadable. Opening /dev/rtc0 again fails after
- * boot, so callers share the descriptor the worker already holds. */
-uint32_t health_worker_rtc_now(void);
 
 /* Read the current today-rollup snapshot (thread-safe copy). Used by
  * app_health to publish EVT_HEALTH_STEPS_UPDATED and to back

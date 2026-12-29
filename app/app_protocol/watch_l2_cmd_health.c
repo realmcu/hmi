@@ -29,9 +29,7 @@
 #include "app_health.h"
 #include "app_health_types.h"
 #include "app_log.h"
-#include "posix.h"
-#include "posix_port.h"
-#include "ioctls/posix_ioctl_rtc.h"
+#include "app_period.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -122,7 +120,6 @@ static const health_domain_desc_t s_domain_desc[HEALTH_SYNC_DOMAIN_COUNT] =
     },
 };
 
-static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
 static health_today_policy_t s_today_policy =
 {
     .enabled = 1u,
@@ -132,24 +129,6 @@ static health_today_policy_t s_today_policy =
     .end_minute = 0u,
     .interval_min = HEALTH_TODAY_POLICY_DEFAULT_INTERVAL_MIN,
 };
-
-/* Wall clock seconds from the POSIX RTC device; 0 when unreadable. */
-static uint32_t rtc_now(void)
-{
-    if (s_rtc_fd == POSIX_FD_NULL)
-    {
-        (void)posix_port_init_all();
-        s_rtc_fd = posix_open("/dev/rtc0");
-    }
-
-    uint32_t sec = 0u;
-    if (s_rtc_fd == POSIX_FD_NULL ||
-        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
-    {
-        return 0u;
-    }
-    return sec;
-}
 
 /* Multi-domain sync session state. */
 static watch_l2_health_sync_state_t  s_sync_state;
@@ -1090,7 +1069,7 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
             memcpy(&hr_ts, &rsp[23], sizeof(hr_ts));
             const uint8_t hr_bpm = (rsp[22] != 0u) ? rsp[22] : 0xFFu;
 
-            const uint32_t ts = (minute_ts != 0u) ? minute_ts : rtc_now();
+            const uint32_t ts = (minute_ts != 0u) ? minute_ts : app_period_now();
             if (ts == 0u)
             {
                 HONEY_PROTOCOL_LOG("L2 HEALTH today-data skipped: RTC invalid");

@@ -1,12 +1,12 @@
 /* ================================================================
  * FlashDB TSDB time source -- wall-clock seconds (1970 epoch)
  *
- * Reads the current wall-clock through the posix RTC device (/dev/rtc0), converts it to Unix epoch seconds
+ * Reads the current wall-clock through app_period_now(), converts it to Unix epoch seconds
  * and returns it to FlashDB TSDB as the timestamp. A business-side tsdb just passes this
  * function pointer to fdb_tsdb_init (see flashdb_registry.c). The device does no timezone conversion.
  *
  * Design trade-offs:
- *   - Depends only on the posix RTC abstraction -- does not include <time.h> or zephyr.
+ *   - Depends only on app_period -- does not include <time.h> or zephyr.
  *     Calendar conversion uses Hinnant's closed-form days_from_civil (10 lines vs. mktime,
  *     which would also need TZ/newlib handling); more transparent, fewer dependencies.
  *   - The RTC calendar fields are exactly the device display time and are converted to a scalar by
@@ -20,30 +20,17 @@
  *     being interpreted as negative after 2038 by the default signed 32-bit fdb_time_t.
  * ================================================================ */
 
-#include "posix.h"
-#include "ioctls/posix_ioctl_rtc.h"
+#include "app_period.h"
 #include <flashdb.h>
 
-/* /dev/rtc0 lazy-open; held until process exit. */
-static posix_fd_t s_rtc_fd    = POSIX_FD_NULL;
 static fdb_time_t s_last_time = 0;
 
 fdb_time_t flashdb_get_time(void)
 {
-    if (s_rtc_fd == POSIX_FD_NULL)
+    const uint32_t sec = app_period_now();
+    if (sec == 0u)
     {
-        s_rtc_fd = posix_open("/dev/rtc0");
-        if (s_rtc_fd == POSIX_FD_NULL)
-        {
-            return s_last_time;   /* make fdb_tsl_append reject due to cur <= last */
-        }
-    }
-
-    uint32_t sec = 0u;
-    if (posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK ||
-        sec == 0u)
-    {
-        return s_last_time;
+        return s_last_time;   /* make fdb_tsl_append reject due to cur <= last */
     }
 
     fdb_time_t now = (fdb_time_t)sec;

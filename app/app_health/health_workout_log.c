@@ -7,6 +7,7 @@
 
 #include "app_workout.h"
 #include "app_health_internal.h"
+#include "app_period.h"
 #include "flashdb_registry.h"
 
 #include <flashdb.h>
@@ -181,7 +182,7 @@ int health_workout_log_commit(void)
         {
             const uint32_t synced = (uint32_t)log.synced + s_taken;
             log.synced = (uint8_t)(synced < log.count ? synced : log.count);
-            log.last_success_ts = health_worker_rtc_now();
+            log.last_success_ts = app_period_now();
             rc = store(&log);
             if (rc == 0)
             {

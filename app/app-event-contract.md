@@ -24,9 +24,9 @@
 
 ## app_period
 
-Owns the wall-clock boundary events off the POSIX RTC (`/dev/rtc0`). The clock
-itself is read and written by other modules through the RTC ioctls; this
-module only re-publishes the boundaries.
+Owns the wall-clock boundary events off the POSIX RTC (`/dev/rtc0`) and the
+only descriptor on that device. Other modules read and set the clock through
+`app_period_now()` / `app_period_set()` and never open `/dev/rtc0` themselves.
 
 ### Publish
 

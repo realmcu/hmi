@@ -40,10 +40,8 @@
 #include "app_health_internal.h"
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_period.h"
 #include "app_setting.h"
-#include "posix.h"
-#include "posix_port.h"
-#include "ioctls/posix_ioctl_rtc.h"
 #include "app_log.h"
 
 #include <errno.h>
@@ -57,8 +55,6 @@
 #include <os_task.h>
 #include <os_mem.h>
 
-static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
-
 /* Feed one sensor frame to the 0x17 debug ring buffer. The board carries a
  * 3-axis SC7A20-A, so gyro x/y/z stay zero and the wire layout stays 6-axis. */
 static void publish_imu_sample(int16_t ax, int16_t ay, int16_t az)
@@ -67,28 +63,6 @@ static void publish_imu_sample(int16_t ax, int16_t ay, int16_t az)
     (void)app_event_publish(EVT_IMU_SAMPLE, sample, sizeof(sample));
 }
 
-/* Wall clock seconds from the POSIX RTC device; 0 when unreadable. */
-static uint32_t rtc_now(void)
-{
-    if (s_rtc_fd == POSIX_FD_NULL)
-    {
-        (void)posix_port_init_all();
-        s_rtc_fd = posix_open("/dev/rtc0");
-    }
-
-    uint32_t sec = 0u;
-    if (s_rtc_fd == POSIX_FD_NULL ||
-        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
-    {
-        return 0u;
-    }
-    return sec;
-}
-
-uint32_t health_worker_rtc_now(void)
-{
-    return rtc_now();
-}
 #include <os_sched.h>
 
 #include "health_algorithm.h"
@@ -222,7 +196,7 @@ void health_worker_note_hr(uint8_t bpm)
         return;
     }
 
-    const uint32_t ts = rtc_now();
+    const uint32_t ts = app_period_now();
     if (ts == 0u)
     {
         return;
@@ -505,7 +479,7 @@ void health_worker_on_bucket_boundary(uint32_t boundary_sec)
 /* The bucket stays in RAM; the KV copy is for the next boot. */
 static void park_bucket(void)
 {
-    const uint32_t now = rtc_now();
+    const uint32_t now = app_period_now();
     mutex_take(s_flush_mutex);
     mutex_take(s_state_mutex);
     const bool sampled = s_bucket_sampled;
@@ -648,7 +622,7 @@ static bool today_load(uint32_t day, bool include_bucket)
  * running session has none yet. */
 static void today_follow_clock(bool include_bucket)
 {
-    const uint32_t now = rtc_now();
+    const uint32_t now = app_period_now();
     if (now == 0u || s_flush_mutex == NULL)
     {
         return;
@@ -738,7 +712,7 @@ int app_health_activity_query(uint32_t yyyymmdd, uint16_t start_min,
     const int rc = health_db_pedo_foreach(from, to, range_add_record, &sum);
     if (rc == 0)
     {
-        const uint32_t now = rtc_now();
+        const uint32_t now = app_period_now();
         const uint32_t current = now - (now % HEALTH_BUCKET_SEC);
         mutex_take(s_state_mutex);
         if (s_bucket_sampled && current >= from && current < to)
@@ -1108,7 +1082,7 @@ int health_worker_start(void)
     }
 
     health_daily_rollup_t today;
-    const uint32_t now = rtc_now();
+    const uint32_t now = app_period_now();
     mutex_take(s_flush_mutex);
     if (now != 0u)
     {

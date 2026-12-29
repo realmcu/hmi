@@ -28,11 +28,8 @@
 #include "app_ble_ctrl.h"
 #include "app_health.h"
 #include "app_health_types.h"
+#include "app_period.h"
 #include "app_workout.h"
-
-#include "posix.h"
-#include "posix_port.h"
-#include "ioctls/posix_ioctl_rtc.h"
 
 #include <string.h>
 #include <os_sched.h>
@@ -67,24 +64,6 @@ typedef struct
 } measure_session_t;
 
 static measure_session_t s_meas;
-static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
-
-static uint32_t measure_wall_now(void)
-{
-    if (s_rtc_fd == POSIX_FD_NULL)
-    {
-        (void)posix_port_init_all();
-        s_rtc_fd = posix_open("/dev/rtc0");
-    }
-
-    uint32_t sec = 0u;
-    if (s_rtc_fd == POSIX_FD_NULL ||
-        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
-    {
-        return 0u;
-    }
-    return sec;
-}
 
 static void put_u32(uint8_t *out, uint32_t value)
 {
@@ -231,7 +210,7 @@ static void meas_finish_spot(void)
     uint8_t value[6];
     if (valid)
     {
-        const uint32_t now = measure_wall_now();
+        const uint32_t now = app_period_now();
         uint32_t ts = 0u;
         if (age_ok && now >= age)
         {
@@ -278,7 +257,7 @@ static void meas_finish_spo2(void)
     if (valid && sensor != APP_HEALTH_SENSOR_SUSPENDED)
     {
         value[0] = WATCH_L2_MEAS_RESULT_OK;
-        put_u32(&value[1], measure_wall_now());
+        put_u32(&value[1], app_period_now());
         value[5] = current;
         value[6] = max_pct != 0u ? max_pct : WATCH_L2_MEAS_SPO2_INVALID;
         value[7] = min_pct != 0u ? min_pct : WATCH_L2_MEAS_SPO2_INVALID;
@@ -338,7 +317,7 @@ bool watch_l2_measure_start_heart_rate(uint8_t initiator)
 
     bool measuring = false;
     (void)app_health_get_heart_rate(NULL, &measuring);
-    const uint32_t now = measure_wall_now();
+    const uint32_t now = app_period_now();
 
     const uint32_t lock = os_lock();
     if (s_meas.active)
@@ -375,7 +354,7 @@ static bool meas_start_realtime(void)
 
     bool measuring = false;
     (void)app_health_get_heart_rate(NULL, &measuring);
-    const uint32_t now = measure_wall_now();
+    const uint32_t now = app_period_now();
 
     const uint32_t lock = os_lock();
     if (s_meas.active)
@@ -408,7 +387,7 @@ static bool meas_start_spo2(void)
 
     bool measuring = false;
     (void)app_health_get_spo2(NULL, NULL, NULL, &measuring);
-    const uint32_t now = measure_wall_now();
+    const uint32_t now = app_period_now();
 
     const uint32_t lock = os_lock();
     if (s_meas.active)

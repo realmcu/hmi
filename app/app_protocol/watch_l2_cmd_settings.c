@@ -6,6 +6,7 @@
 #include "honey_protocol_log.h"
 #include "app_event.h"
 #include "app_event_defs.h"
+#include "app_period.h"
 #include "app_setting.h"
 #include "app_ble_ctrl.h"
 #include "app_health.h"
@@ -22,34 +23,14 @@
 #include <string.h>
 #include <time.h>
 
-#include "posix.h"
-#include "posix_port.h"
-#include "ioctls/posix_ioctl_rtc.h"
 #include "pm.h"
 #include "wdg.h"
 #ifdef CONFIG_RTK_BT_BREDR
 #include "bt_bond.h"
 #endif
 
-static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
-
 #define SETTINGS_PHONE_OS_KV_KEY   "setting.phone_os"
 #define SETTINGS_MESSAGE_VALUE_MAX APP_SETTING_WEATHER_MAX_LEN
-
-static int rtc_set_epoch(uint32_t sec)
-{
-    if (s_rtc_fd == POSIX_FD_NULL)
-    {
-        (void)posix_port_init_all();
-        s_rtc_fd = posix_open("/dev/rtc0");
-    }
-    if (s_rtc_fd == POSIX_FD_NULL)
-    {
-        return -1;
-    }
-    return posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_SET_EPOCH, &sec) == POSIX_OK
-         ? 0 : -1;
-}
 
 #if __has_include("app_ota.h")
 #include "app_ota.h"
@@ -1601,7 +1582,7 @@ static void on_cmd_settings(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n
                       calendar.tm_sec);
         }
 
-        if (rtc_set_epoch(sec) != 0)
+        if (app_period_set(sec) != 0)
         {
             HONEY_PROTOCOL_LOG("L2 SETTINGS failed to set RTC");
             continue;

@@ -9,6 +9,7 @@
 #include "app_workout.h"
 #include "app_health.h"
 #include "app_health_internal.h"
+#include "app_period.h"
 #include "health_hrm.h"
 
 #include "app_event.h"
@@ -360,7 +361,7 @@ app_workout_result_t app_workout_start(app_workout_mode_t mode,
     {
         return APP_WORKOUT_INVALID;
     }
-    const uint32_t start_ts = health_worker_rtc_now();
+    const uint32_t start_ts = app_period_now();
 
     app_workout_result_t result = APP_WORKOUT_OK;
     uint8_t changes = 0u;

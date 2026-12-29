@@ -25,6 +25,7 @@
 #include "app_health.h"
 #include "app_health_internal.h"
 #include "app_log.h"
+#include "app_period.h"
 
 #include <flashdb.h>
 #include "flashdb_registry.h"
@@ -32,10 +33,6 @@
 #include <errno.h>
 #include <string.h>
 #include <os_sync.h>
-
-#include "posix.h"
-#include "posix_port.h"
-#include "ioctls/posix_ioctl_rtc.h"
 
 APP_LOG_MODULE_REGISTER(health_db);
 
@@ -114,25 +111,6 @@ static void *s_health_db_lock;
  * commit changes the domain so the UI overview can poll cheaply. */
 static uint32_t s_pending_cache[HEALTH_DOMAIN_COUNT];
 static bool     s_pending_cache_valid[HEALTH_DOMAIN_COUNT];
-
-static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
-
-static uint32_t health_db_rtc_now(void)
-{
-    if (s_rtc_fd == POSIX_FD_NULL)
-    {
-        (void)posix_port_init_all();
-        s_rtc_fd = posix_open("/dev/rtc0");
-    }
-
-    uint32_t sec = 0u;
-    if (s_rtc_fd == POSIX_FD_NULL ||
-        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
-    {
-        return 0u;
-    }
-    return sec;
-}
 
 static void db_lock(void)
 {
@@ -677,7 +655,7 @@ int app_health_history_commit_domain(app_health_domain_t domain)
     cursor->has_pending = false;
     health_db_pending_invalidate(idx);
 
-    const uint32_t now = health_db_rtc_now();
+    const uint32_t now = app_period_now();
     if (now != 0u)
     {
         (void)health_db_save_synced_ts(s_domain_desc[idx].last_sync_key, now);

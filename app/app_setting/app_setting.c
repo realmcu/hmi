@@ -7,11 +7,8 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_log.h"
+#include "app_period.h"
 #include "flashdb_registry.h"
-
-#include "posix.h"
-#include "posix_port.h"
-#include "ioctls/posix_ioctl_rtc.h"
 
 #include <flashdb.h>
 #include <os_sync.h>
@@ -113,7 +110,6 @@ static uint8_t s_brightness = APP_SETTING_BRIGHTNESS_DEFAULT;
 static uint8_t s_screen_timeout = APP_SETTING_SCREEN_TIMEOUT_DEFAULT_S;
 static uint8_t s_user_profile[APP_SETTING_USER_PROFILE_LEN];
 static uint16_t s_profile_rev; /* 0 while no profile is stored */
-static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
 static app_setting_goal_t s_goal =
 {
     .steps = GOAL_DEFAULT_STEPS,
@@ -844,17 +840,10 @@ bool app_setting_set_user_profile(
 /* Full years between the birth date and the RTC date; 0 when unknown. */
 static uint32_t age_at_now(uint32_t year, uint32_t month, uint32_t day)
 {
-    if (s_rtc_fd == POSIX_FD_NULL)
-    {
-        (void)posix_port_init_all();
-        s_rtc_fd = posix_open("/dev/rtc0");
-    }
-
-    uint32_t sec = 0u;
+    const uint32_t sec = app_period_now();
     struct tm now;
     time_t when;
-    if (s_rtc_fd == POSIX_FD_NULL ||
-        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
+    if (sec == 0u)
     {
         return 0u;
     }

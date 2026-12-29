@@ -3,16 +3,13 @@
  */
 
 #include "app_log.h"
+#include "app_period.h"
 #if __has_include("app_health.h")
 #include "app_health.h"
 #define SYSVAL_HAVE_HEALTH 1
 #else
 #define SYSVAL_HAVE_HEALTH 0
 #endif
-
-#include "posix.h"
-#include "posix_port.h"
-#include "ioctls/posix_ioctl_rtc.h"
 
 #include <time.h>
 
@@ -22,26 +19,6 @@
 
 APP_LOG_MODULE_REGISTER(sysval_time);
 
-static posix_fd_t s_rtc_fd = POSIX_FD_NULL;
-
-/* Wall clock seconds from the POSIX RTC device; 0 when unreadable. */
-static uint32_t rtc_now(void)
-{
-    if (s_rtc_fd == POSIX_FD_NULL)
-    {
-        (void)posix_port_init_all();
-        s_rtc_fd = posix_open("/dev/rtc0");
-    }
-
-    uint32_t sec = 0u;
-    if (s_rtc_fd == POSIX_FD_NULL ||
-        posix_ioctl(s_rtc_fd, POSIX_RTC_IOCTL_GET_EPOCH, &sec) != POSIX_OK)
-    {
-        return 0u;
-    }
-    return sec;
-}
-
 static bool epoch_to_calendar(uint32_t sec, struct tm *out)
 {
     time_t when = (time_t)sec;
@@ -50,7 +27,7 @@ static bool epoch_to_calendar(uint32_t sec, struct tm *out)
 
 static void get_date(gui_sysval_request_t *request)
 {
-    uint32_t now = rtc_now();
+    uint32_t now = app_period_now();
     if (now == 0u)
     {
         gui_port_sysval_respond_error(request);
@@ -73,7 +50,7 @@ static void get_date(gui_sysval_request_t *request)
 
 static void get_time(gui_sysval_request_t *request)
 {
-    uint32_t now = rtc_now();
+    uint32_t now = app_period_now();
     if (now == 0u)
     {
         gui_port_sysval_respond_error(request);
