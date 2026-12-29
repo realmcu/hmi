@@ -17,7 +17,8 @@
   owning module.
 - Event id ranges used on this product: `0x100` BLE, `0x200` power, `0x300`
   time, `0x400` setting, `0x500` health, `0xA00` user bind, `0xB00` on-demand
-  requests, `0x1100` health data service, `0x1200` IMU.
+  requests, `0x1100` health data service, `0x1200` IMU,
+  `0x1300` device control.
   The watch ranges `0x600` media, `0x700` phone, `0x800` notify, `0x900` OTA,
   `0xC00` record, `0xE00` KWS, `0xF00` VAD and `0x1000` audio are unused on
   this BLE-only, screenless, audio-less product.
@@ -61,6 +62,21 @@ consumers read it with the `app_power_get_*()` getters.
 | Event | Callback | Purpose |
 | --- | --- | --- |
 | `EVT_POWER_VOLTAGE_REQ` (`0x0B02`) | `on_power_voltage_req` | Answer the L2 factory voltage query |
+
+## app_setting
+
+Persistent user settings shared by the protocol layer: language and display
+format are stored in the FlashDB env KVDB and loaded on first access.
+
+### Publish
+
+| Event | Payload | Publish timing |
+| --- | --- | --- |
+| `EVT_SETTING_CHANGED` (`0x0400`) | `uint8_t` setting key id (`APP_SETTING_ID_*`) | A setting was successfully changed and persisted |
+
+### Subscribe
+
+None.
 
 ## app_health
 
@@ -130,12 +146,13 @@ None.
 | Event | Payload | Publish timing |
 | --- | --- | --- |
 | `EVT_TIME_SYNCED` (`0x0300`) | `uint32_t` wall clock sec | After RTC set succeeds |
-| `EVT_USER_BOUND` (`0x0A00`) | none | Bind handshake succeeded |
+| `EVT_USER_BOUND` (`0x0A00`) | none | Bind or login handshake succeeded |
 | `EVT_USER_UNBOUND` (`0x0A01`) | none | Unbind succeeded and stored id deleted |
 | `EVT_HAPTIC_REQUEST` (`0x0B00`) | `uint32_t` packed | Factory command |
 | `EVT_POWER_VOLTAGE_REQ` (`0x0B02`) | none | Factory battery voltage query |
 | `EVT_HEALTH_MEASURE_REQ` (`0x0B01`) | `uint8_t` (`EVT_HEALTH_REQ_*`) | Factory HR start/stop |
 | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `uint8_t` op (`EVT_HEALTH_OP_*`) | Sport sync / today request |
+| `EVT_DEVICE_CONTROL_EXECUTE` (`0x1300`) | `uint8_t` action | Device-control delay timer expired |
 
 ### Subscribe
 
@@ -143,15 +160,17 @@ None.
 | --- | --- | --- |
 | `EVT_BLE_CONN_PARAM` (`0x0102`) | conn_param | Cache latest parameters |
 | `EVT_BLE_DISCONNECTED` (`0x0101`) | conn_param / sport / xfer / debug | Clear cache and abort in-flight sessions |
+| `EVT_USER_BOUND` (`0x0A00`) | settings | Notify phone of device info, feature list and supported languages |
+| `EVT_SETTING_CHANGED` (`0x0400`) | settings | Notify phone when language or display format changes |
 | `EVT_POWER_VOLTAGE_RSP` (`0x0B03`) | factory | Answer the voltage query |
 | `EVT_HEALTH_DATA_RSP` (`0x1101`) | sport | Build sport-sync pages |
 | `EVT_IMU_SAMPLE` (`0x1200`) | debug | Fill the 0x17 6-axis ring buffer / stream |
+| `EVT_DEVICE_CONTROL_EXECUTE` (`0x1300`) | settings | Reboot, power off or factory reset on app_task |
 
 ## Skeleton modules
 
-`app_setting` (`EVT_SETTING_CHANGED`) and `app_notify` (`EVT_NOTIFY_*`) are
-registered placeholders matching the watch layout; neither publishes nor
-subscribes yet.
+`app_notify` (`EVT_NOTIFY_*`) remains a registered placeholder matching the
+watch layout; it neither publishes nor subscribes yet.
 
 ## Single-sided ids
 
@@ -161,4 +180,4 @@ subscribes yet.
 | `EVT_HEALTH_STEPS_UPDATED` / `EVT_HEALTH_HR_UPDATED` | published by health, no subscriber on this screenless product (no UI bridge) |
 | `EVT_IMU_TAP` | published by health worker, no subscriber yet |
 | `EVT_POWER_LEVEL` / `EVT_POWER_CHARGING` | published by power, no subscriber (no UI bridge on screenless band) |
-| `EVT_SETTING_CHANGED` / `EVT_NOTIFY_*` | no publisher or subscriber yet |
+| `EVT_NOTIFY_*` | skeleton `app_notify`; no publisher or subscriber yet |

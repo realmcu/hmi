@@ -14,6 +14,8 @@ typedef struct
     bool hr_measuring;
     bool hr_valid;
     uint8_t bpm;
+    uint32_t hr_sample_ms; /* OS tick of the sample in bpm */
+    bool wear_known;       /* worn is meaningful only while this is set */
     bool worn;
     int last_error;
 } app_health_hrm_state_t;

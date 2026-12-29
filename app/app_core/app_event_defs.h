@@ -127,6 +127,14 @@ enum
                                         *   [0:2] accel x,y,z, 512 LSB = 1 g
                                         *   [3:5] gyro x,y,z, 8.75 mdps/LSB */
     EVT_IMU_TAP              = 0x1201, /* payload: uint8_t, 1 = impact, 2 = double tap */
+
+    /* Device control (0x1300~)
+     *
+     * The L2 0x02/0x34 handler arms a one-shot delay and publishes this from
+     * the timer ISR. Storage cleanup and reset/power-off then run on app_task,
+     * never on the protocol handler task and never in ISR context.
+     */
+    EVT_DEVICE_CONTROL_EXECUTE = 0x1300, /* payload: uint8_t action */
 };
 
 

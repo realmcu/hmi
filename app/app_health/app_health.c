@@ -37,6 +37,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <os_sched.h>
+
 APP_LOG_MODULE_REGISTER(app_health);
 
 /* Both events land on app_task, so these lifecycle flags are serialised. */
@@ -58,6 +60,28 @@ bool app_health_get_heart_rate(uint8_t *bpm, bool *measuring)
     return state.hr_valid;
 }
 
+bool app_health_get_heart_rate_age(uint32_t *age_s)
+{
+    app_health_hrm_state_t state;
+    health_hrm_get_state(&state);
+    if (state.hr_valid && age_s != NULL)
+    {
+        *age_s = ((uint32_t)os_sys_time_get() - state.hr_sample_ms) / 1000u;
+    }
+    return state.hr_valid;
+}
+
+bool app_health_get_wearing(bool *wearing)
+{
+    app_health_hrm_state_t state;
+    health_hrm_get_state(&state);
+    if (state.wear_known && wearing != NULL)
+    {
+        *wearing = state.worn;
+    }
+    return state.wear_known;
+}
+
 void app_health_start_heart_rate(void)
 {
     health_hrm_start_heart_rate();
@@ -75,6 +99,35 @@ void app_health_get_today(health_daily_rollup_t *out)
         return;
     }
     health_worker_get_today(out);
+}
+
+#define HEALTH_FACTORY_STOP_POLLS   50u
+#define HEALTH_FACTORY_STOP_MS      10u
+
+int app_health_factory_reset(void)
+{
+    s_user_bound = false;
+    if (health_worker_init() != 0)
+    {
+        APP_LOGE("factory reset: health worker init failed");
+        return -EBUSY;
+    }
+    health_worker_stop(HEALTH_STOP_DISCARD);
+
+    /* Let the worker observe stop before clearing the store, so no partial
+     * bucket can be flushed after it has been erased. */
+    for (uint32_t i = 0u;
+         i < HEALTH_FACTORY_STOP_POLLS && health_worker_is_running(); i++)
+    {
+        os_delay(HEALTH_FACTORY_STOP_MS);
+    }
+    if (health_worker_is_running())
+    {
+        APP_LOGE("factory reset: health worker did not stop");
+        return -EBUSY;
+    }
+
+    return health_db_clear_all();
 }
 
 void app_health_publish_steps_updated(uint32_t steps)
@@ -177,7 +230,7 @@ static void on_evt_power_low(app_event_id_t id, const void *payload,
     (void)user;
 
     APP_LOGW("EVT_POWER_LOW: stopping health worker + HR");
-    health_worker_stop();
+    health_worker_stop(HEALTH_STOP_FLUSH);
     health_hrm_set_suspended(true);
 }
 

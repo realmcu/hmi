@@ -17,6 +17,7 @@
 #include <trace.h>
 
 #include "app_bt_task.h"
+#include "app_ble_ctrl.h"
 #include "app_log.h"
 #include "app_msg.h"
 #include "app_ota.h"
@@ -36,6 +37,7 @@ static T_SERVER_ID s_ota_info_service_id = 0xFF;
 static volatile bool s_switch_to_ota;
 static volatile bool s_active_reset;
 static volatile uint8_t s_active_reset_mode;
+static volatile bool s_dfu_busy;
 
 T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data)
 {
@@ -117,16 +119,19 @@ T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data)
             break;
 
         case DFU_WRITE_START:
+            s_dfu_busy = true;
             APP_LOGI("OTA start: image 0x%04x, payload %lu",
                      (unsigned)g_dfu_para.ctrl_header.image_id,
                      (unsigned long)g_dfu_para.ctrl_header.payload_len);
             break;
 
         case DFU_WRITE_END:
+            s_dfu_busy = false;
             APP_LOGI("OTA image transferred");
             break;
 
         case DFU_WRITE_FAIL:
+            s_dfu_busy = false;
             if (p_dfu->msg_data.write.length > 0)
             {
                 APP_LOGE("OTA write failed, reason %d", p_dfu->msg_data.write.p_value[0]);
@@ -190,6 +195,25 @@ bool app_ota_take_active_reset_request(uint8_t *mode)
         *mode = s_active_reset_mode;
     }
     return true;
+}
+
+bool app_ota_dfu_is_busy(void)
+{
+    if (!app_ble_ctrl_is_connected())
+    {
+        s_dfu_busy = false;
+    }
+    return s_dfu_busy || s_switch_to_ota || s_active_reset;
+}
+
+bool app_ota_mode_check(void)
+{
+    return s_switch_to_ota;
+}
+
+bool app_ota_reset_check(void)
+{
+    return s_active_reset;
 }
 
 /*

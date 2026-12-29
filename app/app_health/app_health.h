@@ -33,6 +33,14 @@ extern const app_module_t app_health_module;
 /** Latest heart-rate result and whether a measurement is running. */
 bool app_health_get_heart_rate(uint8_t *bpm, bool *measuring);
 
+/** Seconds since the current heart-rate result was sampled. False when there
+ * is no valid result. */
+bool app_health_get_heart_rate_age(uint32_t *age_s);
+
+/** Off-wrist detection by the heart-rate sensor. False means unknown: it is
+ * only evaluated while a heart-rate measurement is running. */
+bool app_health_get_wearing(bool *wearing);
+
 void app_health_start_heart_rate(void);
 void app_health_stop_heart_rate(void);
 
@@ -51,6 +59,15 @@ int app_health_history_commit(void);
 
 /** Forget unconfirmed reads so the next sync restarts at the committed watermark. */
 void app_health_history_reset_uncommitted(void);
+
+/**
+ * @brief  Clear all persisted and in-memory health user data for factory reset.
+ *
+ * Stops the acquisition worker, discards today's RAM rollup, clears the
+ * pedometer TSDB and removes the sync watermark. Returns -EBUSY without
+ * clearing storage if the worker does not stop in time.
+ */
+int app_health_factory_reset(void);
 
 /** Latest accelerometer sample, 512 LSB = 1 g (+/-4 g full scale). */
 bool app_health_get_accel(int16_t xyz[3]);

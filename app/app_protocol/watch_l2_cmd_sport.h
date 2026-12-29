@@ -2,6 +2,7 @@
 #define _WATCH_L2_CMD_SPORT_H_
 
 #include "watch_l2_cmd_ids.h"
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,6 +26,7 @@ extern "C" {
 #define WATCH_L2_SPORT_RECS_MAX         8u
 
 void watch_l2_sport_register(void);
+bool watch_l2_sport_sync_is_active(void);
 
 #ifdef __cplusplus
 }

@@ -18,6 +18,11 @@ bool app_ota_init(void);
 bool app_ota_switch_requested(void);
 bool app_ota_take_switch_request(void);
 
+/* Guard L2 device-control actions while an OTA/DFU operation is active. */
+bool app_ota_dfu_is_busy(void);
+bool app_ota_mode_check(void);
+bool app_ota_reset_check(void);
+
 /* True once the in-app (silent) DFU procedure asked to activate the image.
  * The link is already dropped; the caller resets into the new image. */
 bool app_ota_take_active_reset_request(uint8_t *mode);

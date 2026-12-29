@@ -10,6 +10,8 @@ void app_ble_ctrl_init(void);
 /* Connection tracking, driven by the GAP message handler. */
 void app_ble_ctrl_set_connection(uint8_t conn_id, bool connected);
 bool app_ble_ctrl_is_connected(void);
+/** Request a disconnect of the active BLE control link. */
+bool app_ble_ctrl_disconnect(void);
 
 /* Transport for honey_protocol: send chunks over EVENT notifications,
  * receive CMD writes as one byte stream. app_ble_ctrl_send() only queues the

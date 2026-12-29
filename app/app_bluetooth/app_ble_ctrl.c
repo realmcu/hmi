@@ -123,6 +123,15 @@ bool app_ble_ctrl_is_connected(void)
     return s_connected;
 }
 
+bool app_ble_ctrl_disconnect(void)
+{
+    if (!s_connected || s_conn_id == APP_BLE_CTRL_INVALID_CONN)
+    {
+        return false;
+    }
+    return le_disconnect(s_conn_id) == GAP_CAUSE_SUCCESS;
+}
+
 int app_ble_ctrl_send(const uint8_t *data, uint16_t len)
 {
     if (!s_connected || (data == NULL) || (len == 0u))

@@ -16,6 +16,11 @@ fdb_kvdb_t flashdb_registry_get_env_kvdb(void);
 /* Pedometer TSDB ("pedo" on the fdb_tsdb1 partition). */
 fdb_tsdb_t flashdb_registry_get_pedo_tsdb(void);
 
+#ifdef FDB_USING_BF
+/* Asset big-file store (directory in env KVDB, data in bf_data). */
+fdb_bf_t flashdb_registry_get_asset_bf(void);
+#endif
+
 /* Wall-clock seconds from /dev/rtc0, used as the TSDB time source. */
 fdb_time_t flashdb_get_time(void);
 

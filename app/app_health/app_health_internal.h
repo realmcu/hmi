@@ -55,9 +55,14 @@ int  health_worker_init(void);
  * creation failure. */
 int  health_worker_start(void);
 
-/* Request the worker to stop. Idempotent; the task closes the IMU and
- * deletes itself on its next loop boundary. */
-void health_worker_stop(void);
+typedef enum
+{
+    HEALTH_STOP_FLUSH,
+    HEALTH_STOP_DISCARD,
+} health_stop_mode_t;
+
+/* Request the worker to stop, either flushing or discarding pending data. */
+void health_worker_stop(health_stop_mode_t mode);
 
 /* True from successful start until the worker has completed cleanup. */
 bool health_worker_is_running(void);
@@ -91,6 +96,10 @@ bool health_worker_get_motion(uint32_t ms, int16_t xyz[3]);
  * -------------------------------------------------------------- */
 int health_db_init(void);
 int health_db_append_pedo(health_pedo_record_t *rec);
+
+/* Factory-reset the pedometer TSDB and sync watermark. The worker must be
+ * stopped by the caller before this runs. */
+int health_db_clear_all(void);
 
 /* Publish today's step total (EVT_HEALTH_STEPS_UPDATED); implemented in
  * app_health.c and callable from the worker task. */

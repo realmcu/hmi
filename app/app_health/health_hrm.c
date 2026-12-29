@@ -58,6 +58,10 @@ APP_LOG_MODULE_REGISTER(health_hrm);
 #define HRM_SPOT_WINDOW_MS      60000u
 #define HRM_SPOT_SETTLE_MS      15000u
 
+/* The driver reports "worn" until several polls disagree; trust it only
+ * after it has had time to settle. */
+#define HRM_WEAR_SETTLE_POLLS   3u
+
 typedef struct
 {
     int x;
@@ -236,6 +240,7 @@ static void set_error(int error)
     {
         s_state.hr_valid = false;
         s_state.bpm = 0u;
+        s_state.hr_sample_ms = 0u;
     }
     os_unlock(key);
 }
@@ -249,11 +254,13 @@ static void set_measuring(bool measuring)
 
 static void publish_hr(uint8_t bpm, bool valid)
 {
+    const uint32_t now = (uint32_t)os_sys_time_get();
     const uint32_t key = os_lock();
     const bool changed = s_state.hr_valid != valid ||
                          (valid && s_state.bpm != bpm);
     s_state.hr_valid = valid;
     s_state.bpm = valid ? bpm : 0u;
+    s_state.hr_sample_ms = valid ? now : 0u;
     os_unlock(key);
 
     if (changed && valid)
@@ -262,10 +269,11 @@ static void publish_hr(uint8_t bpm, bool valid)
     }
 }
 
-static void set_worn(bool worn)
+static void set_wear(bool known, bool worn)
 {
     const uint32_t key = os_lock();
-    s_state.worn = worn;
+    s_state.wear_known = known;
+    s_state.worn = known ? worn : false;
     os_unlock(key);
 }
 
@@ -306,7 +314,7 @@ static void hrm_sensor_stop(void)
 }
 
 static void hrm_process_ppg(uint32_t end_ms, bool *trained, uint32_t *phase,
-                            uint32_t *first_valid_ms)
+                            uint32_t *first_valid_ms, uint32_t *wear_polls)
 {
     VC930xDriver *drv = driver_vc930x_get_hdl();
     const int rc = driver_vc930x_interrupt();
@@ -316,7 +324,14 @@ static void hrm_process_ppg(uint32_t end_ms, bool *trained, uint32_t *phase,
     const uint32_t rate_hz = drv->ppg_div ? 20000u / drv->ppg_div : 0u;
     const bool worn = drv->wear_info.wear_status == VCARE_WEAR_STATUS_HOLD;
 
-    set_worn(worn);
+    if (wear_polls != NULL)
+    {
+        (*wear_polls)++;
+        if (*wear_polls >= HRM_WEAR_SETTLE_POLLS)
+        {
+            set_wear(true, worn);
+        }
+    }
     if (!good || !worn)
     {
         if (*trained)
@@ -402,12 +417,14 @@ static void hr_spot(void)
 
     set_measuring(true);
     set_error(0);
+    set_wear(false, false);
     APP_LOGI("HR spot started");
 
     const uint32_t started_ms = (uint32_t)os_sys_time_get();
     uint32_t last_ppg_ms = started_ms;
     uint32_t first_valid_ms = 0u;
     uint32_t phase = 0u;
+    uint32_t wear_polls = 0u;
     bool trained = false;
 
     while (!s_suspended && !s_stop_hr)
@@ -424,7 +441,8 @@ static void hr_spot(void)
         {
             GPIO_ClearINTPendingBit(s_int_pin);
             last_ppg_ms = now;
-            hrm_process_ppg(now, &trained, &phase, &first_valid_ms);
+            hrm_process_ppg(now, &trained, &phase, &first_valid_ms,
+                            &wear_polls);
         }
         os_delay(10u);
     }
@@ -434,6 +452,7 @@ static void hr_spot(void)
     {
         publish_hr(0u, false);
     }
+    set_wear(false, false);
     set_measuring(false);
     s_stop_hr = false;
     s_next_hr_ms = (uint32_t)os_sys_time_get() + HRM_SPOT_PERIOD_MS;
@@ -513,7 +532,7 @@ static void hrm_task(void *param)
 
 int health_hrm_start(void)
 {
-    set_worn(true);
+    set_wear(false, false);
     if (!os_task_create(&s_task, "health_hrm", hrm_task, NULL,
                         HRM_TASK_STACK, HRM_TASK_PRIO))
     {
@@ -534,6 +553,8 @@ void health_hrm_set_suspended(bool suspended)
 
 void health_hrm_start_heart_rate(void)
 {
+    /* A result from before this request must not read as the new one. */
+    publish_hr(0u, false);
     s_hr_requested = true;
 }
 

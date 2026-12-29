@@ -71,6 +71,7 @@ static void       *s_state_mutex;
 
 static bool        s_worker_running;
 static bool        s_stop_requested;
+static bool        s_discard_requested;
 
 static bool        s_accel_valid;
 static bool        s_gyro_valid;
@@ -147,6 +148,14 @@ static bool stop_is_requested(void)
 {
     const uint32_t key = os_lock();
     const bool requested = s_stop_requested;
+    os_unlock(key);
+    return requested;
+}
+
+static bool discard_is_requested(void)
+{
+    const uint32_t key = os_lock();
+    const bool requested = s_discard_requested;
     os_unlock(key);
     return requested;
 }
@@ -336,6 +345,8 @@ static void worker_fn(void *context)
                         health_result_t result =
                             health_algorithm_init(&s_profile, &s_sensor,
                                                   &s_callbacks);
+                        APP_LOGI("health_algorithm_init result=%d",
+                                 (int)result);
                         s_algo_active = (result == HEALTH_OK ||
                                          result == HEALTH_SLEEP_ONLY);
                         if (s_algo_active)
@@ -392,9 +403,16 @@ static void worker_fn(void *context)
         os_delay(HEALTH_IMU_FIFO_POLL_MS);
     }
 
-    /* Stop path: one last flush so partial data is not lost. */
-    if (s_algo_active && health_worker_is_armed())
+    if (discard_is_requested())
     {
+        mutex_take(s_state_mutex);
+        reset_accumulators_locked();
+        mutex_give(s_state_mutex);
+        s_algo_active = false;
+    }
+    else if (s_algo_active && health_worker_is_armed())
+    {
+        /* Stop path: one last flush so partial data is not lost. */
         flush_bucket(true, 0u);
     }
     s_algo_active = false;
@@ -406,6 +424,7 @@ done:
     s_worker_task_handle = NULL;
     const uint32_t key = os_lock();
     s_stop_requested = false;
+    s_discard_requested = false;
     s_worker_running = false;
     os_unlock(key);
     (void)os_task_delete(task_handle);
@@ -431,6 +450,7 @@ int health_worker_start(void)
     }
     s_worker_running = true;
     s_stop_requested = false;
+    s_discard_requested = false;
     os_unlock(key);
 
     if (!os_task_create(&s_worker_task_handle, "health", worker_fn, NULL,
@@ -533,14 +553,29 @@ merge_back:
     mutex_give(s_state_mutex);
 }
 
-void health_worker_stop(void)
+void health_worker_stop(health_stop_mode_t mode)
 {
-    const uint32_t key = os_lock();
-    if (s_worker_running)
+    const bool discard = (mode == HEALTH_STOP_DISCARD);
+    uint32_t key = os_lock();
+    const bool running = s_worker_running;
+    if (running)
     {
         s_stop_requested = true;
+        if (discard)
+        {
+            s_discard_requested = true;
+        }
     }
     os_unlock(key);
+
+    if (!running && discard)
+    {
+        mutex_take(s_state_mutex);
+        reset_accumulators_locked();
+        mutex_give(s_state_mutex);
+        s_algo_active = false;
+        app_health_publish_steps_updated(0u);
+    }
 }
 
 void health_worker_set_armed(bool armed)
