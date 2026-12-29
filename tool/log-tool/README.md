@@ -206,6 +206,29 @@ python3 scripts/tool/log-tool/rtklog.py capture.raw applications/bin/app.trace
 （ConsoleDebugAnalyzer 1.0.2.5 目前只解 FORMAT/DIRECT，不解 lowerstack/patch，也不解
 `secure_boot_failed_line %d` 这类缺参转义符，rtklog.py 按 Windows 版的规则处理）。
 
+### RTL8762D（Bee2 / SBee2）日志
+
+同一个 `rtklog.py` 也支持 Bee2 格式（8762D / SBee2，`TYPE_RTL8762D = 0x21`），按帧头自动切换：
+
+- 帧：`7e <len> <payload(len-2)> [0x20 <19字节时间戳>] 7e`
+- payload：`seq(1) tick16(2) type(1) subtype(1) body`
+  - `0x00 DIRECT`：body 即文本（printf / DBG_DIRECT，8762D 日志绝大多数是这种）
+  - `0x10 FORMAT`：`module(1) fmt_off(2) 0x80 argc(1) args(4*argc)`，`fmt_off` 是 Bee2 平铺
+    trace 文件（`wristband.trace` / `App.trace`，没有 TRACEADR 头）里的字节偏移；
+    只有带 `0x80` 那类会被解码（和工具行为一致）
+  - `0x40 STRING` / `0x30 BDADDR` / `0x50 BINARY`：特殊参数
+- trace：把 8762D 的 `.trace`（平铺字符串表）直接放进 `fmtStrFiles.appTraceFile`（或
+  `--trace-dir`）。`rtklog.py` 会自动识别「TRACEADR 头 / 平铺字符串表」两种 trace 格式；
+  8762D 工程 `wristband/tools/log/log-tool/default.ini` 里有各槽位名称。
+
+```bash
+python3 scripts/tool/log-tool/rtklog.py capture.bin -f <8762d config.json>
+```
+
+验证（2026-12-29）：对 8762D 工程的 3 份 DataFile（`COM10_*.bin`）和 1 份 8762D 板子实抓，
+rtklog.py 与 `ConsoleDebugAnalyzer.out -partNum RTL87X2D` 的输出逐行一致（298 行里 294 行
+完全相同；剩下 4 行是 `%s` 参数为 0xdadadada 时工具打印乱码，我们打印 `!!ERROR!!`）。
+
 ## 常见问题
 
 - `对端口“COM3”的访问被拒绝`：串口被其他工具占用，先关闭占用程序。

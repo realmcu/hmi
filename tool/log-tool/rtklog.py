@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode Realtek RTL87x3G (BB2U) RTK log captures on Linux, Windows and macOS.
+"""Decode Realtek RTK log captures (RTL87x3G / BB2U and Bee2 / RTL8762D).
 
 Usage:
     rtklog.py <capture> [--trace-dir DIR] [-f config.json] [-o out.log]
@@ -51,6 +51,18 @@ SUBTYPE_LOWERSTACK = 0x17
 SUBTYPE_INDEX = 0x18
 SUBTYPE_STACK_INDEX = 0x19
 
+# Bee2 / RTL8762D (SBee2) subtypes (8762D SDK trace.h, T_LOG_SUBTYPE)
+BEE2_SUBTYPE_DIRECT = 0x00
+BEE2_SUBTYPE_FORMAT = 0x10
+BEE2_SUBTYPE_DOWN_MESSAGE = 0x11
+BEE2_SUBTYPE_UP_MESSAGE = 0x12
+BEE2_SUBTYPE_DOWN_SNOOP = 0x20
+BEE2_SUBTYPE_UP_SNOOP = 0x28
+BEE2_SUBTYPE_BDADDR = 0x30
+BEE2_SUBTYPE_STRING = 0x40
+BEE2_SUBTYPE_BINARY = 0x50
+BEE2_SUBTYPE_INDEX = 0x60
+
 # magic byte of "special" parameters (the value in a %s / %b / %llx slot)
 MAGIC_STRING = 0xDA
 MAGIC_BINARY = 0xCD
@@ -86,6 +98,28 @@ class TraceFile:
         return None
 
 
+class FlatTrace:
+    """Bee2 / 8762D trace table: a plain blob of NUL-terminated strings.
+
+    Format string addresses are byte offsets from the start of the table.
+    """
+
+    def __init__(self, path):
+        with open(path, 'rb') as f:
+            self.data = f.read()
+        self.path = path
+        self.start = 0
+        self.end = len(self.data)
+
+    def lookup(self, addr):
+        if 0 <= addr < len(self.data):
+            end = self.data.find(b'\0', addr)
+            if end < 0:
+                end = len(self.data)
+            return self.data[addr:end].decode('latin1')
+        return None
+
+
 class StringTable:
     """Index-based format table parsed from LOG1.h / patch_log.h / stack_patch_log.h."""
 
@@ -116,6 +150,15 @@ def parse_index_header(paths):
         if p and os.path.exists(p):
             t.load(p)
     return t
+
+
+def load_trace_file(path):
+    """Load a TRACEADR trace (RTL87x3G) or a flat Bee2 (8762D) trace blob."""
+    with open(path, 'rb') as f:
+        head = f.read(8)
+    if head == b'TRACEADR':
+        return TraceFile(path)
+    return FlatTrace(path)
 
 
 def load_trace_dir_from_config(cfg_path):
@@ -197,6 +240,7 @@ class Decoder:
         self.uint64s = {}
         self.doubles = {}
         self.bdaddrs = {}
+        self.bee2_strings = []
 
     # -- trace lookup ----------------------------------------------------
     def query_fmt(self, addr):
@@ -259,8 +303,8 @@ class Decoder:
             return '!!ERROR!!'
         return ' '.join('%02X' % b for b in raw)
 
-    def format_message(self, fmt, args):
-        if not args and '%' in fmt:
+    def format_message(self, fmt, args, bee2=False):
+        if not bee2 and not args and '%' in fmt:
             # official decoder prints the format string verbatim when the
             # frame carries no parameters at all
             return fmt
@@ -275,7 +319,10 @@ class Decoder:
                 out.append('%')
                 continue
             if ai >= len(args):
-                # official decoder drops a conversion that has no argument
+                if bee2:
+                    out.append('!!ERROR!!')
+                    continue
+                # RTL87x3G: official decoder drops a conversion without argument
                 continue
             v = args[ai]
             ai += 1
@@ -305,6 +352,14 @@ class Decoder:
     # -- frame decode ----------------------------------------------------
     def decode(self, frames):
         """Yield (timestamp, seq, internal_time, message) tuples."""
+        # RTL87x3G payload byte [4] is the log version (1); Bee2 (RTL8762D)
+        # payload byte [4] is the log type (0x21 = RTL8762D).
+        probe = next((p for p, _ in frames if len(p) >= 6), None)
+        if probe is not None and probe[4] != 1:
+            for item in self.decode_bee2(frames):
+                yield item
+            return
+
         # Collect special parameters first: string/binary/uint64/bdaddr
         # records may be interleaved anywhere relative to log frames.
         for p, _ts in frames:
@@ -376,6 +431,53 @@ class Decoder:
                        '[PATCH] %s' % self.format_message(fmt, args))
 
 
+    def decode_bee2(self, frames):
+        """Decode Bee2 / RTL8762D (SBee2) log frames.
+
+        Bee2 payload:  seq(1) tick16(2) type(1) subtype(1) body
+          subtype 0x00 DIRECT  body = text
+          subtype 0x10 FORMAT  body = module(1) fmt_off(2) 0x80 argc(1) args(4*argc)
+          subtype 0x40 STRING  body = string value (for %s of the next FORMAT)
+          subtype 0x30 BDADDR / 0x50 BINARY  special parameters
+        Format strings live in a flat trace blob addressed by byte offset.
+        """
+        for p, ts in frames:
+            if len(p) < 6:
+                continue
+            seq = p[0]
+            tick = p[2] | (p[3] << 8)
+            itm = '%d' % tick
+            st = p[5]
+
+            if st == BEE2_SUBTYPE_DIRECT:
+                text = p[6:].split(b'\0')[0].decode('utf-8', 'replace')
+                yield ts, seq, itm, text
+
+            elif st == BEE2_SUBTYPE_STRING:
+                self.bee2_strings.append(
+                    p[6:].split(b'\0')[0].decode('utf-8', 'replace'))
+
+            elif st == BEE2_SUBTYPE_BDADDR and len(p) >= 12:
+                self.bdaddrs[0] = p[6:12]
+
+            elif st == BEE2_SUBTYPE_BINARY:
+                self.binaries[0] = p[6:]
+
+            elif st == BEE2_SUBTYPE_FORMAT and len(p) >= 10 and p[9] == 0x80:
+                module = p[6]
+                addr = p[7] | (p[8] << 8)
+                fmt = self.query_fmt(addr)
+                if fmt is None:
+                    continue
+                argc = p[10] if len(p) > 10 else 0
+                args = [struct.unpack('<I', p[k:k + 4])[0]
+                        for k in range(11, 11 + 4 * argc, 4)
+                        if k + 4 <= len(p)]
+                msg = self.format_message(fmt, args, bee2=True)
+                tag = MODULE_NAMES.get(module, 'UNKNOWN')
+                yield ts, seq, itm, '[%s] %s' % (tag, msg)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description='Decode RTL87x3G (BB2U) RTK log captures.')
@@ -394,7 +496,7 @@ def main(argv=None):
 
     def add_trace(p):
         try:
-            t = TraceFile(p)
+            t = load_trace_file(p)
         except Exception:
             return
         if t.path not in seen:
@@ -449,8 +551,12 @@ def main(argv=None):
 
     out_lines = []
     for n, (ts, seq, itm, msg) in enumerate(dec.decode(parse_frames(buf)), 1):
-        out_lines.append('%07d  %s  %03d  %s  %s'
-                         % (n, ts if ts else '-', seq, itm, msg))
+        if itm.isdigit():
+            out_lines.append('%07d  %s  %03d %5d %s'
+                             % (n, ts if ts else '-', seq, int(itm), msg))
+        else:
+            out_lines.append('%07d  %s  %03d  %s  %s'
+                             % (n, ts if ts else '-', seq, itm, msg))
 
     text = '\n'.join(out_lines) + ('\n' if out_lines else '')
     if args.output:
