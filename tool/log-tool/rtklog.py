@@ -3,6 +3,7 @@
 
 Usage:
     rtklog.py <capture> [--trace-dir DIR] [-f config.json] [-o out.log]
+    rtklog.py -p /dev/ttyUSB1 [-b 2000000] -f config.json [-o out.log] [--bin cap.bin]
     rtklog.py <capture> applications/bin/app.trace      (app level only)
 
 <capture> is either a raw serial capture ("cat /dev/ttyUSB1", no timestamps) or
@@ -16,11 +17,13 @@ Pure Python 3 (stdlib only), no third-party dependencies.
 """
 
 import argparse
+import datetime
 import json
 import os
 import re
 import struct
 import sys
+import time
 
 # --------------------------------------------------------------------------
 # module names (MODULE_ID of RTL87x3G, see SDK trace.h)
@@ -480,11 +483,184 @@ class Decoder:
                 tag = MODULE_NAMES.get(module, 'UNKNOWN')
                 yield ts, seq, itm, '[%s] %s' % (tag, msg)
 
+    # -- HCI snoop (for .cfa / btsnoop output) ----------------------------
+    @staticmethod
+    def _is_bee2(frames):
+        probe = next((p for p, _ in frames if len(p) >= 6), None)
+        return probe is not None and probe[4] != 1
+
+    def extract_snoop(self, frames):
+        """Return [(ts_string, flags, hci_bytes)] for the snoop frames.
+
+        flags: 0x02 = host -> controller (command/data), 0x03 = controller -> host.
+        RTL87x3G: subtype 0x15 (down) / 0x16 (up), data after tick(4).
+        Bee2:     subtype 0x24 (down) / 0x2c (up) (also 0x20 / 0x28),
+                  body = module(0x3d) len(1) flags(1) hci bytes.
+        """
+        bee2 = self._is_bee2(frames)
+        out = []
+        for p, ts in frames:
+            if len(p) < 12:
+                continue
+            st = p[5]
+            if not bee2:
+                if st == 0x15:
+                    out.append((ts, 0x02, p[10:]))
+                elif st == 0x16:
+                    out.append((ts, 0x03, p[10:]))
+            else:
+                if st in (0x20, 0x24):
+                    out.append((ts, 0x02, p[9:]))
+                elif st in (0x28, 0x2c):
+                    out.append((ts, 0x03, p[9:]))
+        return out
+
+
+_TS_RE = re.compile(r'^(\d\d)-(\d\d)#(\d\d):(\d\d):(\d\d)\.(\d{3})$')
+
+
+def btsnoop_timestamp(ts_str, year):
+    """Convert "MM-DD#HH:MM:SS.mmm" to btsnoop microseconds since year 0."""
+    m = _TS_RE.match(ts_str or '')
+    if not m:
+        return 0
+    mo, da, hh, mi, ss, ms = (int(x) for x in m.groups())
+    try:
+        d = datetime.date(year, mo, da)
+    except ValueError:
+        return 0
+    days = d.toordinal() + 365          # 0000-01-01 is day 0 (year 0 is leap)
+    return ((days * 86400 + hh * 3600 + mi * 60 + ss) * 1000000
+            + ms * 1000)
+
+
+def write_cfa(path, snoop_records, year):
+    """Write a btsnoop (HCI UART, H4) .cfa file from extract_snoop() output."""
+    with open(path, 'wb') as f:
+        f.write(b'btsnoop\0')
+        f.write(struct.pack('>II', 1, 1002))   # version 1, HCI UART (H4)
+        for ts_str, flags, data in snoop_records:
+            us = btsnoop_timestamp(ts_str, year)
+            f.write(struct.pack('>IIIIq', len(data), len(data), flags, 0, us))
+            f.write(data)
+
+
+class LiveParser:
+    """Incremental 0x7e-framed parser for a live serial stream (no timestamps)."""
+
+    def __init__(self):
+        self.buf = bytearray()
+
+    def feed(self, data):
+        self.buf.extend(data)
+        frames = []
+        b = self.buf
+        n = len(b)
+        pos = b.find(b'\x7e')
+        while 0 <= pos and pos + 2 < n:
+            ln = b[pos + 1]
+            if ln < 4:
+                pos = b.find(b'\x7e', pos + 1)
+                continue
+            end = pos + ln
+            if end >= n:
+                break                      # wait for more bytes
+            if b[end] == 0x7e:
+                frames.append(bytes(b[pos + 2:end]))
+                pos = end
+                continue
+            pos = b.find(b'\x7e', pos + 1)
+        if pos < 0:
+            b.clear()
+        elif pos > 0:
+            del b[:pos]
+        return frames
+
+
+def format_line(n, ts, seq, itm, msg):
+    if itm.isdigit():
+        return '%07d  %s  %03d %5d %s' % (n, ts if ts else '-', seq,
+                                          int(itm), msg)
+    return '%07d  %s  %03d  %s  %s' % (n, ts if ts else '-', seq, itm, msg)
+
+
+def run_live(dec, args):
+    """Decode a serial port in real time (needs pyserial)."""
+    try:
+        import serial
+    except ImportError:
+        sys.exit('live mode needs pyserial: pip install pyserial')
+
+    ser = serial.Serial(args.port, args.baud, timeout=0.2)
+    framer = LiveParser()
+    logf = open(args.output, 'w', encoding='utf-8') if args.output else None
+    binf = open(args.bin, 'wb') if args.bin else None
+    cfaf = None
+    if args.cfa:
+        cfaf = open(args.cfa, 'wb')
+        cfaf.write(b'btsnoop\0')
+        cfaf.write(struct.pack('>II', 1, 1002))
+    year = datetime.date.today().year
+    n = 0
+    first = True
+    t0 = time.time()
+    try:
+        while True:
+            if args.seconds and time.time() - t0 >= args.seconds:
+                break
+            chunk = ser.read(4096)
+            if not chunk:
+                continue
+            now = datetime.datetime.now()
+            ts19 = '%s.%03d(' % (now.strftime('%m-%d#%H:%M:%S'),
+                                 now.microsecond // 1000)
+            ts = ts19[:-1]
+            for payload in framer.feed(chunk):
+                if binf is not None:
+                    if first:
+                        binf.write(b'\x7e')
+                        first = False
+                    binf.write(bytes([len(payload) + 2]) + payload
+                               + b' ' + ts19.encode() + b'\x7e')
+                for item in dec.decode([(payload, ts)]):
+                    n += 1
+                    line = format_line(n, *item)
+                    if not args.quiet:
+                        print(line, flush=True)
+                    if logf:
+                        logf.write(line + '\n')
+                        logf.flush()
+                if cfaf is not None:
+                    for tss, flags, data in dec.extract_snoop([(payload, ts)]):
+                        us = btsnoop_timestamp(tss, year)
+                        cfaf.write(struct.pack('>IIIIq', len(data), len(data),
+                                               flags, 0, us) + data)
+                        cfaf.flush()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        ser.close()
+        for f in (logf, binf, cfaf):
+            if f:
+                f.close()
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description='Decode RTL87x3G (BB2U) RTK log captures.')
-    ap.add_argument('capture', help='raw capture or DebugAnalyzer .bin')
+        description='Decode RTL87x3G (BB2U) / Bee2 (RTL8762D) RTK log captures.')
+    ap.add_argument('capture', nargs='?',
+                    help='raw capture or DebugAnalyzer .bin')
+    ap.add_argument('-p', '--port',
+                    help='serial port for live decoding (e.g. /dev/ttyUSB1, COM3)')
+    ap.add_argument('-b', '--baud', type=int, default=2000000,
+                    help='serial baud rate for -p (default 2000000)')
+    ap.add_argument('--bin',
+                    help='(live) save the raw stream as a DebugAnalyzer .bin '
+                         '(frames with host timestamps)')
+    ap.add_argument('--seconds', type=float,
+                    help='(live) stop after N seconds (default: until Ctrl+C)')
+    ap.add_argument('-q', '--quiet', action='store_true',
+                    help='(live) do not print decoded lines to stdout')
     ap.add_argument('app_trace', nargs='?',
                     help='app trace (platformTraceFile); optional')
     ap.add_argument('-f', '--config',
@@ -492,6 +668,8 @@ def main(argv=None):
     ap.add_argument('--trace-dir', action='append', default=[],
                     help='directory with *.trace / LOG1.h (repeatable)')
     ap.add_argument('-o', '--output', help='write decoded log to file')
+    ap.add_argument('--cfa',
+                    help='write HCI snoop frames as a btsnoop .cfa file')
     args = ap.parse_args(argv)
 
     traces = []
@@ -549,6 +727,13 @@ def main(argv=None):
                   parse_index_header(patch_files),
                   parse_index_header(stack_files))
 
+    if args.port:
+        run_live(dec, args)
+        return
+
+    if not args.capture:
+        ap.error('a capture file or -p/--port is required')
+
     with open(args.capture, 'rb') as f:
         buf = f.read()
 
@@ -567,6 +752,15 @@ def main(argv=None):
             f.write(text)
     else:
         sys.stdout.write(text)
+
+    if args.cfa:
+        try:
+            year = datetime.date.fromtimestamp(
+                os.path.getmtime(args.capture)).year
+        except OSError:
+            year = datetime.date.today().year
+        records = dec.extract_snoop(parse_frames(buf))
+        write_cfa(args.cfa, records, year)
 
 
 if __name__ == '__main__':

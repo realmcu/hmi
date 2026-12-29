@@ -188,6 +188,8 @@ ConsoleDebugAnalyzer / DebugAnalyzer，Linux、Windows、macOS 都能跑。支�
   （patch_log.h / stack_patch_log.h 索引的 `[PATCH]`/`[BOOT]` 日志）
 - 特殊参数：`%s` 字符串 / BDADDR、`%b` 二进制、`%llx` UINT64（0x01/0x00/0x02/0x04 帧）
 - 输入可以是 `cat` 的裸串口数据，也可以是 ConsoleDebugAnalyzer/DebugAnalyzer 写的带时间戳 `.bin`
+- HCI snoop（87x3G 的 `0x15/0x16`、8762D 的 `0x24/0x2c` 帧）可以 `--cfa out.cfa` 输出成 btsnoop
+  （HCI UART/H4，datalink 1002）文件，Wireshark / btsnoop 可打开
 
 ```bash
 # 全量解码：用和 ConsoleDebugAnalyzer 同格式的 config.json（fmtStrFiles），
@@ -199,7 +201,19 @@ python3 scripts/tool/log-tool/rtklog.py capture.bin --trace-dir /path/to/trace
 
 # 只有 applications/bin/app.trace 时，只解 App 层（和旧版 rtklog.py 行为一致）
 python3 scripts/tool/log-tool/rtklog.py capture.raw applications/bin/app.trace
+
+# 同时导出 HCI snoop 的 btsnoop 文件（.cfa）
+python3 scripts/tool/log-tool/rtklog.py capture.bin -f config.json -o out.log --cfa out.cfa
+
+# 实时解析串口（需要 pyserial；Linux 用 /dev/ttyUSB1，Windows 用 COM3）
+python3 scripts/tool/log-tool/rtklog.py -p /dev/ttyUSB1 -b 2000000 -f config.json \
+    -o live.log --bin live.bin --cfa live.cfa
 ```
+
+实时模式（`-p PORT`）等价于原版工具的抓取功能：边收边解码并打印/写 `-o` 日志、
+`--bin` 按原版格式保存带主机时间戳的 `.bin`（可以再喂回 `rtklog.py` 或 DebugAnalyzer 回放）、
+`--cfa` 存 btsnoop；`-b` 波特率默认 2000000，`--seconds N` 限时，`-q` 关闭 stdout 输出，
+默认 Ctrl+C 停止。
 
 闭环验证（2026-12-29）：同一份 8783G 抓包，rtklog.py 解出的 645 行（seq / 时间 / 模块 /
 文本）与 Windows DebugAnalyzer 4.2.2.6 的解码结果逐行一致；8773G 的抓包回放也一致
