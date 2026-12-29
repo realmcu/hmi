@@ -322,10 +322,11 @@ static void on_bind_confirm_request(app_event_id_t id, const void *payload,
                                     size_t len, void *user)
 {
     (void)id;
-    (void)payload;
-    (void)len;
     (void)user;
-    publish_str("system/bind_request", "1");
+    /* payload: 1 = super bind (privileged replace), 0 = normal bind. */
+    const uint8_t is_super =
+        (payload != NULL && len == sizeof(uint8_t)) ? *(const uint8_t *)payload : 0u;
+    publish_str("system/bind_request", is_super != 0u ? "2" : "1");
 }
 
 static void on_bind_confirm_cleared(app_event_id_t id, const void *payload,
