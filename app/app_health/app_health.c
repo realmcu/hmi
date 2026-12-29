@@ -297,7 +297,9 @@ int app_health_factory_reset(void)
         return -EBUSY;
     }
 
-    return health_db_clear_all();
+    const int workout_rc = health_workout_factory_reset();
+    const int rc = health_db_clear_all();
+    return rc != 0 ? rc : workout_rc;
 }
 
 /* Steady-state pedometer updates are limited to 1 Hz by health_worker, while
@@ -374,6 +376,7 @@ static void on_evt_user_unbound(app_event_id_t id, const void *payload,
     APP_LOGW("EVT_USER_UNBOUND — stopping worker + clearing today totals");
     s_user_bound = false;
     health_worker_stop(HEALTH_STOP_DISCARD);
+    health_workout_discard();
     if (health_worker_hide_history() != 0)
     {
         APP_LOGE("could not hide the previous user's activity");
@@ -455,10 +458,11 @@ static void on_evt_power_low(app_event_id_t id, const void *payload,
 {
     (void)id; (void)payload; (void)len; (void)user;
     APP_LOGW("EVT_POWER_LOW — stopping health worker");
-    health_worker_stop(HEALTH_STOP_FLUSH);
     uint32_t key = os_lock();
     s_low_power = true;
     os_unlock(key);
+    health_workout_end_for_power();
+    health_worker_stop(HEALTH_STOP_FLUSH);
     health_hrm_set_suspended(true);
 }
 
@@ -517,6 +521,7 @@ static void on_health_data_req(app_event_id_t id, const void *payload,
         app_health_history_reset_uncommitted_domain(APP_HEALTH_DOMAIN_SLEEP);
         app_health_history_reset_uncommitted_domain(APP_HEALTH_DOMAIN_HR);
         app_health_history_reset_uncommitted_domain(APP_HEALTH_DOMAIN_SPO2);
+        app_health_history_reset_uncommitted_domain(APP_HEALTH_DOMAIN_WORKOUT);
         break;
     case APP_HEALTH_OP_COUNT:
         status = (int16_t)app_health_history_pending_count_domain(domain,
@@ -612,6 +617,11 @@ static int health_init(void)
         APP_LOGE("health_db_init failed");
         return -1;
     }
+    if (health_workout_init() != 0)
+    {
+        APP_LOGE("workout engine not started");
+    }
+
     if (health_worker_init() != 0)
     {
         APP_LOGE("health_worker_init failed");

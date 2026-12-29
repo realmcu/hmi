@@ -4,9 +4,9 @@
  * Wire authority: HoneyProtocol docs/protocol/0x05-data.rst.
  *
  * Implemented here:
- *   - 0x00/0x01/0x02/0x03/0x05 history request -> 0x40 snapshot counts,
- *     data pages 0x21 activity / 0x22 sleep / 0x23 heart rate / 0x25 SpO2,
- *     0x41 completion, 0x42 phone acknowledgement and per-domain commit.
+ *   - 0x00/0x01/0x02/0x03/0x05/0x0A history request -> 0x40 snapshot counts,
+ *     data pages 0x21 activity / 0x22 sleep / 0x23 heart rate / 0x25 SpO2 /
+ *     0x2A workout summary, 0x41 completion, 0x42 acknowledgement and commit.
  *   - Multi-domain sync session state (count / transfer / wait-ACK / commit)
  *     exposed through watch_l2_health_get_sync_overview().
  *   - 0x0B device capability request -> 0x2B TLV capability list.
@@ -15,8 +15,8 @@
  *     minute all day).
  *
  * Unsupported history domains (blood pressure, HRV, stress, temperature,
- * glucose, sport summary) are not stored by this firmware and return an
- * empty 0x40 followed by 0x41 result 0x00 count 0.
+ * glucose) are not stored by this firmware and return an empty 0x40 followed
+ * by 0x41 result 0x00 count 0.
  */
 
 #include "watch_l2_cmd_health.h"
@@ -43,6 +43,8 @@
 
 #define HEALTH_SYNC_DOMAIN_COUNT  WATCH_L2_HEALTH_DOMAIN_COUNT
 #define HEALTH_SYNC_REC_MAX_SIZE  18u
+/* Workout summaries are wider on the wire than in the 18-byte store. */
+#define HEALTH_SYNC_WORKOUT_WIRE  31u
 #define HEALTH_SYNC_PAGE_MAX      \
     (3u + WATCH_L2_HEALTH_RECS_MAX * HEALTH_SYNC_REC_MAX_SIZE)
 #define HEALTH_SYNC_ACK_TIMEOUT_MS 10000u
@@ -77,7 +79,8 @@ typedef struct
     uint8_t req_key;                /* 0x05 request key */
     uint8_t data_key;               /* 0x05 data key */
     app_health_domain_t domain;
-    uint8_t record_size;
+    uint8_t record_size;            /* as read from app_health */
+    uint8_t wire_size;
 } health_domain_desc_t;
 
 static const health_domain_desc_t s_domain_desc[HEALTH_SYNC_DOMAIN_COUNT] =
@@ -87,11 +90,13 @@ static const health_domain_desc_t s_domain_desc[HEALTH_SYNC_DOMAIN_COUNT] =
         WATCH_L2_HEALTH_KEY_ACTIVITY,
         APP_HEALTH_DOMAIN_PEDO,
         sizeof(health_pedo_record_t),
+        sizeof(health_pedo_record_t),
     },
     {
         WATCH_L2_HEALTH_KEY_SLEEP_REQ,
         WATCH_L2_HEALTH_KEY_SLEEP,
         APP_HEALTH_DOMAIN_SLEEP,
+        sizeof(health_sleep_record_t),
         sizeof(health_sleep_record_t),
     },
     {
@@ -99,12 +104,21 @@ static const health_domain_desc_t s_domain_desc[HEALTH_SYNC_DOMAIN_COUNT] =
         WATCH_L2_HEALTH_KEY_HR,
         APP_HEALTH_DOMAIN_HR,
         sizeof(health_hr_record_t),
+        sizeof(health_hr_record_t),
     },
     {
         WATCH_L2_HEALTH_KEY_SPO2_REQ,
         WATCH_L2_HEALTH_KEY_SPO2,
         APP_HEALTH_DOMAIN_SPO2,
         sizeof(health_spo2_record_t),
+        sizeof(health_spo2_record_t),
+    },
+    {
+        WATCH_L2_HEALTH_KEY_WORKOUT_REQ,
+        WATCH_L2_HEALTH_KEY_WORKOUT,
+        APP_HEALTH_DOMAIN_WORKOUT,
+        sizeof(app_workout_record_t),
+        HEALTH_SYNC_WORKOUT_WIRE,
     },
 };
 
@@ -541,7 +555,7 @@ static bool health_flush_page(void)
     }
 
     const health_domain_desc_t *desc = &s_domain_desc[s_page_domain];
-    s_page[0] = desc->record_size;
+    s_page[0] = desc->wire_size;
     put_u16(&s_page[1], s_page_count);
     const bool ok = health_send(desc->data_key, s_page, s_page_pos);
     if (!ok)
@@ -557,6 +571,34 @@ static bool health_flush_page(void)
     s_page_count = 0u;
     s_page_domain = HEALTH_SYNC_NONE_DOMAIN;
     return true;
+}
+
+static uint32_t get_le24(const uint8_t in[3])
+{
+    return (uint32_t)in[0] | ((uint32_t)in[1] << 8) | ((uint32_t)in[2] << 16);
+}
+
+/* 0x05 0x2A and 0x11 0x64 share this layout; missing values are all ones. */
+uint16_t watch_l2_health_encode_workout(const app_workout_record_t *record,
+                                        uint8_t *out)
+{
+    const uint32_t steps = get_le24(record->steps);
+    const uint32_t distance = get_le24(record->distance_m);
+
+    put_u32(&out[0], record->start_ts);
+    put_u32(&out[4], record->start_ts);
+    put_u32(&out[8], record->start_ts + record->total_s);
+    out[12] = record->mode;
+    put_u16(&out[13], record->active_s);
+    put_u16(&out[15], record->total_s);
+    put_u32(&out[17], steps == APP_WORKOUT_MISSING_U24 ? UINT32_MAX : steps);
+    put_u32(&out[21],
+            distance == APP_WORKOUT_MISSING_U24 ? UINT32_MAX : distance);
+    put_u32(&out[25], record->calories_dkcal == APP_WORKOUT_MISSING_U16
+            ? UINT32_MAX : record->calories_dkcal);
+    out[29] = record->hr_avg == 0u ? 0xFFu : record->hr_avg;
+    out[30] = 0u; /* detail_flags: no sample track */
+    return HEALTH_SYNC_WORKOUT_WIRE;
 }
 
 static uint16_t health_encode_record(uint8_t domain_idx, uint8_t *out,
@@ -616,6 +658,12 @@ static uint16_t health_encode_record(uint8_t domain_idx, uint8_t *out,
             out[6] = record.min_pct;
             return 7u;
         }
+    case WATCH_L2_HEALTH_DOMAIN_WORKOUT:
+        {
+            app_workout_record_t record;
+            memcpy(&record, raw, sizeof(record));
+            return watch_l2_health_encode_workout(&record, out);
+        }
     default:
         return 0u;
     }
@@ -649,7 +697,8 @@ static void sync_read_advance(void)
 
     if (s_page_count > 0u &&
         (s_page_domain != (uint8_t)idx ||
-         s_page_count >= WATCH_L2_HEALTH_RECS_MAX))
+         s_page_count >= WATCH_L2_HEALTH_RECS_MAX ||
+         s_page_pos + s_domain_desc[idx].wire_size > HEALTH_SYNC_PAGE_MAX))
     {
         if (!health_flush_page())
         {
@@ -978,7 +1027,7 @@ static void on_health_data_rsp(app_event_id_t id, const void *payload,
 
                 const uint16_t encoded =
                     health_encode_record(idx, &s_page[s_page_pos], &rsp[8]);
-                if (encoded != expected)
+                if (encoded != s_domain_desc[idx].wire_size)
                 {
                     s_sync_failed = true;
                     s_domain_read[idx] = s_domain_pending[idx];

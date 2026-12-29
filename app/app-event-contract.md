@@ -153,6 +153,9 @@ responses it needs for L2 replies.
 | app_protocol | `EVT_IMU_SAMPLE` (`0x1200`) | `on_imu_sample` | Fill the 0x17 20-sample window / stream batch |
 | app_protocol | `EVT_NOTIFY_FIND_WATCH_TIMEOUT` (`0x1400`) | `on_find_watch_timeout` | Stop the find-watch vibration and send 0x31 on timeout |
 | app_protocol | `EVT_MEASURE_TICK` (`0x1500`) | `on_measure_tick` | Push 0x06 / 0x10 / 0x29 realtime heart rate or SpO2 while a measurement is active |
+| app_protocol | `EVT_WORKOUT_UPDATED` (`0x0504`) | `on_workout_updated` | Push the 0x11 0x63 live frame |
+| app_protocol | `EVT_WORKOUT_SAVED` (`0x0506`) | `on_workout_saved` | Send the 0x11 0x64 end report |
+| app_protocol | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` (workout) | Drop the live-data subscription |
 
 ## app_health
 
@@ -168,6 +171,9 @@ low battery and starts again once `EVT_POWER_LEVEL` reaches 25%.
 | app_health | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `uint8_t` bpm, 0 when no valid result | Any health state change: HR value, wear state, reading status, sensor state |
 | app_health | `EVT_HEALTH_SPO2_UPDATED` (`0x0502`) | `uint8_t` percent | SpO2 spot measurement produced a new percentage |
 | app_health | `EVT_HEALTH_ALERT` (`0x0503`) | `uint8_t[3]`: `[0]` 0x02 setting key (0x41 HR / 0x51 SpO2), `[1]` 1 = high / 0 = low, `[2]` measured value | HR or SpO2 reading crosses an enabled alert threshold inside its configured time window |
+| app_health | `EVT_WORKOUT_UPDATED` (`0x0504`) | `uint8_t` `APP_WORKOUT_CHANGE_*` bits; read via `app_workout_get()` | Session state, metrics, candidate or settings changed; 1 Hz while a session runs |
+| app_health | `EVT_WORKOUT_ENDED` (`0x0505`) | `app_workout_end_t` (20 B) | A session finished, before its summary is stored |
+| app_health | `EVT_WORKOUT_SAVED` (`0x0506`) | `app_workout_end_t` (20 B), `saved` = 1 when stored | After the ended session was stored, or dropped for being under 10 s |
 | app_health | `EVT_HEALTH_DATA_RSP` (`0x1101`) | 28 bytes: `[0]` op, `[1:2]` status `int16`, `[3:6]` count `uint32`, `[7]` data length, `[8:25]` record, or today `[8:11]` steps / `[12:15]` distance / `[16:19]` calories / `[20:21]` active minutes / `[22]` HR bpm / `[23:26]` HR ts | Answering `EVT_HEALTH_DATA_REQ` |
 | app_health | `EVT_IMU_SAMPLE` (`0x1200`) | `int16_t[6]` accel x/y/z (512 LSB/g), gyro x/y/z (8.75 mdps/LSB) | Once per drained gsensor sample while the health worker is running; gyro axes are zero on the 3-axis SC7A20-A board |
 
@@ -185,6 +191,7 @@ low battery and starts again once `EVT_POWER_LEVEL` reaches 25%.
 | app_health | `EVT_TIME_DAY_CHANGED` (`0x0303`) | `on_evt_time_day_changed` | Restart the day's cumulative total |
 | app_health | `EVT_HEALTH_MEASURE_REQ` (`0x0B01`) | `on_evt_health_measure_req` | Start/stop the heart-rate service |
 | app_health | `EVT_HEALTH_DATA_REQ` (`0x1100`) | `on_health_data_req` | Serve multi-domain history records / today's rollup over the bus |
+| app_health | `EVT_WORKOUT_ENDED` (`0x0505`) | `on_workout_ended` | Store the summary outside the caller's thread |
 
 ## app_media
 
@@ -374,6 +381,7 @@ None.
 | ui_sysval | `EVT_HEALTH_STEPS_UPDATED` (`0x0500`) | `on_health_updated` | Steps/distance/calories keys |
 | ui_sysval | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `on_health_hr_updated` | Re-reads and publishes heart-rate, wearing, reading-status and sensor-state keys |
 | ui_sysval | `EVT_HEALTH_SPO2_UPDATED` (`0x0502`) | `on_health_spo2_updated` | Re-reads and publishes the SpO2 value and status keys |
+| ui_sysval | `EVT_WORKOUT_UPDATED` (`0x0504`) | `on_workout_updated` | `workout/*` keys |
 | ui_sysval | `EVT_BLE_CONNECTED` (`0x0100`) | `on_ble_connected` | Connectivity key |
 | ui_sysval | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` | Connectivity key |
 | ui_sysval | `EVT_MEDIA_STATE_CHANGED` (`0x0600`) | `on_media_state` | Playback state key |

@@ -74,6 +74,12 @@ enum
                                         *       0x51 SpO2)
                                         *   [1] 1 = high threshold, 0 = low
                                         *   [2] measured value */
+    /* Workout session (app_workout.h). UPDATED is state, metric, candidate or
+     * setting news; ENDED asks app_health to store the summary; SAVED follows
+     * once it has, or has refused to. */
+    EVT_WORKOUT_UPDATED      = 0x0504, /* payload: uint8_t APP_WORKOUT_CHANGE_* */
+    EVT_WORKOUT_ENDED        = 0x0505, /* payload: app_workout_end_t */
+    EVT_WORKOUT_SAVED        = 0x0506, /* payload: app_workout_end_t */
 
     /* Media (0x600~) */
     EVT_MEDIA_STATE_CHANGED  = 0x0600, /* payload: uint8_t (app_media_state_t) */

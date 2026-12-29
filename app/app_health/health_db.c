@@ -12,6 +12,9 @@
  * Keeping the domains separate avoids cross-domain timestamp collisions and
  * lets each type page/commit independently through CMD 0x05.
  *
+ * Workout summaries are not a TSDB: the history calls hand that domain over to
+ * health_workout_log.c.
+ *
  * Today's running totals are not stored separately: health_worker rebuilds
  * them from the pedometer records.
  *
@@ -606,6 +609,10 @@ int app_health_history_read_domain(app_health_domain_t domain,
     {
         return -EINVAL;
     }
+    if (domain == APP_HEALTH_DOMAIN_WORKOUT)
+    {
+        return health_workout_log_read(out, out_size);
+    }
     const int idx = domain_index(domain);
     if (idx < 0)
     {
@@ -644,6 +651,10 @@ int app_health_history_read_domain(app_health_domain_t domain,
 
 int app_health_history_commit_domain(app_health_domain_t domain)
 {
+    if (domain == APP_HEALTH_DOMAIN_WORKOUT)
+    {
+        return health_workout_log_commit();
+    }
     const int idx = domain_index(domain);
     if (idx < 0)
     {
@@ -676,6 +687,11 @@ int app_health_history_commit_domain(app_health_domain_t domain)
 
 void app_health_history_reset_uncommitted_domain(app_health_domain_t domain)
 {
+    if (domain == APP_HEALTH_DOMAIN_WORKOUT)
+    {
+        health_workout_log_reset_uncommitted();
+        return;
+    }
     const int idx = domain_index(domain);
     if (idx < 0)
     {
@@ -766,6 +782,11 @@ int health_db_clear_all(void)
         rc = -EIO;
     }
     db_unlock();
+    if (health_workout_log_clear() != 0)
+    {
+        APP_LOGE("factory reset: workout log not cleared");
+        rc = -EIO;
+    }
 
     memset(s_cursors, 0, sizeof(s_cursors));
     memset(s_pending_cache, 0, sizeof(s_pending_cache));
@@ -796,6 +817,10 @@ int app_health_history_pending_count_domain(app_health_domain_t domain,
         return -EINVAL;
     }
     *out_count = 0u;
+    if (domain == APP_HEALTH_DOMAIN_WORKOUT)
+    {
+        return health_workout_log_pending(out_count);
+    }
 
     const int idx = domain_index(domain);
     if (idx < 0)
@@ -842,6 +867,10 @@ int app_health_history_pending_count_domain(app_health_domain_t domain,
 
 size_t app_health_history_record_size(app_health_domain_t domain)
 {
+    if (domain == APP_HEALTH_DOMAIN_WORKOUT)
+    {
+        return sizeof(app_workout_record_t);
+    }
     const int idx = domain_index(domain);
     return (idx < 0) ? 0u : s_domain_desc[idx].record_size;
 }
@@ -878,6 +907,10 @@ int app_health_history_get_domain_overview(app_health_domain_t domain,
         return -EINVAL;
     }
     memset(out, 0, sizeof(*out));
+    if (domain == APP_HEALTH_DOMAIN_WORKOUT)
+    {
+        return health_workout_log_overview(out);
+    }
 
     const int idx = domain_index(domain);
     if (idx < 0)

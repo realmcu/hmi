@@ -162,6 +162,7 @@ void app_health_history_reset_uncommitted(void);
  *   APP_HEALTH_DOMAIN_SLEEP -> health_sleep_record_t (8 B)
  *   APP_HEALTH_DOMAIN_HR    -> health_hr_record_t    (5 B)
  *   APP_HEALTH_DOMAIN_SPO2  -> health_spo2_record_t  (7 B)
+ *   APP_HEALTH_DOMAIN_WORKOUT -> app_workout_record_t (18 B, app_workout.h)
  */
 int app_health_history_pending_count_domain(app_health_domain_t domain,
                                             uint32_t *out_count);

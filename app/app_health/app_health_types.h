@@ -103,6 +103,7 @@ typedef enum
     APP_HEALTH_DOMAIN_SLEEP = 0x02,
     APP_HEALTH_DOMAIN_HR    = 0x03,
     APP_HEALTH_DOMAIN_SPO2  = 0x05,
+    APP_HEALTH_DOMAIN_WORKOUT = 0x0A, /* KV log, not a TSDB */
 } app_health_domain_t;
 
 /* Read-only per-domain view backing the sync overview. All timestamps are

@@ -2,6 +2,7 @@
 #define _WATCH_L2_CMD_HEALTH_H_
 
 #include "watch_l2_cmd_ids.h"
+#include "app_workout.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -18,11 +19,13 @@ extern "C" {
 #define WATCH_L2_HEALTH_KEY_SLEEP_REQ    0x02u
 #define WATCH_L2_HEALTH_KEY_HR_REQ       0x03u
 #define WATCH_L2_HEALTH_KEY_SPO2_REQ     0x05u
+#define WATCH_L2_HEALTH_KEY_WORKOUT_REQ  0x0Au
 #define WATCH_L2_HEALTH_KEY_DEVICE_INFO_REQ 0x0Bu
 #define WATCH_L2_HEALTH_KEY_ACTIVITY     0x21u
 #define WATCH_L2_HEALTH_KEY_SLEEP        0x22u
 #define WATCH_L2_HEALTH_KEY_HR           0x23u
 #define WATCH_L2_HEALTH_KEY_SPO2         0x25u
+#define WATCH_L2_HEALTH_KEY_WORKOUT      0x2Au
 #define WATCH_L2_HEALTH_KEY_DEVICE_INFO  0x2Bu
 #define WATCH_L2_HEALTH_KEY_SYNC_START   0x40u
 #define WATCH_L2_HEALTH_KEY_SYNC_END     0x41u
@@ -66,6 +69,7 @@ typedef enum
     WATCH_L2_HEALTH_DOMAIN_SLEEP,
     WATCH_L2_HEALTH_DOMAIN_HR,
     WATCH_L2_HEALTH_DOMAIN_SPO2,
+    WATCH_L2_HEALTH_DOMAIN_WORKOUT, /* last: data keys go out ascending */
     WATCH_L2_HEALTH_DOMAIN_COUNT,
 } watch_l2_health_domain_t;
 
@@ -92,6 +96,11 @@ typedef struct
     uint32_t session_sent;
     watch_l2_health_domain_overview_t domain[WATCH_L2_HEALTH_DOMAIN_COUNT];
 } watch_l2_health_sync_overview_t;
+
+/* Wire form of one workout summary (31 bytes), shared with 0x11 key 0x64.
+ * Returns the number of bytes written to @p out. */
+uint16_t watch_l2_health_encode_workout(const app_workout_record_t *record,
+                                        uint8_t *out);
 
 /* Snapshot the current sync status. Never modifies sync cursors. */
 bool watch_l2_health_get_sync_overview(watch_l2_health_sync_overview_t *out);

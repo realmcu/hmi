@@ -25,6 +25,7 @@
 #include <stddef.h>
 
 #include "app_health_types.h"
+#include "app_workout.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -134,6 +135,11 @@ int  health_worker_hide_history(void);
 
 /* True from successful start until the worker has completed cleanup. */
 bool health_worker_is_running(void);
+/* True once a stop was asked for, even while the task still runs. */
+bool health_worker_is_stopping(void);
+/* Wall clock seconds, 0 when unreadable. Opening /dev/rtc0 again fails after
+ * boot, so callers share the descriptor the worker already holds. */
+uint32_t health_worker_rtc_now(void);
 
 /* Read the current today-rollup snapshot (thread-safe copy). Used by
  * app_health to publish EVT_HEALTH_STEPS_UPDATED and to back
@@ -161,6 +167,36 @@ void health_worker_on_minute_tick(void);
 /* Record the latest valid heart-rate sample into today's rollup. Called
  * from the HR measurement task; a zero bpm or an unreadable RTC is ignored. */
 void health_worker_note_hr(uint8_t bpm);
+
+/* --------------------------------------------------------------
+ * Workout engine (health_workout.c) and its summary log.
+ * -------------------------------------------------------------- */
+
+/* Create the engine lock, load its settings and subscribe to its events. */
+int  health_workout_init(void);
+
+/* Worker task inputs: one pedometer result, one delivered sensor batch, and a
+ * call on every loop pass (rate limited inside). */
+void health_workout_on_motion(uint32_t steps, uint32_t distance_cm,
+                              uint32_t calories_x100, uint8_t algo_mode);
+void health_workout_on_sample(void);
+void health_workout_poll(void);
+
+/* Low battery finishes and saves; unbinding drops the session; a factory
+ * reset also restores the settings. All on app_task. */
+void health_workout_end_for_power(void);
+void health_workout_discard(void);
+int  health_workout_factory_reset(void);
+
+int  health_workout_log_init(void);
+int  health_workout_log_append(const app_workout_record_t *record);
+int  health_workout_log_pending(uint32_t *out_count);
+/* 1 = one record of 18 bytes copied, 0 = nothing left, negative errno. */
+int  health_workout_log_read(void *out, size_t out_size);
+int  health_workout_log_commit(void);
+void health_workout_log_reset_uncommitted(void);
+int  health_workout_log_overview(health_domain_overview_t *out);
+int  health_workout_log_clear(void);
 
 /* Publish that today's health rollup changed. The event payload is the step
  * total for compatibility, but consumers may snapshot all today metrics.

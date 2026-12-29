@@ -43,6 +43,7 @@
 #endif
 #include "gui_sysval.h"
 #include "gui_sysval_keys.h"
+#include "gui_port_sysval_workout.h"
 
 #include <zephyr/sys/printk.h>
 #include <os_sched.h>
@@ -206,6 +207,67 @@ static void publish_health_state(void)
                 (int32_t)app_health_get_accel_state());
     publish_bool(GUI_SYSVAL_KEY_SYSTEM_TIME_SYNCED, app_health_time_synced());
 #endif
+}
+
+static void publish_workout(uint8_t changes)
+{
+    if ((changes & APP_WORKOUT_CHANGE_SETTINGS) != 0u)
+    {
+        publish_bool(GUI_SYSVAL_KEY_WORKOUT_AUTO_PAUSE_ENABLED,
+                     app_workout_auto_pause_enabled());
+        publish_bool(GUI_SYSVAL_KEY_WORKOUT_AUTO_DETECT_ENABLED,
+                     app_workout_auto_detect_enabled());
+    }
+    if ((changes & APP_WORKOUT_CHANGE_CANDIDATE) != 0u)
+    {
+        publish_str(GUI_SYSVAL_KEY_WORKOUT_AUTO_DETECT_MODE,
+                    gui_port_sysval_workout_mode_name(
+                        (uint8_t)app_workout_candidate()));
+    }
+    if ((changes & (APP_WORKOUT_CHANGE_STATE |
+                    APP_WORKOUT_CHANGE_METRICS)) == 0u)
+    {
+        return;
+    }
+
+    app_workout_snapshot_t snap;
+    app_workout_get(&snap);
+    if ((changes & APP_WORKOUT_CHANGE_STATE) != 0u)
+    {
+        publish_str(GUI_SYSVAL_KEY_WORKOUT_STATE,
+                    gui_port_sysval_workout_state_name(snap.state));
+    }
+    if (snap.state == APP_WORKOUT_IDLE)
+    {
+        return;
+    }
+    publish_str(GUI_SYSVAL_KEY_WORKOUT_MODE,
+                gui_port_sysval_workout_mode_name(snap.mode));
+    publish_int(GUI_SYSVAL_KEY_WORKOUT_DURATION, (int32_t)snap.active_s);
+    publish_int(GUI_SYSVAL_KEY_WORKOUT_PAUSE_DURATION, (int32_t)snap.paused_s);
+    if (snap.motion_valid)
+    {
+        publish_int(GUI_SYSVAL_KEY_WORKOUT_STEPS, (int32_t)snap.steps);
+        publish_int(GUI_SYSVAL_KEY_WORKOUT_DISTANCE, (int32_t)snap.distance_m);
+        publish_int(GUI_SYSVAL_KEY_WORKOUT_CALORIES,
+                    (int32_t)((snap.calories_dkcal + 5u) / 10u));
+    }
+    if (snap.hr_avg != 0u)
+    {
+        publish_int(GUI_SYSVAL_KEY_WORKOUT_HEART_RATE_AVERAGE, snap.hr_avg);
+        publish_int(GUI_SYSVAL_KEY_WORKOUT_HEART_RATE_MIN, snap.hr_min);
+        publish_int(GUI_SYSVAL_KEY_WORKOUT_HEART_RATE_MAX, snap.hr_max);
+    }
+}
+
+static void on_workout_updated(app_event_id_t id, const void *payload,
+                               size_t len, void *user)
+{
+    (void)id; (void)user;
+    if (payload != NULL && len == sizeof(uint8_t))
+    {
+        publish_workout(*(const uint8_t *)payload);
+    }
 }
 
 static void publish_setting_state(void)
@@ -493,6 +555,8 @@ void app_ui_sysval_publish_all(void)
     publish_phone_state();
     publish_phone_number();
     publish_phone_flags();
+    publish_workout(APP_WORKOUT_CHANGE_STATE | APP_WORKOUT_CHANGE_CANDIDATE |
+                    APP_WORKOUT_CHANGE_SETTINGS);
 }
 
 static int app_ui_sysval_init(void)
@@ -514,7 +578,8 @@ static int app_ui_sysval_init(void)
         app_event_subscribe(EVT_PHONE_STATE_CHANGED, on_phone_state, NULL) != 0 ||
         app_event_subscribe(EVT_PHONE_NUMBER_CHANGED, on_phone_number, NULL) != 0 ||
         app_event_subscribe(EVT_PHONE_MUTED_CHANGED, on_phone_muted, NULL) != 0 ||
-        app_event_subscribe(EVT_PHONE_ROUTE_CHANGED, on_phone_route, NULL) != 0)
+        app_event_subscribe(EVT_PHONE_ROUTE_CHANGED, on_phone_route, NULL) != 0 ||
+        app_event_subscribe(EVT_WORKOUT_UPDATED, on_workout_updated, NULL) != 0)
     {
         APP_LOGE("sysval bridge subscription failed");
         return -1;

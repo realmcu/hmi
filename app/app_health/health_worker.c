@@ -84,6 +84,11 @@ static uint32_t rtc_now(void)
     }
     return sec;
 }
+
+uint32_t health_worker_rtc_now(void)
+{
+    return rtc_now();
+}
 #include <os_sched.h>
 
 #include "health_algorithm.h"
@@ -265,6 +270,9 @@ static void pedometer_update_cb(const health_pedometer_t *info, void *context)
         s_last_today_publish_ms = now_ms;
     }
     mutex_give(s_state_mutex);
+
+    health_workout_on_motion(info->steps, dist_cm, cal_x100,
+                             (uint8_t)info->mode);
 
     if (publish_today)
     {
@@ -800,6 +808,10 @@ static void note_sensor_read(bool fed)
     s_today_asof_ms = (uint32_t)os_sys_time_get();
     s_bucket_sampled |= fed;
     mutex_give(s_state_mutex);
+    if (fed)
+    {
+        health_workout_on_sample();
+    }
 }
 
 static void note_sensor_fault(void)
@@ -885,6 +897,7 @@ static void worker_session(void)
     while (!stop_is_requested())
     {
         apply_profile_changes();
+        health_workout_poll();
 #if HEALTH_USE_SD001_SAMPLE
         int16_t accs[3] =
         {
@@ -1141,6 +1154,11 @@ int health_worker_hide_history(void)
     const int rc = health_db_pedo_hide_history();
     mutex_give(s_flush_mutex);
     return rc;
+}
+
+bool health_worker_is_stopping(void)
+{
+    return stop_is_requested();
 }
 
 bool health_worker_is_running(void)

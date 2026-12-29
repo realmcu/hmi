@@ -11,12 +11,14 @@
  *     ~1 Hz realtime, result with the 7-byte SpO2 record)
  *   - 0x26..0x2A continuous heart-rate monitoring (start, start response,
  *     stop, ~1 Hz realtime, result)
+ *   - 0x60..0x6A workout control, forwarded to watch_l2_cmd_workout.c
  *
  * The underlying service is app_health's heart-rate / SpO2 spot acquisition.
  * A continuous HR session re-arms it every time the spot acquisition settles.
  */
 
 #include "watch_l2_cmd_measure.h"
+#include "watch_l2_cmd_workout.h"
 #include "watch_l2.h"
 #include "honey_protocol.h"
 #include "honey_protocol_log.h"
@@ -26,6 +28,7 @@
 #include "app_ble_ctrl.h"
 #include "app_health.h"
 #include "app_health_types.h"
+#include "app_workout.h"
 
 #include "posix.h"
 #include "posix_port.h"
@@ -291,6 +294,17 @@ static void meas_finish_spo2(void)
     }
 }
 
+/* The protocol allows one measurement or workout at a time: a phone-started
+ * measurement is refused while a session runs or counts down. */
+static bool workout_blocks_phone(void)
+{
+    app_workout_snapshot_t snap;
+    app_workout_get(&snap);
+    return snap.state == APP_WORKOUT_COUNTDOWN ||
+           snap.state == APP_WORKOUT_ACTIVE ||
+           snap.state == APP_WORKOUT_PAUSED;
+}
+
 /* -------------------------------------------------------------------------
  * Public API
  * ---------------------------------------------------------------------- */
@@ -317,6 +331,11 @@ bool watch_l2_measure_get_status(watch_l2_measure_status_t *out)
 
 bool watch_l2_measure_start_heart_rate(uint8_t initiator)
 {
+    if (initiator != WATCH_L2_MEAS_INITIATOR_WATCH && workout_blocks_phone())
+    {
+        return false;
+    }
+
     bool measuring = false;
     (void)app_health_get_heart_rate(NULL, &measuring);
     const uint32_t now = measure_wall_now();
@@ -349,6 +368,11 @@ bool watch_l2_measure_start_heart_rate(uint8_t initiator)
 
 static bool meas_start_realtime(void)
 {
+    if (workout_blocks_phone())
+    {
+        return false;
+    }
+
     bool measuring = false;
     (void)app_health_get_heart_rate(NULL, &measuring);
     const uint32_t now = measure_wall_now();
@@ -377,6 +401,11 @@ static bool meas_start_realtime(void)
 
 static bool meas_start_spo2(void)
 {
+    if (workout_blocks_phone())
+    {
+        return false;
+    }
+
     bool measuring = false;
     (void)app_health_get_spo2(NULL, NULL, NULL, &measuring);
     const uint32_t now = measure_wall_now();
@@ -843,6 +872,13 @@ static void on_cmd_measure(uint8_t version, const watch_l2_kv_t *kvs, uint8_t n)
         const watch_l2_kv_t *kv = &kvs[i];
         HONEY_PROTOCOL_LOG("L2 MEAS key=0x%02x val_len=%u",
                            (unsigned)kv->key, (unsigned)kv->val_len);
+
+        if (kv->key >= WATCH_L2_WORKOUT_KEY_FIRST &&
+            kv->key <= WATCH_L2_WORKOUT_KEY_LAST)
+        {
+            watch_l2_workout_handle(kv);
+            continue;
+        }
 
         switch (kv->key)
         {
