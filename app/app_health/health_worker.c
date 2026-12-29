@@ -48,6 +48,11 @@ APP_LOG_MODULE_REGISTER(health_worker);
 #define MOTION_MATCH_TOL_MS     40u     /* > one 26 Hz sample period */
 #define TODAY_PUBLISH_MS        1000u
 #define HEALTH_BUCKET_SEC       (HEALTH_BUCKET_MIN * 60u)
+#define HEALTH_IMU_DECIM_RATIO  (HEALTH_IMU_ODR_HZ / HEALTH_ODR_HZ)
+
+#if (HEALTH_IMU_ODR_HZ % HEALTH_ODR_HZ) != 0
+#error "HEALTH_IMU_ODR_HZ must be an integer multiple of HEALTH_ODR_HZ"
+#endif
 
 /* C18 reference defaults (CUSTOM_XPOS=DOWN, CUSTOM_ZPOS=DOWN). */
 #define HEALTH_XPOS             1u
@@ -84,8 +89,10 @@ static uint16_t    s_sample_count;
  * channels share the same 26 Hz ODR, so at most one channel is pending. */
 static bool        s_pair_accel_valid;
 static int16_t     s_pair_accel[3];
+static uint32_t    s_pair_accel_ms;
 static bool        s_pair_gyro_valid;
 static int16_t     s_pair_gyro[3];
+static uint8_t     s_decim_phase;
 
 static motion_sample_t s_history[MOTION_HISTORY_N];
 static uint8_t         s_hist_head;
@@ -257,7 +264,8 @@ static void worker_fn(void *context)
     }
 
     gsensor_double_tap_reset(&s_tap_ctx);
-    gsensor_double_tap_set_period(&s_tap_ctx, HEALTH_IMU_PERIOD_US);
+    gsensor_double_tap_set_period(&s_tap_ctx, 1000000u / HEALTH_ODR_HZ);
+    s_decim_phase = 0u;
 
     DBG_DIRECT("health: worker started LSM6DSO %uHz",
                (unsigned)HEALTH_IMU_ODR_HZ);
@@ -276,6 +284,7 @@ static void worker_fn(void *context)
                 gsensor_double_tap_reset(&s_tap_ctx);
                 s_pair_accel_valid = false;
                 s_pair_gyro_valid = false;
+                s_decim_phase = 0u;
             }
 
             uint32_t accel_total = 0u;
@@ -311,60 +320,13 @@ static void worker_fn(void *context)
                         now_ms - (age * 1000u) / HEALTH_IMU_ODR_HZ;
                     accel_index++;
 
-                    bool armed;
-                    uint32_t arm_gen;
                     mutex_take(s_state_mutex);
                     memcpy(s_accel, s->axes.xyz, sizeof(s_accel));
                     s_accel_valid = true;
-                    motion_history_push(sample_ms, s->axes.xyz);
-                    armed = s_armed;
-                    arm_gen = s_arm_generation;
                     mutex_give(s_state_mutex);
 
-                    const uint8_t prev_state = s_tap_ctx.state;
-                    if (gsensor_double_tap_feed(&s_tap_ctx,
-                                                s->axes.xyz[0],
-                                                s->axes.xyz[1],
-                                                s->axes.xyz[2]))
-                    {
-                        publish_tap(2u, s_tap_ctx.last_jerk);
-                    }
-                    else if (prev_state == GDT_STATE_IDLE &&
-                             s_tap_ctx.state == GDT_STATE_RING1)
-                    {
-                        publish_tap(1u, s_tap_ctx.last_jerk);
-                    }
-
-                    if (arm_gen != s_seen_arm_generation)
-                    {
-                        s_seen_arm_generation = arm_gen;
-                        s_algo_active = false;
-                    }
-                    if (armed && !s_algo_active)
-                    {
-                        health_result_t result =
-                            health_algorithm_init(&s_profile, &s_sensor,
-                                                  &s_callbacks);
-                        APP_LOGI("health_algorithm_init result=%d",
-                                 (int)result);
-                        s_algo_active = (result == HEALTH_OK ||
-                                         result == HEALTH_SLEEP_ONLY);
-                        if (s_algo_active)
-                        {
-                            app_health_publish_steps_updated(0u);
-                        }
-                        else
-                        {
-                            APP_LOGE("health_algorithm_init failed rc=%d",
-                                     (int)result);
-                        }
-                    }
-                    if (armed && s_algo_active)
-                    {
-                        feed_algorithm(s->axes.xyz, sample_ms);
-                    }
-
                     memcpy(s_pair_accel, s->axes.xyz, sizeof(s_pair_accel));
+                    s_pair_accel_ms = sample_ms;
                     s_pair_accel_valid = true;
                 }
 
@@ -375,14 +337,73 @@ static void worker_fn(void *context)
                         s_pair_accel[0], s_pair_accel[1], s_pair_accel[2],
                         s_pair_gyro[0],  s_pair_gyro[1],  s_pair_gyro[2],
                     };
-                    (void)app_event_publish(EVT_IMU_SAMPLE, sample,
-                                            sizeof(sample));
-                    if (++s_sample_count >= HEALTH_IMU_ODR_HZ)
+                    const uint8_t phase = s_decim_phase;
+                    s_decim_phase = (uint8_t)((s_decim_phase + 1u) %
+                                              HEALTH_IMU_DECIM_RATIO);
+
+                    if (phase == 0u)
                     {
-                        s_sample_count = 0u;
-                        DBG_DIRECT("health: accel %d %d %d gyro %d %d %d",
-                                   sample[0], sample[1], sample[2],
-                                   sample[3], sample[4], sample[5]);
+                        const uint32_t sample_ms = s_pair_accel_ms;
+                        bool armed;
+                        uint32_t arm_gen;
+                        mutex_take(s_state_mutex);
+                        motion_history_push(sample_ms, s_pair_accel);
+                        armed = s_armed;
+                        arm_gen = s_arm_generation;
+                        mutex_give(s_state_mutex);
+
+                        const uint8_t prev_state = s_tap_ctx.state;
+                        if (gsensor_double_tap_feed(&s_tap_ctx,
+                                                    s_pair_accel[0],
+                                                    s_pair_accel[1],
+                                                    s_pair_accel[2]))
+                        {
+                            publish_tap(2u, s_tap_ctx.last_jerk);
+                        }
+                        else if (prev_state == GDT_STATE_IDLE &&
+                                 s_tap_ctx.state == GDT_STATE_RING1)
+                        {
+                            publish_tap(1u, s_tap_ctx.last_jerk);
+                        }
+
+                        if (arm_gen != s_seen_arm_generation)
+                        {
+                            s_seen_arm_generation = arm_gen;
+                            s_algo_active = false;
+                        }
+                        if (armed && !s_algo_active)
+                        {
+                            health_result_t result =
+                                health_algorithm_init(&s_profile, &s_sensor,
+                                                      &s_callbacks);
+                            APP_LOGI("health_algorithm_init result=%d",
+                                     (int)result);
+                            s_algo_active = (result == HEALTH_OK ||
+                                             result == HEALTH_SLEEP_ONLY);
+                            if (s_algo_active)
+                            {
+                                app_health_publish_steps_updated(0u);
+                            }
+                            else
+                            {
+                                APP_LOGE("health_algorithm_init failed rc=%d",
+                                         (int)result);
+                            }
+                        }
+                        if (armed && s_algo_active)
+                        {
+                            feed_algorithm(s_pair_accel, sample_ms);
+                        }
+
+                        (void)app_event_publish(EVT_IMU_SAMPLE, sample,
+                                                sizeof(sample));
+                        if (++s_sample_count >= HEALTH_ODR_HZ)
+                        {
+                            s_sample_count = 0u;
+                            DBG_DIRECT("health: accel %d %d %d gyro %d %d %d",
+                                       sample[0], sample[1], sample[2],
+                                       sample[3], sample[4], sample[5]);
+                        }
                     }
                     s_pair_accel_valid = false;
                     s_pair_gyro_valid = false;

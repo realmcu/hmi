@@ -3,7 +3,7 @@
  *
  * LSM6DSO six-axis transport on /dev/i2c0 (address 0x6B).
  *
- * The sensor runs accel + gyro at 26 Hz in FIFO continuous mode. The worker
+ * The sensor runs accel + gyro at 104 Hz in FIFO continuous mode. The worker
  * drains the FIFO in batches via FIFO_DATA_OUT_TAG (7 bytes per word: one
  * tag byte + x/y/z low/high), then reconstructs per-sample timestamps from
  * the ODR. Register-level details follow the C18 reference
@@ -37,10 +37,10 @@ APP_LOG_MODULE_REGISTER(health_imu);
 
 #define IMU_WHO_AM_I            0x6Cu
 #define IMU_CTRL3_VALUE         0x44u    /* BDU + IF_INC */
-#define IMU_CTRL1_26HZ_4G       0x28u    /* ODR_XL = 26 Hz, FS_XL = +/-4 g */
-#define IMU_CTRL2_26HZ_250      0x20u    /* ODR_G  = 26 Hz, FS_G  = +/-250 dps */
-#define IMU_FIFO_BDR_26HZ       0x02u
-#define IMU_FIFO_CTRL3_VALUE    0x22u    /* BDR_GY = 26 Hz, BDR_XL = 26 Hz */
+#define IMU_CTRL1_104HZ_4G      0x48u    /* ODR_XL = 104 Hz, FS_XL = +/-4 g */
+#define IMU_CTRL2_104HZ_250     0x40u    /* ODR_G  = 104 Hz, FS_G  = +/-250 dps */
+#define IMU_FIFO_BDR_104HZ      0x04u
+#define IMU_FIFO_CTRL3_VALUE    0x44u    /* BDR_GY = 104 Hz, BDR_XL = 104 Hz */
 #define IMU_FIFO_CONTINUOUS     0x06u    /* FMode = continuous */
 
 #define IMU_FIFO_TAG_GYRO       1u
@@ -138,8 +138,8 @@ int health_imu_open(void)
      * discarded, then configure both outputs and enter continuous mode. */
     if (imu_write_reg(IMU_REG_FIFO_CTRL4, 0x00u) != POSIX_OK ||
         imu_write_reg(IMU_REG_CTRL3_C, IMU_CTRL3_VALUE) != POSIX_OK ||
-        imu_write_reg(IMU_REG_CTRL1_XL, IMU_CTRL1_26HZ_4G) != POSIX_OK ||
-        imu_write_reg(IMU_REG_CTRL2_G, IMU_CTRL2_26HZ_250) != POSIX_OK ||
+        imu_write_reg(IMU_REG_CTRL1_XL, IMU_CTRL1_104HZ_4G) != POSIX_OK ||
+        imu_write_reg(IMU_REG_CTRL2_G, IMU_CTRL2_104HZ_250) != POSIX_OK ||
         imu_write_reg(IMU_REG_FIFO_CTRL3, IMU_FIFO_CTRL3_VALUE) != POSIX_OK ||
         imu_write_reg(IMU_REG_FIFO_CTRL4, IMU_FIFO_CONTINUOUS) != POSIX_OK)
     {
@@ -155,7 +155,7 @@ int health_imu_open(void)
     uint8_t check[2] = {0};
     uint8_t fifo_cfg = 0u;
     if (imu_read_reg(IMU_REG_CTRL1_XL, check, sizeof(check)) != POSIX_OK ||
-        check[0] != IMU_CTRL1_26HZ_4G || check[1] != IMU_CTRL2_26HZ_250 ||
+        check[0] != IMU_CTRL1_104HZ_4G || check[1] != IMU_CTRL2_104HZ_250 ||
         imu_read_reg(IMU_REG_FIFO_CTRL4, &fifo_cfg, 1u) != POSIX_OK ||
         (fifo_cfg & 0x7Fu) != IMU_FIFO_CONTINUOUS)
     {

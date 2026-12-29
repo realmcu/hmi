@@ -8,13 +8,13 @@
 extern "C" {
 #endif
 
-/* LSM6DSO output configuration: both channels at 26 Hz, accelerometer
+/* LSM6DSO output configuration: both channels at 104 Hz, accelerometer
  * +/-4 g (512 LSB/g after conversion), gyroscope +/-250 dps (8.75 mdps/LSB).
  * Both outputs are pushed into the on-chip FIFO in continuous mode and drained
  * in batches. */
-#define HEALTH_IMU_ODR_HZ        26u
-#define HEALTH_IMU_PERIOD_US     38462u  /* 1 / 26 Hz */
-#define HEALTH_IMU_FIFO_POLL_MS  200u    /* drain cadence, ~5 samples/batch */
+#define HEALTH_IMU_ODR_HZ        104u
+#define HEALTH_IMU_PERIOD_US     9615u   /* 1 / 104 Hz */
+#define HEALTH_IMU_FIFO_POLL_MS  100u    /* drain cadence, ~21 words/batch */
 #define HEALTH_IMU_FIFO_MAX      32u     /* FIFO words drained per call */
 
 typedef enum
@@ -44,7 +44,7 @@ typedef struct
 } health_imu_batch_t;
 
 /* Open /dev/i2c0, probe the LSM6DSO and configure continuous FIFO mode for
- * accel + gyro at 26 Hz. Returns 0 on success, negative errno on failure. */
+ * accel + gyro at 104 Hz. Returns 0 on success, negative errno on failure. */
 int  health_imu_open(void);
 
 /* Close the I2C bus. Safe to call when not open. */

@@ -279,21 +279,25 @@ def run_mpcli(mpcli, uart_port, extra):
     return proc.returncode
 
 
-def write_mptool_config(image, address):
+def write_mptool_config(images):
     stage = os.path.join(tempfile.gettempdir(), "wristband_mp")
     bin_dir = os.path.join(stage, "bin")
     os.makedirs(bin_dir, exist_ok=True)
-    name = os.path.basename(image)
-    dst = os.path.join(bin_dir, name)
-    if os.path.abspath(image).lower() != os.path.abspath(dst).lower():
-        shutil.copyfile(image, dst)
+    files = []
+    for idx, (image, address) in enumerate(images):
+        name = os.path.basename(image)
+        dst = os.path.join(bin_dir, name)
+        if os.path.abspath(image).lower() != os.path.abspath(dst).lower():
+            shutil.copyfile(image, dst)
+        files.append({"id": idx, "address": address, "name": name,
+                      "enable": "1"})
     cfg = {
         "mptoolconfig": {
             "port": "COM8",
             "baud": "1000000",
             "appimage": {
                 "relativepath": "bin",
-                "file": [{"id": 0, "address": address, "name": name, "enable": "1"}],
+                "file": files,
             },
         }
     }
@@ -320,7 +324,10 @@ def cmd_flash(args):
     if json_path is None:
         if not args.image:
             raise SystemExit("flash needs --json or --image")
-        json_path = write_mptool_config(args.image, args.address)
+        images = [(args.image, args.address)]
+        if args.model_image:
+            images.append((args.model_image, args.model_address))
+        json_path = write_mptool_config(images)
 
     strap = Strap(args.ctrl_port, args.baud, args.strap, args.reset_line)
     try:
@@ -392,6 +399,8 @@ def main():
     parser.add_argument("--json", help="mptoolconfig.json for the flash command")
     parser.add_argument("--image", help="MP tool image (wristband_MP.bin); builds the json automatically")
     parser.add_argument("--address", default="0x0082C000", help="flash address for --image")
+    parser.add_argument("--model-image", help="optional XIP model image (pinch_model_MP.bin)")
+    parser.add_argument("--model-address", default="0x00C7C000", help="flash address for --model-image")
     parser.add_argument("--strap", default="rts",
                         choices=["none", "rts", "dtr", "break", "tx0"],
                         help="output line that pulls LOG/P0_3 low (rts/dtr on --ctrl-port, "

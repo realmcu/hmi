@@ -23,7 +23,11 @@ if(NOT EXISTS "${WRISTBAND_SDK_ROOT}/inc/platform/trace.h")
     message(FATAL_ERROR "SDK not found at ${WRISTBAND_SDK_ROOT}")
 endif()
 
-project(wristband LANGUAGES C ASM)
+project(wristband LANGUAGES C CXX ASM)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
 
 # compile_commands.json for clangd / IDEs
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -53,6 +57,23 @@ set(WRISTBAND_COMPILE_OPTIONS
     -fdata-sections
 )
 
+set(WRISTBAND_CXX_COMPILE_OPTIONS
+    ${WRISTBAND_MCU_FLAGS}
+    -specs=nano.specs
+    -std=gnu++17
+    -O1
+    -Wall
+    -Wno-unused-parameter
+    -ffunction-sections
+    -fdata-sections
+    -fno-exceptions
+    -fno-rtti
+    -fno-threadsafe-statics
+    -fno-use-cxa-atexit
+    -fno-unwind-tables
+    -fno-asynchronous-unwind-tables
+)
+
 # ---------------------------------------------------------------------------
 # Targets: one CMakeLists.txt per directory
 #   platform/  SDK glue: system init, newlib stubs, DFU module
@@ -71,9 +92,60 @@ add_subdirectory(platform)
 # Anything linking this interface compiles with the project flags and the
 # RTL8762D OSIF quirk (os_sem_create/os_msg_queue_create take no debug name).
 add_library(wristband_common INTERFACE)
-target_compile_options(wristband_common INTERFACE ${WRISTBAND_COMPILE_OPTIONS})
+target_compile_options(wristband_common INTERFACE
+    "$<$<COMPILE_LANGUAGE:C>:${WRISTBAND_COMPILE_OPTIONS}>"
+    "$<$<COMPILE_LANGUAGE:CXX>:${WRISTBAND_CXX_COMPILE_OPTIONS}>"
+)
 target_compile_definitions(wristband_common INTERFACE REALTEK_OSIF_NO_NAME_ARGS)
 target_link_libraries(wristband_common INTERFACE wristband_platform)
+
+# ---------------------------------------------------------------------------
+# TFLite Micro + CMSIS-NN (prebuilt on D1 for Cortex-M4F hard-float).
+# Build with third_party/tflm_m4:
+#   cmake -S third_party/tflm_m4 -B third_party/tflm_m4/build -G Ninja \
+#         -DCMAKE_TOOLCHAIN_FILE=$PWD/third_party/tflm_m4/arm-none-eabi.cmake \
+#         -DPINCH_TFLM_CMSIS_NN=ON
+#   cmake --build third_party/tflm_m4/build --target tflm_micro
+# ---------------------------------------------------------------------------
+set(WRISTBAND_THIRD_PARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
+    CACHE PATH "Third-party sources and prebuilt libraries")
+set(WRISTBAND_TFLM_BUILD_DIR "${WRISTBAND_THIRD_PARTY_DIR}/tflm_m4/build"
+    CACHE PATH "Prebuilt TFLite Micro build directory")
+set(WRISTBAND_TFLM_LIB "${WRISTBAND_TFLM_BUILD_DIR}/tflite-micro/libtflm_micro.a")
+set(WRISTBAND_CMSIS_NN_LIB "${WRISTBAND_TFLM_BUILD_DIR}/cmsis-nn/libcmsis-nn.a")
+
+if(EXISTS "${WRISTBAND_TFLM_LIB}" AND EXISTS "${WRISTBAND_CMSIS_NN_LIB}")
+    add_library(tflm_micro INTERFACE)
+    target_include_directories(tflm_micro INTERFACE
+        "${WRISTBAND_THIRD_PARTY_DIR}/tflite-micro"
+        "${WRISTBAND_THIRD_PARTY_DIR}/flatbuffers/include"
+        "${WRISTBAND_THIRD_PARTY_DIR}/cmsis-nn/Include"
+        "${WRISTBAND_THIRD_PARTY_DIR}/cmsis/CMSIS/Core/Include"
+    )
+    target_compile_definitions(tflm_micro INTERFACE
+        FLATBUFFERS_LOCALE_INDEPENDENT=0
+        FLATBUFFERS_PREFER_PRINTF=1
+        TFLITE_SINGLE_ROUNDING=1
+        TFLM_REMOVE_VIRTUAL_DELETE
+        TF_LITE_MCU_DEBUG_LOG
+        TF_LITE_STRIP_ERROR_STRINGS
+        KERNELS_OPTIMIZED_FOR_SIZE
+        ARM_NN_ENABLE_AOT=0
+        ARM_NN_ENABLE_F16=0
+        ARM_NN_ENABLE_F32=0
+        CMSIS_NN
+        CMSIS_NN_USE_SINGLE_ROUNDING=1
+    )
+    target_link_libraries(tflm_micro INTERFACE
+        "${WRISTBAND_TFLM_LIB}"
+        "${WRISTBAND_CMSIS_NN_LIB}"
+    )
+    add_library(tflm::micro ALIAS tflm_micro)
+else()
+    message(FATAL_ERROR
+        "Prebuilt TFLite Micro libraries not found under "
+        "${WRISTBAND_TFLM_BUILD_DIR}; build third_party/tflm_m4 first")
+endif()
 
 add_subdirectory(app)
 add_subdirectory(port)
@@ -129,6 +201,8 @@ if(EXISTS "${WRISTBAND_FLASHDB_DIR}/src/fdb.c")
     )
     target_include_directories(flashdb PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/port/flashdb
+        ${WRISTBAND_BOARD_DIR}/tools
+        ${WRISTBAND_BOARD_DIR}/tools/firmware
         ${WRISTBAND_FLASHDB_DIR}/inc
         ${WRISTBAND_FLASHDB_DIR}/port/fal/inc
         ${WRISTBAND_POSIX_DIR}/include
@@ -272,6 +346,9 @@ target_link_options(app PRIVATE
     ${WRISTBAND_MCU_FLAGS}
     # Keep SystemInit referenced before wristband_platform is scanned.
     -Wl,--undefined=SystemInit
+    # libnosys' _sbrk provides the newlib heap; force it before TFLM libs pull
+    # libc's reentrant malloc via nano-svfprintf.
+    -Wl,--undefined=_sbrk
     # The ROM boot code jumps to Reset_Handler -> SystemInit -> main(); newlib's
     # _start/crti/crtn are never used and their orphan .init/.fini sections
     # would land in the heap region of app.ld.
@@ -310,12 +387,18 @@ add_custom_command(TARGET app POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${BIN_DIR}"
     COMMAND ${CMAKE_OBJCOPY} -O binary -S $<TARGET_FILE:app>
             "${BIN_DIR}/wristband.bin" --remove-section=App.trace
+            --remove-section=.rodata.pinch_model
     COMMAND ${CMAKE_OBJCOPY} -O binary -S $<TARGET_FILE:app>
             "${BIN_DIR}/wristband.trace" --only-section=App.trace
+    COMMAND ${CMAKE_OBJCOPY} -O binary -S $<TARGET_FILE:app>
+            "${BIN_DIR}/pinch_model.bin" --only-section=.rodata.pinch_model
     COMMAND "${PREPEND_HEADER}" -t app_code -b 9 -p "${BIN_DIR}/wristband.bin"
             -m 1 -c sha256 -a "${WRISTBAND_SDK_ROOT}/tool/key.json"
             -i "${WRISTBAND_BOARD_DIR}/mp.ini"
     COMMAND "${MD5_TOOL}" "${BIN_DIR}/wristband_MP.bin"
-    COMMENT "Packaging wristband.bin into MP image"
+    COMMAND "${PREPEND_HEADER}" -t userdata2 -b 9 -p "${BIN_DIR}/pinch_model.bin"
+            -m 2 -c sha256 -a "${WRISTBAND_SDK_ROOT}/tool/key.json"
+            -i "${WRISTBAND_BOARD_DIR}/mp_userdata2.ini"
+    COMMENT "Packaging wristband and USER_DATA2 model images"
     VERBATIM
 )

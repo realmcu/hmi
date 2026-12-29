@@ -28,6 +28,9 @@ endif()
 if(NOT CMAKE_C_COMPILER)
     set(CMAKE_C_COMPILER arm-none-eabi-gcc CACHE FILEPATH "C compiler")
 endif()
+if(NOT CMAKE_CXX_COMPILER)
+    set(CMAKE_CXX_COMPILER arm-none-eabi-g++ CACHE FILEPATH "C++ compiler")
+endif()
 set(CMAKE_ASM_COMPILER "${CMAKE_C_COMPILER}")
 
 # objcopy/size live next to the compiler, which is now on PATH.

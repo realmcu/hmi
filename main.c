@@ -9,6 +9,8 @@
 #include "otp.h"
 #include "otp_config.h"
 #include "version.h"
+#include "rtl876x.h"
+#include "rtl876x_lib_platform.h"
 
 #include "app_core.h"
 
@@ -33,7 +35,15 @@ int main(void)
 {
     log_uart_retarget();
 
+    const uint32_t clk_before = get_cpu_clock();
+    const bool clk_100 = set_system_clock(SYSTEM_100MHZ);
+    log_uart_retarget();
+
     DBG_DIRECT("wristband: boot fw %s", VERSION_BUILD_STR);
+    DBG_DIRECT("wristband: cpuclk %u -> %u MHz (set100=%d)",
+               (unsigned)(clk_before / 1000000u),
+               (unsigned)(get_cpu_clock() / 1000000u),
+               (int)clk_100);
 
     int boot_rc = app_core_boot();
     g_boot_rc = (unsigned int)boot_rc;

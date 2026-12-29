@@ -12,9 +12,10 @@
  * Ownership summary
  * -----------------
  *  - health_imu.c    : LSM6DSO register protocol on /dev/i2c0. Opens the bus,
- *                      configures both outputs at 26 Hz and converts each
+ *                      configures both outputs at 104 Hz and converts each
  *                      sample to the 512 LSB/g accelerometer scale and the
- *                      native 8.75 mdps/LSB gyroscope scale.
+ *                      native 8.75 mdps/LSB gyroscope scale. The worker
+ *                      decimates 4:1 to the 26 Hz health algorithm path.
  *  - health_worker.c : owns the private acquisition task, double-tap
  *                      classifier, HealthAlgorithm feed, 15-minute bucket and
  *                      today accumulators. Publishes EVT_IMU_SAMPLE /

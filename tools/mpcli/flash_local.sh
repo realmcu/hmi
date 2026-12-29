@@ -19,6 +19,7 @@ RESET_LINE="${RESET_LINE:-tx}"
 RESET_HOLD="${RESET_HOLD:-0.1}"
 ISP_DELAY="${ISP_DELAY:-0.5}"
 APP_ADDR="${APP_ADDR:-0x0082C000}"
+MODEL_ADDR="${MODEL_ADDR:-0x00C7C000}"
 CMD="${1:-flash}"
 
 detect_port() {
@@ -63,8 +64,12 @@ case "$CMD" in
         ;;
     flash)
         IMG="$ROOT_DIR/build/bin/wristband_MP.bin"
+        MODEL_IMG="$ROOT_DIR/build/bin/pinch_model_MP.bin"
         [ -f "$IMG" ] || { echo "[wb] wristband_MP.bin not found: $IMG (run ./tools/build.sh)" >&2; exit 1; }
-        python3 "$ROOT_DIR/tools/mpcli/wb_loop.py" flash "${RUN_ARGS[@]}" --image "$IMG" --address "$APP_ADDR"
+        [ -f "$MODEL_IMG" ] || { echo "[wb] pinch_model_MP.bin not found: $MODEL_IMG (run ./tools/build.sh)" >&2; exit 1; }
+        python3 "$ROOT_DIR/tools/mpcli/wb_loop.py" flash "${RUN_ARGS[@]}" \
+            --image "$IMG" --address "$APP_ADDR" \
+            --model-image "$MODEL_IMG" --model-address "$MODEL_ADDR"
         ;;
     *)
         echo "usage: $0 [flash|log|probe]" >&2

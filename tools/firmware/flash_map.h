@@ -49,8 +49,8 @@ example:
 		k) APP data6                     0K (0x00000000)
 	6) FTL:                                           16K (0x00890000)
 	7) OTA Tmp:                                      400K (0x00894000)
-	8) user data1:                            0K (0x008F8000)
-	9) user data2:                            0K (0x008F8000)
+	8) user data1:                         3600K (0x008F8000)
+	9) user data2:                         3600K (0x00C7C000)
 */
 
 /*============================================================================*
@@ -76,9 +76,9 @@ example:
 #define OTA_TMP_ADDR                    0x00894000
 #define OTA_TMP_SIZE                    0x00064000  //400K Bytes
 #define USER_DATA1_ADDR                 0x008F8000
-#define USER_DATA1_SIZE                 0x00000000  //0K Bytes
-#define USER_DATA2_ADDR                 0x008F8000
-#define USER_DATA2_SIZE                 0x00000000  //0K Bytes
+#define USER_DATA1_SIZE                 0x00384000  //3600K Bytes
+#define USER_DATA2_ADDR                 0x00C7C000
+#define USER_DATA2_SIZE                 0x00384000  //3600K Bytes
 
 /* ========== OTA Bank0 Flash Layout Configuration ========== */
 #define BANK0_OTA_HEADER_ADDR           0x00802000
