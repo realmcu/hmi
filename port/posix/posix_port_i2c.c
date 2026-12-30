@@ -92,31 +92,59 @@ static void i2c_bus_recover(const i2c_bus_t *bus)
 {
     RCC_PeriphClockCmd(APBPeriph_GPIO, APBPeriph_GPIO_CLOCK, ENABLE);
 
-    /* Release SDA (input with pull-up), then clock SCL nine times so a slave
-     * stuck mid-transfer can finish its byte and let SDA go. */
-    Pad_Config(bus->scl_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
-               PAD_OUT_ENABLE, PAD_OUT_HIGH);
-    Pad_Config(bus->sda_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
-               PAD_OUT_DISABLE, PAD_OUT_LOW);
-    platform_delay_us(10);
+    /* Clock SCL through the GPIO output path: the AON PAD_SW_MODE toggling
+     * does not actually drive SCL on these pins, so the slave never saw the
+     * recovery clocks. */
+    Pinmux_Config(bus->scl_pin, DWGPIO);
+    Pinmux_Config(bus->sda_pin, DWGPIO);
+    Pad_Config(bus->scl_pin, PAD_PINMUX_MODE, PAD_IS_PWRON, PAD_PULL_UP,
+               PAD_OUT_DISABLE, PAD_OUT_HIGH);
+    Pad_Config(bus->sda_pin, PAD_PINMUX_MODE, PAD_IS_PWRON, PAD_PULL_UP,
+               PAD_OUT_DISABLE, PAD_OUT_HIGH);
 
-    for (uint8_t i = 0u; i < 9u; i++)
+    GPIO_InitTypeDef gpio;
+    GPIO_StructInit(&gpio);
+    gpio.GPIO_Pin = GPIO_GetPin(bus->scl_pin);
+    gpio.GPIO_Mode = GPIO_Mode_OUT;
+    gpio.GPIO_ControlMode = GPIO_SOFTWARE_MODE;
+    GPIO_Init(&gpio);
+    GPIO_SetBits(GPIO_GetPin(bus->scl_pin));
+    platform_delay_us(20);
+
+    /* SDA stays an input with pull-up so the slave can release it. */
+    gpio.GPIO_Pin = GPIO_GetPin(bus->sda_pin);
+    gpio.GPIO_Mode = GPIO_Mode_IN;
+    GPIO_Init(&gpio);
+
+    for (uint8_t round = 0u; round < 3u; round++)
     {
-        Pad_Config(bus->scl_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
-                   PAD_OUT_ENABLE, PAD_OUT_LOW);
-        platform_delay_us(10);
-        Pad_Config(bus->scl_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
-                   PAD_OUT_ENABLE, PAD_OUT_HIGH);
-        platform_delay_us(10);
+        for (uint8_t i = 0u; i < 9u; i++)
+        {
+            GPIO_ResetBits(GPIO_GetPin(bus->scl_pin));
+            platform_delay_us(20);
+            GPIO_SetBits(GPIO_GetPin(bus->scl_pin));
+            platform_delay_us(20);
+        }
+        if (GPIO_ReadInputDataBit(GPIO_GetPin(bus->sda_pin)) != 0u)
+        {
+            break;
+        }
     }
 
     /* STOP: SDA low while SCL is high, then release SDA high. */
-    Pad_Config(bus->sda_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
-               PAD_OUT_ENABLE, PAD_OUT_LOW);
-    platform_delay_us(10);
-    Pad_Config(bus->sda_pin, PAD_SW_MODE, PAD_IS_PWRON, PAD_PULL_UP,
-               PAD_OUT_DISABLE, PAD_OUT_LOW);
-    platform_delay_us(10);
+    gpio.GPIO_Pin = GPIO_GetPin(bus->sda_pin);
+    gpio.GPIO_Mode = GPIO_Mode_OUT;
+    gpio.GPIO_ControlMode = GPIO_SOFTWARE_MODE;
+    GPIO_Init(&gpio);
+    GPIO_ResetBits(GPIO_GetPin(bus->sda_pin));
+    platform_delay_us(20);
+    GPIO_SetBits(GPIO_GetPin(bus->scl_pin));
+    platform_delay_us(20);
+
+    gpio.GPIO_Pin = GPIO_GetPin(bus->sda_pin);
+    gpio.GPIO_Mode = GPIO_Mode_IN;
+    GPIO_Init(&gpio);
+    platform_delay_us(20);
 }
 
 static void i2c_hw_init(i2c_bus_t *bus)
