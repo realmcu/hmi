@@ -10,7 +10,9 @@
  *   - 100 Hz sample grid derived from the 104 Hz LSM6DSO FIFO pairs (ZOH);
  *   - PPG from VC930x (25 Hz, zero-order held on the 100 Hz grid);
  *   - 100-sample window evaluated every 25 new samples (0.25 s);
- *   - event FSM: prob >= 0.95 for 3 consecutive windows, 1 s refractory.
+ *   - event FSM: a single window with prob >= 0.95 fires, 1 s refractory.
+ *     There is no debounce, so false triggers are limited only by the
+ *     threshold; raise PINCH_MIN_CONSEC to trade recall for precision.
  *
  * Unit conversion (device -> OpenWatch raw units):
  *   accel 512 LSB/g -> ~4096 LSB/g : x8
@@ -35,10 +37,13 @@
 #include <string.h>
 
 #include <os_sched.h>
+#include <os_mem.h>
 #include <os_sync.h>
 #include <os_task.h>
 
 #include <trace.h>
+#include <rtl876x_wdg.h>
+#include "otp.h"
 
 APP_LOG_MODULE_REGISTER(app_pinch);
 
@@ -51,7 +56,7 @@ volatile unsigned int g_pinch_arena_used;
 #define PINCH_TICK_MS       10u     /* 100 Hz grid */
 
 #define PINCH_THRESHOLD     0.95f
-#define PINCH_MIN_CONSEC    3u
+#define PINCH_MIN_CONSEC    1u
 #define PINCH_REFRACTORY_MS 1000u
 
 #define PINCH_CLIP_Z        10.0f
@@ -394,11 +399,22 @@ static void pinch_task(void *context)
             }
         }
         pinch_log_raw_window(head_at_eval);
+
+        static uint8_t heap_tick;
+        if ((++heap_tick % 4u) == 0u)
+        {
+            DBG_DIRECT("HEAP free=%u", (unsigned)os_mem_peek(RAM_TYPE_DATA_ON));
+        }
     }
 }
 
 static int app_pinch_init(void)
 {
+    DBG_DIRECT("BOOT rst=%d wdg_en=%d wdg_rst=%d div=%d cnt=%d mode=%d hf=%d",
+               (int)reset_reason_get(),
+               (int)OTP->wdgEnableInRom, (int)OTP->wdgResetInRom,
+               (int)OTP->wdgConfigDivfactor, (int)OTP->wdgConfigCntLimit,
+               (int)OTP->wdgMode, (int)OTP->resetWhenHardFault);
     DBG_DIRECT("PINCH: model probe start");
     g_pinch_probe_rc = (unsigned int)pinch_predictor_probe();
     g_pinch_arena_used = (unsigned int)pinch_predictor_arena_used();

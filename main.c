@@ -10,6 +10,7 @@
 #include "otp_config.h"
 #include "version.h"
 #include "rtl876x.h"
+#include "rtl876x_wdg.h"
 #include "rtl876x_lib_platform.h"
 
 #include "app_core.h"
@@ -44,6 +45,11 @@ int main(void)
                (unsigned)(clk_before / 1000000u),
                (unsigned)(get_cpu_clock() / 1000000u),
                (int)clk_100);
+
+    /* The core watchdog is left armed after reset with its power-on default
+     * timeout (~524 s) even though otp_config.h sets ROM_WATCH_DOG_ENABLE=0.
+     * Switch it off explicitly so it does not reset the device periodically. */
+    WDG_Disable();
 
     int boot_rc = app_core_boot();
     g_boot_rc = (unsigned int)boot_rc;

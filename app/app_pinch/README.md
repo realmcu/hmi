@@ -103,7 +103,7 @@ health: worker started LSM6DSO 104Hz
   陀螺 `x -0.875`（8.75 mdps/LSB → 0.01 dps/LSB，同样取反）；
   PPG 绝对刻度未知，训练里 PPG 的 z 只有约 0 +-0.05，所以用**窗口内
   mean/std 归一化到 0.01 ± 0.05**（不依赖原始刻度；无 PPG 时填 0）。
-- 事件状态机：`prob >= 0.95` 连续 3 个窗口 → 发布 `EVT_PINCH`
+- 事件状态机：`prob >= 0.95` 的窗口出现 1 个即触发 → 发布 `EVT_PINCH`
   （`app_event_defs.h`, 0x1202, payload `uint8_t` 百分比）+ 日志
   `PINCH: detected p=..% n=..`；冷却 1 s 后再检测。
 - 每次推理打 `PINCH: score=..% ppg=..`（约 4 次/秒）；`app_pinch_last_percent()`
