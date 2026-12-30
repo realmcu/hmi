@@ -89,9 +89,9 @@ _Static_assert(sizeof(health_spo2_record_t) == 7,
 #define HEALTH_SLEEP_STATE_AWAKE   0x03u
 #define HEALTH_SLEEP_STATE_REM     0x04u
 #define HEALTH_SLEEP_FLAG_BACKFILL (1u << 0)
-/* Set by the sleep producer when this record belongs to a whole-night
- * sequence whose stages are complete. The sync overview exposes this bit so
- * a partial night is never reported as a fully synced night. */
+/* Set on the wake that ends a night recorded without a gap. Sleep may still
+ * resume after it; that night then ends at a later wake with its own flag. The
+ * sync overview reads it from the newest record. */
 #define HEALTH_SLEEP_FLAG_WHOLE_NIGHT_COMPLETE (1u << 1)
 
 #define HEALTH_SPO2_INVALID_PCT    0xFFu
@@ -143,6 +143,36 @@ typedef struct
     int16_t  first_min; /* start of the earliest one, minutes since midnight;
                          * -1 when there is none */
 } health_activity_span_t;
+
+/* What is known about one night. */
+typedef enum
+{
+    APP_HEALTH_NIGHT_NONE      = 0,
+    APP_HEALTH_NIGHT_ANALYZING = 1, /* asleep now; the figures are not final */
+    APP_HEALTH_NIGHT_GAP       = 2, /* part of the sleep was not recorded */
+    APP_HEALTH_NIGHT_COMPLETE  = 3,
+} app_health_night_state_t;
+
+/* One night's sleep. Times are wall-clock seconds, 0 when there is none; an
+ * unrecorded stretch counts in no total. */
+typedef struct
+{
+    uint32_t start;
+    uint32_t end;
+    uint16_t deep_min;
+    uint16_t light_min;
+    uint16_t rem_min;
+    uint16_t awake_min; /* between falling asleep and the final wake */
+    uint16_t stages;
+    uint8_t  state;     /* app_health_night_state_t */
+} health_night_t;
+
+/* A stage lasts until the next one starts, the last until the night ends. */
+typedef struct
+{
+    uint32_t start;
+    uint8_t  state; /* HEALTH_SLEEP_STATE_*; UNWORN = not recorded */
+} app_health_sleep_stage_t;
 
 /* Sensor assembly / runtime state, exposed as sensor/<name>/state (int). */
 typedef enum

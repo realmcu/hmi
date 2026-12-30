@@ -80,6 +80,9 @@ enum
     EVT_WORKOUT_UPDATED      = 0x0504, /* payload: uint8_t APP_WORKOUT_CHANGE_* */
     EVT_WORKOUT_ENDED        = 0x0505, /* payload: app_workout_end_t */
     EVT_WORKOUT_SAVED        = 0x0506, /* payload: app_workout_end_t */
+    /* Stored nights, or whether the wearer is asleep, changed; read them with
+     * app_health_sleep_today(). */
+    EVT_HEALTH_SLEEP_UPDATED = 0x0507, /* payload: uint8_t 1 = asleep now */
 
     /* Media (0x600~) */
     EVT_MEDIA_STATE_CHANGED  = 0x0600, /* payload: uint8_t (app_media_state_t) */

@@ -179,6 +179,28 @@ static void publish_health_today(void)
 #endif
 }
 
+static void publish_sleep(void)
+{
+#if SYSVAL_HAVE_HEALTH
+    static bool s_shown;
+    health_night_t night;
+    const bool have = app_health_sleep_today(&night) == 0 &&
+                      (night.state == APP_HEALTH_NIGHT_COMPLETE ||
+                       night.state == APP_HEALTH_NIGHT_GAP);
+    /* Subscribers keep the last value, so an older night is zeroed out. */
+    if (have || s_shown)
+    {
+        publish_int(GUI_SYSVAL_KEY_HEALTH_SLEEP_DEEP,
+                    have ? (int32_t)night.deep_min : 0);
+        publish_int(GUI_SYSVAL_KEY_HEALTH_SLEEP_LIGHT,
+                    have ? (int32_t)night.light_min : 0);
+    }
+    s_shown = have;
+    publish_bool(GUI_SYSVAL_KEY_HEALTH_SLEEP_SUMMARY_COMPLETE,
+                 have && night.state == APP_HEALTH_NIGHT_COMPLETE);
+#endif
+}
+
 static void publish_health_state(void)
 {
 #if SYSVAL_HAVE_HEALTH
@@ -369,6 +391,13 @@ static void on_health_updated(app_event_id_t id, const void *payload,
     publish_health_today();
 }
 
+static void on_health_sleep_updated(app_event_id_t id, const void *payload,
+                                    size_t len, void *user)
+{
+    (void)id; (void)payload; (void)len; (void)user;
+    publish_sleep();
+}
+
 static void on_health_hr_updated(app_event_id_t id, const void *payload,
                                  size_t len, void *user)
 {
@@ -545,6 +574,7 @@ void app_ui_sysval_publish_all(void)
     publish_health_today();
 #endif
     publish_health_state();
+    publish_sleep();
     app_ui_sysval_publish_health_sync();
     publish_setting_state();
     publish_goal_state();
@@ -567,6 +597,7 @@ static int app_ui_sysval_init(void)
         app_event_subscribe(EVT_HEALTH_STEPS_UPDATED, on_health_updated, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_HR_UPDATED, on_health_hr_updated, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_SPO2_UPDATED, on_health_spo2_updated, NULL) != 0 ||
+        app_event_subscribe(EVT_HEALTH_SLEEP_UPDATED, on_health_sleep_updated, NULL) != 0 ||
         app_event_subscribe(EVT_HEALTH_SYNC_STATUS, on_health_sync_status, NULL) != 0 ||
         app_event_subscribe(EVT_SETTING_CHANGED, on_setting_changed, NULL) != 0 ||
         app_event_subscribe(EVT_BIND_CONFIRM_REQUEST, on_bind_confirm_request, NULL) != 0 ||

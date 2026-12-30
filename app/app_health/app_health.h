@@ -104,7 +104,32 @@ bool app_health_get_today_age(uint32_t *age_s);
 int app_health_activity_query(uint32_t yyyymmdd, uint16_t start_min,
                               uint16_t span_min, health_activity_span_t *out);
 
-/** Write the bucket being filled to flash, ahead of a reset or power-off. */
+/**
+ * @brief  The night woken up from on a local date.
+ *
+ * Takes the longest sleep that began between 18:00 the day before and noon,
+ * if it lasted at least an hour.
+ * Read-only: no sync watermark moves.
+ *
+ * @return 0 also when there was no sleep (state APP_HEALTH_NIGHT_NONE),
+ *         -EINVAL on a bad date, other negative errno when the store is
+ *         unusable.
+ */
+int app_health_sleep_query(uint32_t yyyymmdd, health_night_t *out);
+
+/**
+ * @brief  Stages of that night, oldest first.
+ *
+ * @param first  Index of the first stage wanted, for reading in parts.
+ * @return Number of stages copied, or a negative errno as above.
+ */
+int app_health_sleep_stages(uint32_t yyyymmdd, uint16_t first,
+                            app_health_sleep_stage_t *out, size_t max);
+
+/** Last night, i.e. app_health_sleep_query() for today; cheap to poll. */
+int app_health_sleep_today(health_night_t *out);
+
+/** Write unfinished records to flash, ahead of a reset or power-off. */
 void app_health_flush(void);
 
 /** True once the clock has been set by the phone this boot. */

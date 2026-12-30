@@ -41,9 +41,11 @@ _Static_assert(sizeof(fdb_time_t) >= sizeof(int64_t),
 
 #define HISTORY_PREFETCH              4u
 #define HEALTH_HISTORY_MAX_RECORD_SIZE 18u
-/* Pedometer records older than this are hidden from local reads. */
+/* Records older than this are hidden from local reads. */
 #define HEALTH_PEDO_VISIBLE_KEY       "health.pedo.visible_from"
+#define HEALTH_SLEEP_VISIBLE_KEY      "health.sleep.visible_from"
 #define HEALTH_PEDO_OPEN_KEY          "health.pedo.open"
+#define HEALTH_SLEEP_OPEN_KEY         "health.sleep.open"
 
 typedef struct
 {
@@ -367,40 +369,40 @@ static size_t health_db_iter_domain(int idx, uint32_t from, uint32_t to,
 }
 
 /* --------------------------------------------------------------
- * Read-only pedometer access, independent of the sync cursor.
+ * Read-only record access, independent of the sync cursor.
  * -------------------------------------------------------------- */
 
 typedef struct
 {
-    health_db_pedo_cb_t cb;
-    void               *user;
-} pedo_visit_ctx_t;
+    health_db_pedo_cb_t  pedo;
+    health_db_sleep_cb_t sleep;
+    void                *user;
+} visit_ctx_t;
 
-static bool pedo_visit_cb(const uint8_t *rec, size_t len, void *user)
+static bool visit_cb(const uint8_t *rec, size_t len, void *user)
 {
-    const pedo_visit_ctx_t *ctx = (const pedo_visit_ctx_t *)user;
-    if (len == sizeof(health_pedo_record_t))
+    const visit_ctx_t *ctx = (const visit_ctx_t *)user;
+    if (ctx->pedo != NULL && len == sizeof(health_pedo_record_t))
     {
-        ctx->cb((const health_pedo_record_t *)rec, ctx->user);
+        ctx->pedo((const health_pedo_record_t *)rec, ctx->user);
+    }
+    else if (ctx->sleep != NULL && len == sizeof(health_sleep_record_t))
+    {
+        ctx->sleep((const health_sleep_record_t *)rec, ctx->user);
     }
     return false;
 }
 
-int health_db_pedo_foreach(uint32_t from, uint32_t to,
-                           health_db_pedo_cb_t cb, void *user)
+static int visit_visible(app_health_domain_t domain, const char *visible_key,
+                         uint32_t from, uint32_t to, visit_ctx_t *ctx)
 {
-    if (cb == NULL)
-    {
-        return -EINVAL;
-    }
     if (health_db_init() != 0)
     {
         return -EIO;
     }
 
     uint32_t visible_from = 0u;
-    const int rc = health_db_load_synced_ts(HEALTH_PEDO_VISIBLE_KEY,
-                                            &visible_from);
+    const int rc = health_db_load_synced_ts(visible_key, &visible_from);
     if (rc != 0)
     {
         return rc;
@@ -414,20 +416,37 @@ int health_db_pedo_foreach(uint32_t from, uint32_t to,
     {
         return 0;
     }
-
-    pedo_visit_ctx_t ctx = { .cb = cb, .user = user };
-    (void)health_db_iter_domain(domain_index(APP_HEALTH_DOMAIN_PEDO), from,
-                                to - 1u, pedo_visit_cb, &ctx);
+    (void)health_db_iter_domain(domain_index(domain), from, to - 1u,
+                                visit_cb, ctx);
     return 0;
 }
 
-int health_db_pedo_hide_history(void)
+int health_db_pedo_foreach(uint32_t from, uint32_t to,
+                           health_db_pedo_cb_t cb, void *user)
 {
-    if (health_db_init() != 0)
+    if (cb == NULL)
     {
-        return -EIO;
+        return -EINVAL;
     }
-    fdb_tsdb_t tsdb = flashdb_registry_get_pedo_tsdb();
+    visit_ctx_t ctx = { .pedo = cb, .user = user };
+    return visit_visible(APP_HEALTH_DOMAIN_PEDO, HEALTH_PEDO_VISIBLE_KEY,
+                         from, to, &ctx);
+}
+
+int health_db_sleep_foreach(uint32_t from, uint32_t to,
+                            health_db_sleep_cb_t cb, void *user)
+{
+    if (cb == NULL)
+    {
+        return -EINVAL;
+    }
+    visit_ctx_t ctx = { .sleep = cb, .user = user };
+    return visit_visible(APP_HEALTH_DOMAIN_SLEEP, HEALTH_SLEEP_VISIBLE_KEY,
+                         from, to, &ctx);
+}
+
+static int hide_domain(fdb_tsdb_t tsdb, const char *visible_key)
+{
     if (tsdb == NULL)
     {
         return -EIO;
@@ -441,59 +460,103 @@ int health_db_pedo_hide_history(void)
     {
         return 0;
     }
-    return health_db_save_synced_ts(HEALTH_PEDO_VISIBLE_KEY,
-                                    (uint32_t)last + 1u);
+    return health_db_save_synced_ts(visible_key, (uint32_t)last + 1u);
 }
 
-bool health_db_load_open_bucket(health_pedo_record_t *rec)
+int health_db_hide_history(void)
+{
+    if (health_db_init() != 0)
+    {
+        return -EIO;
+    }
+    const int pedo_rc = hide_domain(flashdb_registry_get_pedo_tsdb(),
+                                    HEALTH_PEDO_VISIBLE_KEY);
+    const int sleep_rc = hide_domain(flashdb_registry_get_sleep_tsdb(),
+                                     HEALTH_SLEEP_VISIBLE_KEY);
+    return pedo_rc != 0 ? pedo_rc : sleep_rc;
+}
+
+/* Unfinished data of a session, one fixed-size blob per key. */
+static bool open_load(const char *key, void *data, size_t size)
 {
     fdb_kvdb_t kvdb = flashdb_registry_get_env_kvdb();
-    if (kvdb == NULL || rec == NULL || health_db_init() != 0)
+    if (kvdb == NULL || data == NULL || health_db_init() != 0)
     {
         return false;
     }
 
     struct fdb_blob blob;
     db_lock();
-    const size_t got = fdb_kv_get_blob(kvdb, HEALTH_PEDO_OPEN_KEY,
-                                       fdb_blob_make(&blob, rec, sizeof(*rec)));
+    const size_t got = fdb_kv_get_blob(kvdb, key,
+                                       fdb_blob_make(&blob, data, size));
     db_unlock();
-    return got == sizeof(*rec);
+    return got == size;
 }
 
-int health_db_save_open_bucket(const health_pedo_record_t *rec)
+static int open_save(const char *key, const void *data, size_t size)
 {
     fdb_kvdb_t kvdb = flashdb_registry_get_env_kvdb();
-    if (kvdb == NULL || rec == NULL || health_db_init() != 0)
+    if (kvdb == NULL || data == NULL || health_db_init() != 0)
     {
         return -EIO;
     }
 
     struct fdb_blob blob;
     db_lock();
-    const fdb_err_t e = fdb_kv_set_blob(kvdb, HEALTH_PEDO_OPEN_KEY,
-                                        fdb_blob_make(&blob, (void *)rec,
-                                                      sizeof(*rec)));
+    const fdb_err_t e = fdb_kv_set_blob(kvdb, key,
+                                        fdb_blob_make(&blob, (void *)data,
+                                                      size));
     db_unlock();
     return (e == FDB_NO_ERR) ? 0 : -EIO;
+}
+
+static void open_delete(const char *key)
+{
+    db_lock();
+    const fdb_err_t e = fdb_kv_del(flashdb_registry_get_env_kvdb(), key);
+    db_unlock();
+    if (e != FDB_NO_ERR)
+    {
+        APP_LOGE("open record delete err=%d", (int)e);
+    }
+}
+
+bool health_db_load_open_bucket(health_pedo_record_t *rec)
+{
+    return open_load(HEALTH_PEDO_OPEN_KEY, rec, sizeof(*rec));
+}
+
+int health_db_save_open_bucket(const health_pedo_record_t *rec)
+{
+    return open_save(HEALTH_PEDO_OPEN_KEY, rec, sizeof(*rec));
 }
 
 void health_db_clear_open_bucket(void)
 {
     health_pedo_record_t rec;
     /* Deleting a missing key would still be reported as an error. */
-    if (!health_db_load_open_bucket(&rec))
+    if (health_db_load_open_bucket(&rec))
     {
-        return;
+        open_delete(HEALTH_PEDO_OPEN_KEY);
     }
+}
 
-    db_lock();
-    const fdb_err_t e = fdb_kv_del(flashdb_registry_get_env_kvdb(),
-                                   HEALTH_PEDO_OPEN_KEY);
-    db_unlock();
-    if (e != FDB_NO_ERR)
+bool health_db_load_open_sleep(health_open_sleep_t *open)
+{
+    return open_load(HEALTH_SLEEP_OPEN_KEY, open, sizeof(*open));
+}
+
+int health_db_save_open_sleep(const health_open_sleep_t *open)
+{
+    return open_save(HEALTH_SLEEP_OPEN_KEY, open, sizeof(*open));
+}
+
+void health_db_clear_open_sleep(void)
+{
+    health_open_sleep_t open;
+    if (health_db_load_open_sleep(&open))
     {
-        APP_LOGE("open bucket delete err=%d", (int)e);
+        open_delete(HEALTH_SLEEP_OPEN_KEY);
     }
 }
 
@@ -745,19 +808,22 @@ int health_db_clear_all(void)
             rc = -EIO;
         }
     }
-    const fdb_err_t hide_rc = fdb_kv_del(kvdb, HEALTH_PEDO_VISIBLE_KEY);
-    if (hide_rc != FDB_NO_ERR && hide_rc != FDB_KV_NAME_ERR)
+    static const char *const extra_keys[] =
     {
-        APP_LOGE("factory reset: delete %s err=%d",
-                 HEALTH_PEDO_VISIBLE_KEY, (int)hide_rc);
-        rc = -EIO;
-    }
-    const fdb_err_t open_rc = fdb_kv_del(kvdb, HEALTH_PEDO_OPEN_KEY);
-    if (open_rc != FDB_NO_ERR && open_rc != FDB_KV_NAME_ERR)
+        HEALTH_PEDO_VISIBLE_KEY,
+        HEALTH_SLEEP_VISIBLE_KEY,
+        HEALTH_PEDO_OPEN_KEY,
+        HEALTH_SLEEP_OPEN_KEY,
+    };
+    for (size_t i = 0u; i < sizeof(extra_keys) / sizeof(extra_keys[0]); i++)
     {
-        APP_LOGE("factory reset: delete %s err=%d",
-                 HEALTH_PEDO_OPEN_KEY, (int)open_rc);
-        rc = -EIO;
+        const fdb_err_t kv_rc = fdb_kv_del(kvdb, extra_keys[i]);
+        if (kv_rc != FDB_NO_ERR && kv_rc != FDB_KV_NAME_ERR)
+        {
+            APP_LOGE("factory reset: delete %s err=%d", extra_keys[i],
+                     (int)kv_rc);
+            rc = -EIO;
+        }
     }
     db_unlock();
     if (health_workout_log_clear() != 0)

@@ -53,7 +53,7 @@ extern "C" {
 /* OSIF uses larger numbers for higher priorities. Keep the worker below
  * app_task (priority 3) so sampling cannot preempt event dispatch. */
 #define HEALTH_WORKER_PRIO       2
-#define HEALTH_WORKER_STACK      1536u
+#define HEALTH_WORKER_STACK      2048u
 
 
 /* --------------------------------------------------------------
@@ -93,9 +93,27 @@ typedef void (*health_db_pedo_cb_t)(const health_pedo_record_t *rec,
 int  health_db_pedo_foreach(uint32_t from, uint32_t to,
                             health_db_pedo_cb_t cb, void *user);
 
-/* Hide every pedometer record stored so far from health_db_pedo_foreach(), so
- * a later user does not inherit them. Sync still sees them. */
-int  health_db_pedo_hide_history(void);
+typedef void (*health_db_sleep_cb_t)(const health_sleep_record_t *rec,
+                                     void *user);
+
+/* The same for sleep records. */
+int  health_db_sleep_foreach(uint32_t from, uint32_t to,
+                             health_db_sleep_cb_t cb, void *user);
+
+/* Hide every record stored so far from the foreach functions above, so a later
+ * user does not inherit them. Sync still sees them. */
+int  health_db_hide_history(void);
+
+/* Sleep in progress, kept so that a lost session can be closed later. */
+typedef struct
+{
+    uint32_t onset;
+    uint32_t alive; /* last time it was known to go on */
+} health_open_sleep_t;
+
+bool health_db_load_open_sleep(health_open_sleep_t *open);
+int  health_db_save_open_sleep(const health_open_sleep_t *open);
+void health_db_clear_open_sleep(void);
 
 /* The bucket a stopped session left unfinished, kept until it is written. */
 bool health_db_load_open_bucket(health_pedo_record_t *rec);
@@ -130,7 +148,7 @@ typedef enum
 /* Request the worker to stop, either flushing or discarding pending data. */
 void health_worker_stop(health_stop_mode_t mode);
 
-/* health_db_pedo_hide_history(), serialised against flushes and queries. */
+/* health_db_hide_history(), serialised against flushes and queries. */
 int  health_worker_hide_history(void);
 
 /* True from successful start until the worker has completed cleanup. */
@@ -164,6 +182,40 @@ void health_worker_on_minute_tick(void);
 /* Record the latest valid heart-rate sample into today's rollup. Called
  * from the HR measurement task; a zero bpm or an unreadable RTC is ignored. */
 void health_worker_note_hr(uint8_t bpm);
+
+/* --------------------------------------------------------------
+ * Sleep (health_night.c). Worker task only, unless noted.
+ * -------------------------------------------------------------- */
+
+void health_night_session_begin(void);
+/* Wear state to feed along with this sample batch. */
+bool health_night_worn(const int16_t *xyz, uint16_t count, uint32_t now_ms);
+
+/* Algorithm callbacks; @c clock_sec anchors @c offset_min. */
+void health_night_on_live(uint8_t state, uint32_t clock_sec,
+                          uint32_t offset_min);
+void health_night_on_record(uint8_t state, uint32_t clock_sec,
+                            uint32_t offset_min);
+
+/* Store what the callbacks queued. Caller holds the worker's flush lock. */
+bool health_night_needs_write(uint32_t now);
+void health_night_write(uint32_t now);
+/* Forget the sleep in progress. The worker must not be sampling. */
+void health_night_discard(void);
+/* Close a sleep an earlier boot lost. Before the worker starts sampling. */
+void health_night_recover(void);
+/* Note that sleep still goes on, ahead of a reset. Any task. */
+void health_night_park(uint32_t now);
+
+/* Stored nights or the day changed under the cached one: drop it and tell the
+ * UI. Any task. */
+void health_night_refresh(void);
+
+/* Any task; @c day counts from 1970-01-01. */
+int  health_night_load(uint32_t day, health_night_t *out);
+int  health_night_load_cached(uint32_t day, health_night_t *out);
+int  health_night_stages(const health_night_t *night, uint16_t first,
+                         app_health_sleep_stage_t *out, size_t max);
 
 /* --------------------------------------------------------------
  * Workout engine (health_workout.c) and its summary log.

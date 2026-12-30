@@ -15,8 +15,10 @@
  *           persisted) and s_today_acc (what a watch face reads). Feeding the
  *           day total here rather than at flush time is why "today" tracks a
  *           walk in progress instead of lagging up to HEALTH_BUCKET_MIN.
+ *        -> sleep callbacks queue stages in health_night.c, which stores them
+ *           from this task once the feed returns.
  *
- * Persisting is driven from outside this task: EVT_TIME_TICK_15MIN arrives on
+ * Persisting steps is driven from outside this task: EVT_TIME_TICK_15MIN arrives on
  * app_task, and health_worker_on_bucket_boundary() drains s_bucket_acc, builds
  * a health_pedo_record_t stamped with the closed bucket's start boundary, hands it
  * to health_db_append, snapshots today and notifies app_health — all on the
@@ -38,6 +40,7 @@
 
 #include "app_health.h"
 #include "app_health_internal.h"
+#include "health_hrm.h"
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_period.h"
@@ -286,6 +289,24 @@ static bool refresh_profile(void)
     return true;
 }
 
+static void sleep_live_cb(health_sleep_state_t state, uint32_t emit_ms,
+                          uint32_t offset_min, void *context)
+{
+    (void)emit_ms;
+    (void)context;
+    health_night_on_live((uint8_t)state, health_algorithm_sleep_clock(0u),
+                         offset_min);
+}
+
+static void sleep_record_cb(health_sleep_state_t state, uint32_t emit_ms,
+                            uint32_t offset_min, void *context)
+{
+    (void)emit_ms;
+    (void)context;
+    health_night_on_record((uint8_t)state, health_algorithm_sleep_clock(0u),
+                           offset_min);
+}
+
 static bool health_algorithm_driver_init(uint32_t odr_hz)
 {
     static health_sensor_t sensor =
@@ -297,6 +318,8 @@ static bool health_algorithm_driver_init(uint32_t odr_hz)
     static health_callbacks_t callbacks =
     {
         .pedometer = pedometer_update_cb,
+        .sleep = sleep_live_cb,
+        .sleep_record = sleep_record_cb,
     };
     sensor.odr_q10 = odr_hz * 1024u;
     (void)refresh_profile();
@@ -541,6 +564,7 @@ static void restore_open_bucket(uint32_t now)
 void app_health_flush(void)
 {
     park_bucket();
+    health_night_park(app_period_now());
 }
 
 /* --------------------------------------------------------------
@@ -745,6 +769,38 @@ int app_health_activity_query(uint32_t yyyymmdd, uint16_t start_min,
     return 0;
 }
 
+int app_health_sleep_query(uint32_t yyyymmdd, health_night_t *out)
+{
+    uint32_t day = 0u;
+    if (out == NULL || !date_to_day(yyyymmdd, &day))
+    {
+        return -EINVAL;
+    }
+    return health_night_load(day, out);
+}
+
+int app_health_sleep_stages(uint32_t yyyymmdd, uint16_t first,
+                            app_health_sleep_stage_t *out, size_t max)
+{
+    health_night_t night;
+    if (out == NULL)
+    {
+        return -EINVAL;
+    }
+    const int rc = app_health_sleep_query(yyyymmdd, &night);
+    return rc != 0 ? rc : health_night_stages(&night, first, out, max);
+}
+
+int app_health_sleep_today(health_night_t *out)
+{
+    const uint32_t now = app_period_now();
+    if (out == NULL || now == 0u)
+    {
+        return -EINVAL;
+    }
+    return health_night_load_cached(now / HEALTH_DAY_SEC, out);
+}
+
 /* Throw away everything accumulated for today. Used by the explicit-unbind
  * path so a later bind by a different user cannot inherit a stranger's step
  * count. Reached both from the worker's own exit path and from
@@ -767,6 +823,7 @@ static void discard_today(void)
     s_last_today_publish_ms = (uint32_t)os_sys_time_get();
     mutex_give(s_state_mutex);
     health_db_clear_open_bucket();
+    health_night_discard();
     mutex_give(s_flush_mutex);
     app_health_publish_steps_updated(0);
 }
@@ -806,6 +863,61 @@ static void apply_profile_changes(void)
     }
 }
 
+/* Written on this task rather than on the event dispatcher: a night can be
+ * released in one go. */
+static void store_sleep(uint32_t now)
+{
+    if (!health_night_needs_write(now))
+    {
+        return;
+    }
+    mutex_take(s_flush_mutex);
+    if (!discard_is_requested())
+    {
+        health_night_write(now);
+    }
+    mutex_give(s_flush_mutex);
+}
+
+static void feed_algorithm(const int16_t *xyz, uint16_t count)
+{
+    /* Sampling only starts on a set clock, so one unreadable moment is bridged
+     * by the last value. */
+    static uint32_t s_wall_sec;
+    const uint32_t now = app_period_now();
+    if (now != 0u)
+    {
+        s_wall_sec = now;
+    }
+
+    const uint32_t now_ms = (uint32_t)os_sys_time_get();
+    uint8_t bpm = 0u;
+    const bool hr_updated = health_hrm_take_reading(&bpm);
+    const health_input_t input =
+    {
+        .xyz = xyz,
+        .count = count,
+        .last_sample_ms = now_ms,
+        .hr_bpm = bpm,
+        .hr_updated = hr_updated,
+        .worn = health_night_worn(xyz, count, now_ms),
+    };
+    (void)health_algorithm_feed_at(&input, s_wall_sec);
+    store_sleep(s_wall_sec);
+}
+
+/* Sampling stops: whatever sleep is in progress ends here. */
+static void end_sleep_session(void)
+{
+    const uint32_t now = app_period_now();
+    if (now == 0u || discard_is_requested())
+    {
+        return;
+    }
+    health_algorithm_end_sleep(now, true);
+    store_sleep(now);
+}
+
 /* Sample until a stop is requested. */
 static void worker_session(void)
 {
@@ -840,7 +952,7 @@ static void worker_session(void)
     }
 
     /* The worker is the only FIFO consumer; keep the batch buffers off the
-     * 1536-byte task stack. */
+     * task stack. */
     static posix_gsensor_fifo_t s_fifo;
     static int16_t s_fifo_xyz[POSIX_GSENSOR_FIFO_MAX * 3u];
     bool use_fifo = true;
@@ -855,6 +967,9 @@ static void worker_session(void)
 #endif
         return;
     }
+    uint8_t stale_bpm;
+    (void)health_hrm_take_reading(&stale_bpm);
+    health_night_session_begin();
 #if HEALTH_USE_SD001_SAMPLE
     s_sample_index = 0u;
     APP_LOGW("using embedded SD_001 sample as pedometer input");
@@ -885,16 +1000,7 @@ static void worker_session(void)
             s_sample_index = 0u;
             APP_LOGI("SD_001 sample restarted");
         }
-        health_input_t input =
-        {
-            .xyz = accs,
-            .count = 1,
-            .last_sample_ms = (uint32_t)os_sys_time_get(),
-            .hr_bpm = 0,
-            .hr_updated = false,
-            .worn = true,
-        };
-        (void)health_algorithm_feed(&input);
+        feed_algorithm(accs, 1u);
         note_sensor_read(true);
         os_delay(period_ms);
 #else
@@ -936,16 +1042,7 @@ static void worker_session(void)
                     s_fifo_xyz[3u * i + 1u] = (int16_t)((s_fifo.samples[i].y * 512) / 1000);
                     s_fifo_xyz[3u * i + 2u] = (int16_t)((s_fifo.samples[i].z * 512) / 1000);
                 }
-                health_input_t input =
-                {
-                    .xyz = s_fifo_xyz,
-                    .count = s_fifo.count,
-                    .last_sample_ms = (uint32_t)os_sys_time_get(),
-                    .hr_bpm = 0,
-                    .hr_updated = false,
-                    .worn = true,
-                };
-                (void)health_algorithm_feed(&input);
+                feed_algorithm(s_fifo_xyz, s_fifo.count);
                 for (uint8_t i = 0u; i < s_fifo.count; i++)
                 {
                     publish_imu_sample(s_fifo_xyz[3u * i + 0u],
@@ -968,16 +1065,7 @@ static void worker_session(void)
                     (int16_t)((axis.y * 512) / 1000),
                     (int16_t)((axis.z * 512) / 1000),
                 };
-                health_input_t input =
-                {
-                    .xyz = accs,
-                    .count = 1,
-                    .last_sample_ms = (uint32_t)os_sys_time_get(),
-                    .hr_bpm = 0,
-                    .hr_updated = false,
-                    .worn = true,
-                };
-                (void)health_algorithm_feed(&input);
+                feed_algorithm(accs, 1u);
                 note_sensor_read(true);
                 publish_imu_sample(accs[0], accs[1], accs[2]);
             }
@@ -993,7 +1081,8 @@ static void worker_session(void)
 #endif
     }
 
-    /* A no-op when the session is being discarded. */
+    /* No-ops when the session is being discarded. */
+    end_sleep_session();
     park_bucket();
 #if !HEALTH_USE_SD001_SAMPLE
     posix_close(gs);
@@ -1086,6 +1175,7 @@ int health_worker_start(void)
     mutex_take(s_flush_mutex);
     if (now != 0u)
     {
+        health_night_recover();
         restore_open_bucket(now);
         today_load(now / HEALTH_DAY_SEC, true);
     }
@@ -1125,8 +1215,9 @@ int health_worker_hide_history(void)
 {
     /* Keeps a flush or a query from straddling the cut-off. */
     mutex_take(s_flush_mutex);
-    const int rc = health_db_pedo_hide_history();
+    const int rc = health_db_hide_history();
     mutex_give(s_flush_mutex);
+    health_night_refresh();
     return rc;
 }
 

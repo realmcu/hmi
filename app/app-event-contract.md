@@ -174,6 +174,7 @@ low battery and starts again once `EVT_POWER_LEVEL` reaches 25%.
 | app_health | `EVT_WORKOUT_UPDATED` (`0x0504`) | `uint8_t` `APP_WORKOUT_CHANGE_*` bits; read via `app_workout_get()` | Session state, metrics, candidate or settings changed; 1 Hz while a session runs |
 | app_health | `EVT_WORKOUT_ENDED` (`0x0505`) | `app_workout_end_t` (20 B) | A session finished, before its summary is stored |
 | app_health | `EVT_WORKOUT_SAVED` (`0x0506`) | `app_workout_end_t` (20 B), `saved` = 1 when stored | After the ended session was stored, or dropped for being under 10 s |
+| app_health | `EVT_HEALTH_SLEEP_UPDATED` (`0x0507`) | `uint8_t` 1 = asleep now; read via `app_health_sleep_today()` | Falling asleep or waking up, sleep records stored, local day change, history hidden by an unbind |
 | app_health | `EVT_HEALTH_DATA_RSP` (`0x1101`) | 28 bytes: `[0]` op, `[1:2]` status `int16`, `[3:6]` count `uint32`, `[7]` data length, `[8:25]` record, or today `[8:11]` steps / `[12:15]` distance / `[16:19]` calories / `[20:21]` active minutes / `[22]` HR bpm / `[23:26]` HR ts | Answering `EVT_HEALTH_DATA_REQ` |
 | app_health | `EVT_IMU_SAMPLE` (`0x1200`) | `int16_t[6]` accel x/y/z (512 LSB/g), gyro x/y/z (8.75 mdps/LSB) | Once per drained gsensor sample while the health worker is running; gyro axes are zero on the 3-axis SC7A20-A board |
 
@@ -381,6 +382,7 @@ None.
 | ui_sysval | `EVT_HEALTH_STEPS_UPDATED` (`0x0500`) | `on_health_updated` | Steps/distance/calories keys |
 | ui_sysval | `EVT_HEALTH_HR_UPDATED` (`0x0501`) | `on_health_hr_updated` | Re-reads and publishes heart-rate, wearing, reading-status and sensor-state keys |
 | ui_sysval | `EVT_HEALTH_SPO2_UPDATED` (`0x0502`) | `on_health_spo2_updated` | Re-reads and publishes the SpO2 value and status keys |
+| ui_sysval | `EVT_HEALTH_SLEEP_UPDATED` (`0x0507`) | `on_health_sleep_updated` | `health/sleep/deep`, `light` and `summary_complete` keys |
 | ui_sysval | `EVT_WORKOUT_UPDATED` (`0x0504`) | `on_workout_updated` | `workout/*` keys |
 | ui_sysval | `EVT_BLE_CONNECTED` (`0x0100`) | `on_ble_connected` | Connectivity key |
 | ui_sysval | `EVT_BLE_DISCONNECTED` (`0x0101`) | `on_ble_disconnected` | Connectivity key |

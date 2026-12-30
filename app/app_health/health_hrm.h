@@ -45,6 +45,13 @@ void health_hrm_stop_spo2(void);
 
 void health_hrm_get_state(app_health_hrm_state_t *out);
 
+/* Take the newest heart-rate reading. False when there was none since the last
+ * call. */
+bool health_hrm_take_reading(uint8_t *bpm);
+/* Latest settled wear reading, kept after the measurement that made it. Loose
+ * contact counts as worn. False before the first one. */
+bool health_hrm_get_wear_hint(bool *worn, uint32_t *age_ms);
+
 #ifdef __cplusplus
 }
 #endif

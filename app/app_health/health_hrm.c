@@ -93,6 +93,10 @@ static volatile bool s_spo2_requested;
 static volatile bool s_stop_spo2;
 static volatile bool s_spo2_active;
 static app_health_hrm_state_t s_state;
+static uint8_t s_unread_bpm;
+static bool s_wear_hint_known;
+static bool s_wear_hint_worn;
+static uint32_t s_wear_hint_ms;
 static uint32_t s_next_hr_ms;
 static uint32_t s_next_spo2_ms;
 static volatile uint16_t s_wall_minute;
@@ -302,6 +306,16 @@ static void state_set_wear(bool known, bool worn)
     }
 }
 
+static void note_wear_hint(const posix_hrm_frame_t *frame, bool worn)
+{
+    const uint32_t now = (uint32_t)os_sys_time_get();
+    const uint32_t key = os_lock();
+    s_wear_hint_known = true;
+    s_wear_hint_worn = worn || frame->ps >= HRM_CONTACT_PS_MIN;
+    s_wear_hint_ms = now;
+    os_unlock(key);
+}
+
 static void state_set_hr_status(app_health_reading_status_t status)
 {
     uint32_t key = os_lock();
@@ -366,6 +380,10 @@ static void publish_hr(uint8_t bpm, bool valid)
     s_state.hr_valid = valid;
     s_state.bpm = valid ? bpm : 0u;
     s_state.hr_sample_ms = valid ? now : 0u;
+    if (valid)
+    {
+        s_unread_bpm = bpm;
+    }
     os_unlock(key);
 
     if (valid)
@@ -586,6 +604,7 @@ static void hr_spot(void)
         if (frame.wear_changed || session.polls >= HRM_WEAR_SETTLE_POLLS)
         {
             state_set_wear(true, session.worn);
+            note_wear_hint(&frame, session.worn);
         }
         if (!session.worn &&
             (frame.wear_changed || session.polls >= HRM_WEAR_SETTLE_POLLS))
@@ -721,6 +740,7 @@ static spo2_gate_t spo2_wear_gate(void)
             worn_ps = frame.ps;
             known = true;
             state_set_wear(true, worn);
+            note_wear_hint(&frame, worn);
             break;
         }
         os_delay(800u);
@@ -1055,6 +1075,26 @@ void health_hrm_stop_spo2(void)
         state_set_spo2_status(spo2_has_pct() ? APP_HEALTH_READING_VALID
                                              : APP_HEALTH_READING_NONE);
     }
+}
+
+bool health_hrm_take_reading(uint8_t *bpm)
+{
+    const uint32_t key = os_lock();
+    *bpm = s_unread_bpm;
+    s_unread_bpm = 0u;
+    os_unlock(key);
+    return *bpm != 0u;
+}
+
+bool health_hrm_get_wear_hint(bool *worn, uint32_t *age_ms)
+{
+    const uint32_t now = (uint32_t)os_sys_time_get();
+    const uint32_t key = os_lock();
+    const bool known = s_wear_hint_known;
+    *worn = s_wear_hint_worn;
+    *age_ms = now - s_wear_hint_ms;
+    os_unlock(key);
+    return known;
 }
 
 void health_hrm_get_state(app_health_hrm_state_t *out)

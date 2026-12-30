@@ -116,9 +116,75 @@ static bool parse_field(const char **p, uint32_t *out)
     return true;
 }
 
+/* "sleep,<date>" -> "<state>,<start>,<end>,<deep>,<light>,<rem>,<awake>,<n>"
+ * "sleep,<date>,<i>" -> "<stage>,<start>,..." from stage i of n on, as many
+ * whole pairs as fit, empty past the last one.
+ * State is app_health_night_state_t, stage HEALTH_SLEEP_STATE_*. Start and end
+ * are minutes from the date's midnight, negative on the evening before. */
+static int query_sleep(const char *p, char *result, size_t size)
+{
+    uint32_t date = 0u;
+    uint32_t first = 0u;
+    if (!parse_field(&p, &date))
+    {
+        return -EINVAL;
+    }
+    const bool list = *p != '\0';
+    if (list && (!parse_field(&p, &first) || *p != '\0' || first > UINT16_MAX))
+    {
+        return -EINVAL;
+    }
+
+    health_night_t night;
+    int rc = app_health_sleep_query(date, &night);
+    if (rc != 0)
+    {
+        return rc;
+    }
+    /* A night starts within the 18 h from 18:00 on the evening before. */
+    const int32_t midnight =
+        (int32_t)((night.start + 6u * 3600u) / 86400u * 86400u);
+    if (!list)
+    {
+        const bool any = night.start != 0u;
+        const int len = snprintf(result, size, "%u,%d,%d,%u,%u,%u,%u,%u",
+                                 (unsigned)night.state,
+                                 any ? (int)(((int32_t)night.start - midnight) / 60) : 0,
+                                 any ? (int)(((int32_t)night.end - midnight) / 60) : 0,
+                                 (unsigned)night.deep_min, (unsigned)night.light_min,
+                                 (unsigned)night.rem_min, (unsigned)night.awake_min,
+                                 (unsigned)night.stages);
+        return len > 0 && (size_t)len < size ? 0 : -ERANGE;
+    }
+
+    app_health_sleep_stage_t stages[8];
+    rc = app_health_sleep_stages(date, (uint16_t)first, stages,
+                                 sizeof(stages) / sizeof(stages[0]));
+    size_t used = 0u;
+    result[0] = '\0';
+    for (int i = 0; i < rc; i++)
+    {
+        const int len = snprintf(&result[used], size - used, "%s%u,%d",
+                                 i != 0 ? "," : "", (unsigned)stages[i].state,
+                                 (int)(((int32_t)stages[i].start - midnight) /
+                                       60));
+        if (len < 0 || (size_t)len >= size - used)
+        {
+            result[used] = '\0';
+            break;
+        }
+        used += (size_t)len;
+    }
+    return rc < 0 ? rc : 0;
+}
+
 /* "pedo,<date>,<start>,<span>" -> "<steps>,<m>,<kcal>,<buckets>,<first>". */
 static int query_history(const char *query, char *result, size_t size)
 {
+    if (strncmp(query, "sleep", 5) == 0)
+    {
+        return query_sleep(query + 5, result, size);
+    }
     if (strncmp(query, "pedo", 4) != 0)
     {
         return -EINVAL;
@@ -196,9 +262,50 @@ static void get_sleep_target(gui_sysval_request_t *request)
     gui_port_sysval_respond_int(request, (int32_t)goal.sleep_minutes);
 }
 
-static void get_unavailable(gui_sysval_request_t *request)
+#if SYSVAL_HAVE_HEALTH
+/* Last night's figures; false while there are none or they may still change. */
+static bool last_night(health_night_t *night)
 {
+    return app_health_sleep_today(night) == 0 &&
+           (night->state == APP_HEALTH_NIGHT_COMPLETE ||
+            night->state == APP_HEALTH_NIGHT_GAP);
+}
+#endif
+
+static void get_sleep_deep(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    health_night_t night;
+    if (last_night(&night))
+    {
+        gui_port_sysval_respond_int(request, (int32_t)night.deep_min);
+        return;
+    }
+#endif
     gui_port_sysval_respond_error(request);
+}
+
+static void get_sleep_light(gui_sysval_request_t *request)
+{
+#if SYSVAL_HAVE_HEALTH
+    health_night_t night;
+    if (last_night(&night))
+    {
+        gui_port_sysval_respond_int(request, (int32_t)night.light_min);
+        return;
+    }
+#endif
+    gui_port_sysval_respond_error(request);
+}
+
+static void get_sleep_complete(gui_sysval_request_t *request)
+{
+    bool complete = false;
+#if SYSVAL_HAVE_HEALTH
+    health_night_t night;
+    complete = last_night(&night) && night.state == APP_HEALTH_NIGHT_COMPLETE;
+#endif
+    gui_port_sysval_respond_bool(request, complete);
 }
 
 static void get_heart_rate(gui_sysval_request_t *request)
@@ -464,13 +571,19 @@ static gui_sysval_adapter_t spo2_measuring_adapter = {
 static gui_sysval_adapter_t sleep_deep_adapter = {
     .key = GUI_SYSVAL_KEY_HEALTH_SLEEP_DEEP,
     .type = GUI_SYSVAL_TYPE_INT,
-    .get_request = get_unavailable,
+    .get_request = get_sleep_deep,
 };
 
 static gui_sysval_adapter_t sleep_light_adapter = {
     .key = GUI_SYSVAL_KEY_HEALTH_SLEEP_LIGHT,
     .type = GUI_SYSVAL_TYPE_INT,
-    .get_request = get_unavailable,
+    .get_request = get_sleep_light,
+};
+
+static gui_sysval_adapter_t sleep_complete_adapter = {
+    .key = GUI_SYSVAL_KEY_HEALTH_SLEEP_SUMMARY_COMPLETE,
+    .type = GUI_SYSVAL_TYPE_BOOL,
+    .get_request = get_sleep_complete,
 };
 
 static gui_sysval_adapter_t accel_state_adapter = {
@@ -818,6 +931,7 @@ static int gui_port_sysval_health_init(void)
         &spo2_measuring_adapter,
         &sleep_deep_adapter,
         &sleep_light_adapter,
+        &sleep_complete_adapter,
         &accel_state_adapter,
         &ppg_state_adapter,
         &heart_rate_status_adapter,

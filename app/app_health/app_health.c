@@ -379,7 +379,7 @@ static void on_evt_user_unbound(app_event_id_t id, const void *payload,
     health_workout_discard();
     if (health_worker_hide_history() != 0)
     {
-        APP_LOGE("could not hide the previous user's activity");
+        APP_LOGE("could not hide the previous user's history");
     }
     app_setting_reset_user_profile();
 }
@@ -451,6 +451,7 @@ static void on_evt_time_day_changed(app_event_id_t id, const void *payload,
     (void)id; (void)payload; (void)len; (void)user;
 
     health_worker_on_day_changed();
+    health_night_refresh();
 }
 
 static void on_evt_power_low(app_event_id_t id, const void *payload,
