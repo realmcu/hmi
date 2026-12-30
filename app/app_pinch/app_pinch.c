@@ -37,13 +37,10 @@
 #include <string.h>
 
 #include <os_sched.h>
-#include <os_mem.h>
 #include <os_sync.h>
 #include <os_task.h>
 
 #include <trace.h>
-#include <rtl876x_wdg.h>
-#include "otp.h"
 
 APP_LOG_MODULE_REGISTER(app_pinch);
 
@@ -399,22 +396,11 @@ static void pinch_task(void *context)
             }
         }
         pinch_log_raw_window(head_at_eval);
-
-        static uint8_t heap_tick;
-        if ((++heap_tick % 4u) == 0u)
-        {
-            DBG_DIRECT("HEAP free=%u", (unsigned)os_mem_peek(RAM_TYPE_DATA_ON));
-        }
     }
 }
 
 static int app_pinch_init(void)
 {
-    DBG_DIRECT("BOOT rst=%d wdg_en=%d wdg_rst=%d div=%d cnt=%d mode=%d hf=%d",
-               (int)reset_reason_get(),
-               (int)OTP->wdgEnableInRom, (int)OTP->wdgResetInRom,
-               (int)OTP->wdgConfigDivfactor, (int)OTP->wdgConfigCntLimit,
-               (int)OTP->wdgMode, (int)OTP->resetWhenHardFault);
     DBG_DIRECT("PINCH: model probe start");
     g_pinch_probe_rc = (unsigned int)pinch_predictor_probe();
     g_pinch_arena_used = (unsigned int)pinch_predictor_arena_used();
