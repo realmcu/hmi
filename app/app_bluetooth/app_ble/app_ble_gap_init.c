@@ -27,6 +27,7 @@
 #include "trace.h"
 #include "gatt.h"
 #include "app_ota_mode.h"
+#include "app_product.h"
 
 
 
@@ -118,10 +119,12 @@ uint8_t adv_data[] =
     0xE7,
     0xFE,
     /* Manufacture specified data*/
-    0x09,           /* length     */
+    0x0B,           /* length     */
     0xFF,           /* type: manufacture specific data*/
     0xC5, 0xFE,     /* company id */
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /* mac address, filled at runtime */
+    /* product type, big-endian; keep after the mac so its offset is stable */
+    (uint8_t)(APP_PRODUCT_TYPE >> 8), (uint8_t)APP_PRODUCT_TYPE,
 };
 
 

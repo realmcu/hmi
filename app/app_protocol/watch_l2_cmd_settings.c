@@ -7,6 +7,7 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_period.h"
+#include "app_product.h"
 #include "app_setting.h"
 #include "app_ble_ctrl.h"
 #include "app_health.h"
@@ -52,9 +53,9 @@
 #define SETTINGS_OPCODE_NOTIFY     0x03u
 #define SETTINGS_OPCODE_RESET      0x04u
 
+#define DEVICE_INFO_MODEL          APP_PRODUCT_TYPE
 /* No value table is defined for these identity fields in HoneyProtocol yet;
  * keep the values previously reported by this firmware. */
-#define DEVICE_INFO_MODEL          0x0001u
 #define DEVICE_INFO_PROTOCOL_VER   0x01u
 #define DEVICE_INFO_HARDWARE_VER   0x01u
 #define DEVICE_INFO_PLATFORM_ID    0x01u
