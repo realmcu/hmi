@@ -26,7 +26,7 @@
 #include "watch_l2.h"
 
 #define BT_TASK_NAME                 "bt_task"
-#define BT_TASK_STACK_SIZE           (1024 * 4)
+#define BT_TASK_STACK_SIZE           (1024 * 2)
 #define BT_TASK_PRIORITY             2
 
 #define MAX_NUMBER_OF_GAP_MESSAGE    0x20

@@ -17,6 +17,7 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_log.h"
+#include "app_pinch.h"
 
 #include "posix.h"
 #include "posix_port.h"
@@ -48,7 +49,7 @@ APP_LOG_MODULE_REGISTER(health_hrm);
 #define HRM_INT_PIN             P0_1   /* J1-21 TP_INT -> P0_1 */
 #define HRM_INT_IRQ             GPIO1_IRQn
 
-#define HRM_TASK_STACK          6144u
+#define HRM_TASK_STACK          3072u
 #define HRM_TASK_PRIO           2u
 #define HRM_ALGO_HZ             25u
 #define HRM_GAP_MS              40u
@@ -81,6 +82,7 @@ static void *s_task;
 static volatile bool s_suspended;
 static volatile bool s_hr_requested;
 static volatile bool s_stop_hr;
+static volatile bool s_continuous;   /* PPG kept on for pinch inference */
 static app_health_hrm_state_t s_state;
 static uint32_t s_next_hr_ms;
 static uint32_t s_next_probe_ms;
@@ -324,6 +326,19 @@ static void hrm_process_ppg(uint32_t end_ms, bool *trained, uint32_t *phase,
     const uint32_t rate_hz = drv->ppg_div ? 20000u / drv->ppg_div : 0u;
     const bool worn = drv->wear_info.wear_status == VCARE_WEAR_STATUS_HOLD;
 
+    /* Pinch inference consumes the PPG waveform regardless of the HR
+     * wear/quality gate: the model gets the raw sample stream and its own
+     * window normalisation. */
+    if (good && count > 0u && rate_hz > 0u)
+    {
+        for (uint8_t i = 0u; i < count; i++)
+        {
+            const uint32_t sample_ms =
+                end_ms - (uint32_t)(count - 1u - i) * 1000u / rate_hz;
+            app_pinch_feed_ppg(driver_vc930x_get_sigppg(0, i), sample_ms);
+        }
+    }
+
     if (wear_polls != NULL)
     {
         (*wear_polls)++;
@@ -430,8 +445,10 @@ static void hr_spot(void)
     while (!s_suspended && !s_stop_hr)
     {
         const uint32_t now = (uint32_t)os_sys_time_get();
-        if ((uint32_t)(now - started_ms) >= HRM_SPOT_WINDOW_MS ||
-            (first_valid_ms != 0u && now - first_valid_ms >= HRM_SPOT_SETTLE_MS))
+        if (!s_continuous &&
+            ((uint32_t)(now - started_ms) >= HRM_SPOT_WINDOW_MS ||
+             (first_valid_ms != 0u &&
+              now - first_valid_ms >= HRM_SPOT_SETTLE_MS)))
         {
             break;
         }
@@ -504,10 +521,11 @@ static void hrm_task(void *param)
             os_unlock(key);
             if (present)
             {
-                APP_LOGI("VC930x present");
+                DBG_DIRECT("health: VC930x present");
             }
             else
             {
+                DBG_DIRECT("health: VC930x not present");
                 s_next_probe_ms = now + 5000u;
             }
         }
@@ -519,7 +537,7 @@ static void hrm_task(void *param)
             continue;
         }
 
-        if (s_hr_requested || time_reached(now, s_next_hr_ms))
+        if (s_hr_requested || s_continuous || time_reached(now, s_next_hr_ms))
         {
             s_hr_requested = false;
             hr_spot();
@@ -549,6 +567,11 @@ void health_hrm_set_suspended(bool suspended)
     {
         s_stop_hr = true;
     }
+}
+
+void health_hrm_set_continuous(bool continuous)
+{
+    s_continuous = continuous;
 }
 
 void health_hrm_start_heart_rate(void)

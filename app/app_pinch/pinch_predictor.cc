@@ -10,6 +10,10 @@
 #include <cstdint>
 #include <new>
 
+/* Bare metal has no abort()/_exit(): the flatbuffers asserts are diagnostics
+ * only, malformed buffers are reported via the verifier's return value. */
+#define FLATBUFFERS_ASSERT(cond) ((void)0)
+#include "flatbuffers/verifier.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 #include "tensorflow/lite/micro/schema/schema_generated.h"
@@ -60,8 +64,19 @@ extern "C" int pinch_predictor_init(void) {
     if (g_interpreter != nullptr || g_init_rc != 0) {
         return g_init_rc;
     }
-    const tflite::Model *model =
-        tflite::GetModel(_binary_pinch_model_tflite_start);
+    const uint8_t *model_data = _binary_pinch_model_tflite_start;
+    const size_t model_size = static_cast<size_t>(
+        _binary_pinch_model_tflite_end - _binary_pinch_model_tflite_start);
+    /* USER_DATA2 is not part of the APP image, so on a device whose user data
+     * was never written the model area is erased flash (0xFF).  Verify the
+     * buffer before GetModel() dereferences the root offset: an erased model
+     * would otherwise resolve to a bogus table pointer and fault at boot. */
+    flatbuffers::Verifier verifier(model_data, model_size);
+    if (!tflite::VerifyModelBuffer(verifier)) {
+        g_init_rc = -1;
+        return g_init_rc;
+    }
+    const tflite::Model *model = tflite::GetModel(model_data);
     if (model == nullptr || model->version() != TFLITE_SCHEMA_VERSION) {
         g_init_rc = -1;
         return g_init_rc;

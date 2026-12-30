@@ -20,7 +20,7 @@ extern "C" {
 
 /** app_task stack size, bytes. Sized for shared use by every module's
  *  event callback; adjust once real usage is measured. */
-#define APP_TASK_STACK_SIZE     4096u
+#define APP_TASK_STACK_SIZE     3072u
 
 /** app_task priority (Realtek OSIF convention: higher value = higher
  *  priority; 3 is a typical mid-range user task priority). */

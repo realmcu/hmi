@@ -26,6 +26,9 @@ int health_hrm_start(void);
 /* Suspend/resume HR acquisition (low battery). */
 void health_hrm_set_suspended(bool suspended);
 
+/* Keep the VC930x running continuously (PPG feed for pinch inference). */
+void health_hrm_set_continuous(bool continuous);
+
 /* On-demand start/stop (EVT_HEALTH_MEASURE_REQ). */
 void health_hrm_start_heart_rate(void);
 void health_hrm_stop_heart_rate(void);

@@ -29,6 +29,7 @@
 #include "app_event.h"
 #include "app_event_defs.h"
 #include "app_log.h"
+#include "app_pinch.h"
 
 #include "flashdb_registry.h"
 #include "health_algorithm.h"
@@ -332,6 +333,12 @@ static void worker_fn(void *context)
 
                 if (s_pair_accel_valid && s_pair_gyro_valid)
                 {
+                    /* Full-rate 104 Hz pair: the pinch 100 Hz grid is
+                     * resampled from this stream (not the 26 Hz decimated
+                     * debug/algorithm path). */
+                    app_pinch_feed_imu(s_pair_accel, s_pair_gyro,
+                                       s_pair_accel_ms);
+
                     const int16_t sample[6] =
                     {
                         s_pair_accel[0], s_pair_accel[1], s_pair_accel[2],

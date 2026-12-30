@@ -1,6 +1,10 @@
 #include "mem_config.h"
 #include "flash_map.h"
 
+/* USER_DATA2 starts with the 1 KB T_IMG_HEADER (image id 0xFFFD) written by
+ * the DFU / mpcli user-data image; the pinch model payload follows it. */
+#define USER_DATA2_MODEL_ADDR   (USER_DATA2_ADDR + 1024)
+
 /* Entry Point */
 ENTRY(Reset_Handler)
 
@@ -155,7 +159,7 @@ SECTIONS
         *(.TRACE*)
     }>APP_TRACE
 
-    .rodata.pinch_model USER_DATA2_ADDR :
+    .rodata.pinch_model USER_DATA2_MODEL_ADDR :
     {
         . = ALIGN(16);
         KEEP(*(.pinch_model*))

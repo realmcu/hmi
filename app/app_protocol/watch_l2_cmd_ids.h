@@ -20,5 +20,6 @@
 #define WATCH_L2_CMD_MODEL        0x12u   /* canonical app-model snapshot */
 #define WATCH_L2_CMD_STATUS       0x16u   /* device status (battery / charging) */
 #define WATCH_L2_CMD_DEBUG        0x17u   /* debug data query */
+#define WATCH_L2_CMD_GESTURE      0x18u   /* gesture events (double pinch) */
 
 #endif /* _WATCH_L2_CMD_IDS_H_ */

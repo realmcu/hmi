@@ -154,6 +154,7 @@ if(EXISTS "${WRISTBAND_PROTOCOL_DIR}/honey_protocol.c")
     add_library(honey_protocol STATIC
         ${WRISTBAND_PROTOCOL_DIR}/honey_protocol.c
         ${WRISTBAND_PROTOCOL_DIR}/honey_protocol_task.c
+        ${WRISTBAND_PROTOCOL_DIR}/honey_log_stream.c
     )
     target_include_directories(honey_protocol PUBLIC ${WRISTBAND_PROTOCOL_DIR})
     target_link_libraries(honey_protocol PUBLIC wristband_common)
@@ -397,7 +398,7 @@ add_custom_command(TARGET app POST_BUILD
             -i "${WRISTBAND_BOARD_DIR}/mp.ini"
     COMMAND "${MD5_TOOL}" "${BIN_DIR}/wristband_MP.bin"
     COMMAND "${PREPEND_HEADER}" -t userdata2 -b 9 -p "${BIN_DIR}/pinch_model.bin"
-            -m 2 -c sha256 -a "${WRISTBAND_SDK_ROOT}/tool/key.json"
+            -m 1 -c sha256 -a "${WRISTBAND_SDK_ROOT}/tool/key.json"
             -i "${WRISTBAND_BOARD_DIR}/mp_userdata2.ini"
     COMMENT "Packaging wristband and USER_DATA2 model images"
     VERBATIM

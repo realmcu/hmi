@@ -127,6 +127,7 @@ enum
                                         *   [0:2] accel x,y,z, 512 LSB = 1 g
                                         *   [3:5] gyro x,y,z, 8.75 mdps/LSB */
     EVT_IMU_TAP              = 0x1201, /* payload: uint8_t, 1 = impact, 2 = double tap */
+    EVT_PINCH                = 0x1202, /* payload: uint8_t, pinch probability percent */
 
     /* Device control (0x1300~)
      *
