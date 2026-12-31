@@ -13,6 +13,10 @@
 #include "section.h"
 #include "app_power_manage.h"
 #include "app_dlps.h"
+#include "ebadge_task.h"
+#if defined(CONFIG_RTK_BT_BREDR)
+#include "hmi_br_edr_gap_init.h"
+#endif
 #include "dma_channel.h"
 #include "rtl_ppe.h"
 #include "ebadge_psram_map.h"
@@ -226,6 +230,11 @@ static void gui_dc_lcd_power_on(void)
         return;
     }
     gui_log("port_gui_lcd_power_on\n");
+    ebadge_task_tick_resume();
+#if defined(CONFIG_RTK_BT_BREDR)
+    /* Re-arm what screen-off parked. */
+    (void)hmi_br_edr_request_radio_enable(true);
+#endif
     app_dlps_disable(APP_DLPS_ENTER_CHECK_DISPLAY);
     app_screen_on_off_power_set(true);
     rtk_lcd_hal_init();
@@ -250,6 +259,16 @@ static void gui_dc_lcd_power_off(void)
     app_dlps_enable(APP_DLPS_ENTER_CHECK_DISPLAY);
     app_screen_on_off_power_set(false);
     sys_hall_auto_sleep_in_idle(true);
+
+    /* Screen-off idle: park the 100 ms protocol tick and BR/EDR scan while no
+     * Wi-Fi session is active; screen-on or any rx resumes them. */
+    if (!ebadge_task_is_busy())
+    {
+        ebadge_task_tick_suspend();
+#if defined(CONFIG_RTK_BT_BREDR)
+        (void)hmi_br_edr_request_radio_enable(false);
+#endif
+    }
 }
 
 static struct gui_dispdev dc =

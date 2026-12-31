@@ -161,10 +161,15 @@ void hmi_br_edr_set_radio_enabled(bool enable)
 
 bool hmi_br_edr_request_radio_off(void)
 {
+    return hmi_br_edr_request_radio_enable(false);
+}
+
+bool hmi_br_edr_request_radio_enable(bool enable)
+{
     T_IO_MSG msg;
 
     msg.type    = IO_MSG_TYPE_WRISTBNAD;
-    msg.subtype = IO_MSG_TYPE_EVENT_BUS;
+    msg.subtype = enable ? HMI_IO_MSG_BR_EDR_RADIO_ON : IO_MSG_TYPE_EVENT_BUS;
     msg.u.param = 0;
 
     return hmi_send_msg_to_bt_task(&msg);

@@ -18,6 +18,9 @@ extern "C" {
 #include "stdint.h"
 
 
+/* App-private IO_MSG_TYPE_WRISTBNAD subtype: BR/EDR radio on (screen wake). */
+#define HMI_IO_MSG_BR_EDR_RADIO_ON   0xEE01
+
 void hmi_br_edr_gap_init(void);
 
 /**
@@ -27,7 +30,7 @@ void hmi_br_edr_gap_init(void);
  * the radio is off the gate stays closed, so the ACL-disconnect handler will not
  * quietly put the device back to DISCOVERABLE_CONNECTABLE behind our back.
  *
- * BT-task context only -- from any other task use hmi_br_edr_request_radio_off().
+ * BT-task context only -- from any other task use hmi_br_edr_request_radio_enable().
  */
 void hmi_br_edr_set_radio_enabled(bool enable);
 
@@ -39,6 +42,12 @@ void hmi_br_edr_set_radio_enabled(bool enable);
  * the controller actually stopped scanning.
  */
 bool hmi_br_edr_request_radio_off(void);
+
+/**
+ * @brief Ask the BT task to turn the BR/EDR radio on or off.
+ *        Returns false if the message could not be queued.
+ */
+bool hmi_br_edr_request_radio_enable(bool enable);
 
 /** @brief True once BT_EVENT_DEVICE_MODE_RSP confirmed BT_DEVICE_MODE_IDLE. */
 bool hmi_br_edr_radio_is_idle(void);

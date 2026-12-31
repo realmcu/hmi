@@ -16,6 +16,7 @@
 #include <os_msg.h>
 #include <os_timer.h>
 #include <os_sched.h>
+#include <zephyr/kernel.h>
 
 #include "ebadge_task.h"
 #include "ebadge_frame.h"
@@ -86,6 +87,48 @@ static ebadge_rx_ctx_t  s_rx_ctx;
 static ebadge_tick_fn_t s_tick_fn[EBADGE_TICK_SINKS];
 static uint8_t          s_tick_n;
 static bool             s_inited;
+
+/* Screen-off idle tick suspend; resumed on UI wake or by rx/post_call. */
+static bool     s_tick_suspended;
+static K_MUTEX_DEFINE(s_tick_lock);
+
+static void tick_resume_unlocked(void)
+{
+    if (s_inited && s_tick_suspended && s_tick_timer != NULL)
+    {
+        s_tick_suspended = false;
+        (void)os_timer_start(&s_tick_timer);
+    }
+}
+
+void ebadge_task_tick_suspend(void)
+{
+    k_mutex_lock(&s_tick_lock, K_FOREVER);
+    if (s_inited && !s_tick_suspended && s_tick_timer != NULL)
+    {
+        s_tick_suspended = true;
+        (void)os_timer_stop(&s_tick_timer);
+    }
+    k_mutex_unlock(&s_tick_lock);
+}
+
+void ebadge_task_tick_resume(void)
+{
+    k_mutex_lock(&s_tick_lock, K_FOREVER);
+    tick_resume_unlocked();
+    k_mutex_unlock(&s_tick_lock);
+}
+
+bool ebadge_task_is_busy(void)
+{
+    if (xfer_session_state() != XFER_SESSION_IDLE ||
+        stream_session_state() != STREAM_SESSION_IDLE ||
+        ota_session_state() != OTA_SESSION_IDLE)
+    {
+        return true;
+    }
+    return ebadge_port_softap_running();
+}
 
 /*----------------------------------------------------------------------------*
  *  Frame callback  (called from within ebadge_frame_feed on l2_task)
@@ -264,6 +307,8 @@ int ebadge_task_on_rx(const uint8_t *data, uint16_t len)
     {
         return EBADGE_ERR_PARAM;
     }
+    /* Resume the tick so a new session has timeouts. */
+    ebadge_task_tick_resume();
     ebadge_msg_t msg;
     msg.type       = L2_MSG_RX_BYTES;
     msg.u.rx.data  = (uint8_t *)malloc(len);
@@ -290,6 +335,7 @@ int ebadge_task_post_call(ebadge_post_fn_t fn, void *arg)
     {
         return EBADGE_ERR_PARAM;
     }
+    ebadge_task_tick_resume();
     ebadge_msg_t msg;
     msg.type        = L2_MSG_POST_CALL;
     msg.u.post.fn   = fn;
@@ -350,12 +396,14 @@ void ebadge_task_quiesce(void)
     /* Clear this first.  It is what post_call()/on_rx()/expect_raw() check, so
      * from here on nothing new lands in the queue -- including from the tick
      * callback, should it already be mid-flight on the timer task. */
+    k_mutex_lock(&s_tick_lock, K_FOREVER);
     s_inited = false;
-
     if (s_tick_timer != NULL)
     {
         os_timer_stop(&s_tick_timer);
     }
+    s_tick_suspended = false;
+    k_mutex_unlock(&s_tick_lock);
 
     /* Before the task is parked, while the system workqueue is still running:
      * these cancel synchronously. */

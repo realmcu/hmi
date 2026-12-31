@@ -88,6 +88,18 @@ void ebadge_task_set_tick(ebadge_tick_fn_t fn);
 /** Nominal tick period.  See xfer_session timeout constants. */
 #define EBADGE_TICK_MS   100
 
+/**
+ * @brief  True when a Wi-Fi session or the SoftAP is active.
+ */
+bool ebadge_task_is_busy(void);
+
+/**
+ * @brief  Suspend / resume the 100 ms tick for screen-off idle.
+ *         Any inbound frame or posted call resumes it.
+ */
+void ebadge_task_tick_suspend(void);
+void ebadge_task_tick_resume(void);
+
 /*----------------------------------------------------------------------------*
  *  Raw body pass-through  (0x02 SEND_FILE, spec §4.2)
  *----------------------------------------------------------------------------*/

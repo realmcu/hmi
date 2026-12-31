@@ -625,6 +625,10 @@ void hmi_handle_bt_io_msg(T_IO_MSG io_msg)
             case IO_MSG_TYPE_EVENT_BUS:
                 hmi_br_edr_set_radio_enabled(false);
                 break;
+
+            case HMI_IO_MSG_BR_EDR_RADIO_ON:
+                hmi_br_edr_set_radio_enabled(true);
+                break;
 #endif
 
             default:

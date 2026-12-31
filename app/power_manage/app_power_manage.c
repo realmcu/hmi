@@ -293,7 +293,10 @@ static void power_off_quiesce_system(void)
      *    scan first, then BLE advertising.  Both calls only *post* to the BT task,
      *    so issue both and then wait for both -- one settle instead of two. */
 #if defined(CONFIG_RTK_BT_BREDR)
-    bool bredr_pending = hmi_br_edr_request_radio_off();
+    /* Screen-off may already have parked BR/EDR: don't clear s_radio_idle. */
+    bool bredr_pending = hmi_br_edr_radio_gate_is_closed()
+                         ? true
+                         : hmi_br_edr_request_radio_off();
 
     if (!bredr_pending)
     {
@@ -308,29 +311,61 @@ static void power_off_quiesce_system(void)
         DBG_DIRECT("[power-key] BLE adv off request failed, radio stays up\n");
     }
 
-    if (ble_pending
-#if defined(CONFIG_RTK_BT_BREDR)
-        || bredr_pending
-#endif
-       )
+    /* Wait on the observed radio state and retry dropped requests. */
     {
         uint32_t waited = 0;
 
         while (waited < RADIO_IDLE_TIMEOUT_MS)
         {
-            bool ble_done = !ble_pending || hmi_ble_adv_is_idle();
+            bool ble_done = hmi_ble_adv_is_idle();
 #if defined(CONFIG_RTK_BT_BREDR)
-            bool bredr_done = !bredr_pending || hmi_br_edr_radio_is_idle();
+            bool bredr_done = hmi_br_edr_radio_is_idle();
 #else
             bool bredr_done = true;
 #endif
-            if (ble_done && bredr_done)
+            bool requests_ok = ble_pending
+#if defined(CONFIG_RTK_BT_BREDR)
+                               && bredr_pending
+#endif
+                               ;
+            if (ble_done && bredr_done && requests_ok)
             {
                 break;
             }
 
             k_msleep(RADIO_IDLE_POLL_MS);
             waited += RADIO_IDLE_POLL_MS;
+
+            /* Early boot: queue may not exist yet -- retry. */
+            if (!ble_pending)
+            {
+                ble_pending = hmi_ble_request_adv_enable(false);
+                if (ble_pending)
+                {
+                    DBG_DIRECT("[power-key] BLE adv off request accepted at %u ms\n",
+                               waited);
+                }
+            }
+#if defined(CONFIG_RTK_BT_BREDR)
+            if (!bredr_pending)
+            {
+                bredr_pending = hmi_br_edr_request_radio_off();
+                if (bredr_pending)
+                {
+                    DBG_DIRECT("[power-key] BR/EDR radio off request accepted at %u ms\n",
+                               waited);
+                }
+            }
+#endif
+            /* Retry accepted while already idle: done. */
+            if (ble_done && bredr_done && ble_pending
+#if defined(CONFIG_RTK_BT_BREDR)
+                && bredr_pending
+#endif
+               )
+            {
+                break;
+            }
         }
 
         DBG_DIRECT("[power-key] BLE adv %s (state %d) after %u ms\n",
@@ -484,10 +519,11 @@ static void touch_reset_pulse(void)
     k_msleep(TOUCH_RESET_HOLD_MS);
 }
 
-/* Power the touch controller on/off with the screen.  Idempotent. */
+/* Power the touch controller on/off with the screen.  See header. */
 void app_touch_power_set(bool on)
 {
-    if (on == touch_powered)
+    /* Only "on" is idempotent; "off" always cuts the rails. */
+    if (on && touch_powered)
     {
         return;
     }
