@@ -18,6 +18,7 @@
 #include "app_ble_ctrl.h"
 #include "app_ble_ctrl_service.h"
 #include "app_bt_task.h"
+#include "honey_log_stream.h"
 #include "posix.h"
 #include "posix_port.h"
 
@@ -111,6 +112,13 @@ void app_ble_ctrl_set_connection(uint8_t conn_id, bool connected)
     s_rx_tail = 0u;
     s_tx_head = 0u;
     s_tx_tail = 0u;
+
+    if (!connected)
+    {
+        /* Protocol rule: BLE disconnect stops the log stream; the phone must
+         * send 0x0A/0x01 again after reconnecting. */
+        honey_log_stream_close();
+    }
 
     if (s_rx_sem != NULL)
     {

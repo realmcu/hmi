@@ -484,8 +484,8 @@ static int app_pinch_init(void)
         return 0;
     }
 
-    /* Debug data goes out as HoneyProtocol log stream frames (0x0A/0x03). */
-    (void)honey_log_stream_open();
+    /* Debug data goes out as HoneyProtocol log stream frames (0x0A/0x03);
+     * the phone starts it with 0x0A/0x01 and BLE disconnect stops it. */
 
     /* Pinch inference needs a continuous PPG stream; keep the VC930x
      * running instead of the 60 s / 5 min HR spot schedule. */
