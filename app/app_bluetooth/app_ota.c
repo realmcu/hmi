@@ -30,6 +30,11 @@
 #include "patch_header_check.h"
 #include "version.h"
 
+#include "posix.h"
+#include "ioctls/posix_ioctl_adc.h"
+#include "posix_port.h"
+#include "posix_port_adc.h"
+
 APP_LOG_MODULE_REGISTER(app_ota);
 
 static T_SERVER_ID s_ota_service_id = 0xFF;
@@ -38,6 +43,66 @@ static volatile bool s_switch_to_ota;
 static volatile bool s_active_reset;
 static volatile uint8_t s_active_reset_mode;
 static volatile bool s_dfu_busy;
+static posix_fd_t s_adc_fd = POSIX_FD_NULL;
+
+#define OTA_ADC_PATH             "/dev/adc0"
+#define OTA_ADC_CH_CHARGER       1       /* P2_1 charger detect */
+#define OTA_ADC_CH_BATTERY       5       /* P2_5 battery divider */
+#define OTA_BATTERY_DIV_NUM      1830u
+#define OTA_BATTERY_DIV_DEN      330u
+#define OTA_BATTERY_VALID_MIN_MV 2500u
+#define OTA_BATTERY_VALID_MAX_MV 5500u
+#define APP_OTA_MIN_BATTERY_MV   4000u
+
+static bool ota_adc_read(unsigned long cmd, int channel, int *out)
+{
+    if (s_adc_fd == POSIX_FD_NULL || out == NULL)
+    {
+        return false;
+    }
+    int value = channel;
+    if (posix_ioctl(s_adc_fd, cmd, &value) < 0)
+    {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+bool app_ota_power_ok(void)
+{
+    int pin_mv = 0;
+    if (!ota_adc_read(POSIX_ADC_IOCTL_READ_CHANNEL_BYPASS_MV,
+                      OTA_ADC_CH_BATTERY, &pin_mv) || pin_mv <= 0)
+    {
+        APP_LOGW("OTA power check: battery ADC read failed");
+        return false;
+    }
+
+    const uint32_t vbat_mv = (uint32_t)pin_mv * OTA_BATTERY_DIV_NUM /
+                             OTA_BATTERY_DIV_DEN;
+    if (vbat_mv < OTA_BATTERY_VALID_MIN_MV ||
+        vbat_mv > OTA_BATTERY_VALID_MAX_MV)
+    {
+        APP_LOGW("OTA power check: invalid battery %u mV",
+                 (unsigned)vbat_mv);
+        return false;
+    }
+    if (vbat_mv <= APP_OTA_MIN_BATTERY_MV)
+    {
+        APP_LOGW("OTA refused: battery %u mV (need > %u mV)",
+                 (unsigned)vbat_mv,
+                 (unsigned)APP_OTA_MIN_BATTERY_MV);
+        return false;
+    }
+
+    int chg_mv = 0;
+    (void)ota_adc_read(POSIX_ADC_IOCTL_READ_CHANNEL_MV,
+                       OTA_ADC_CH_CHARGER, &chg_mv);
+    APP_LOGI("OTA power ok: battery %u mV, charger pin %d mV",
+             (unsigned)vbat_mv, chg_mv);
+    return true;
+}
 
 T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data)
 {
@@ -65,6 +130,11 @@ T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data)
             p_info->msg_data.write.opcode == OTA_WRITE_CHAR_VAL &&
             p_info->msg_data.write.u.value == OTA_VALUE_ENTER)
         {
+            if (!app_ota_power_ok())
+            {
+                APP_LOGW("OTA enter refused: battery check failed");
+                return APP_RESULT_SUCCESS;
+            }
             APP_LOGI("OTA enter requested");
             s_switch_to_ota = true;
             le_disconnect(0);
@@ -119,6 +189,11 @@ T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data)
             break;
 
         case DFU_WRITE_START:
+            if (!app_ota_power_ok())
+            {
+                APP_LOGW("OTA start refused: battery check failed");
+                return APP_RESULT_REJECT;
+            }
             s_dfu_busy = true;
             APP_LOGI("OTA start: image 0x%04x, payload %lu",
                      (unsigned)g_dfu_para.ctrl_header.image_id,
@@ -152,6 +227,14 @@ T_APP_RESULT app_ota_profile_callback(T_SERVER_ID service_id, void *p_data)
 
 bool app_ota_init(void)
 {
+    posix_port_init_all();
+    s_adc_fd = posix_open(OTA_ADC_PATH);
+    if (s_adc_fd == POSIX_FD_NULL)
+    {
+        APP_LOGE("OTA power check: open %s failed",
+                 TRACE_STRING(OTA_ADC_PATH));
+    }
+
     s_ota_service_id = dfu_add_service((void *)app_ota_profile_callback);
     if (s_ota_service_id == 0xFF)
     {

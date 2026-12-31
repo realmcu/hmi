@@ -14,6 +14,9 @@ extern "C" {
 /* Register the RTL8762D SDK DFU service on the application GATT server. */
 bool app_ota_init(void);
 
+/* Allow OTA only when the battery voltage is above 4000 mV. */
+bool app_ota_power_ok(void);
+
 /* True once the OTA-service FFD1=1 command asked for the dedicated OTA mode. */
 bool app_ota_switch_requested(void);
 bool app_ota_take_switch_request(void);
