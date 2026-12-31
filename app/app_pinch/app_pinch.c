@@ -10,9 +10,11 @@
  *   - 100 Hz sample grid derived from the 104 Hz LSM6DSO FIFO pairs (ZOH);
  *   - PPG from VC930x (25 Hz, zero-order held on the 100 Hz grid);
  *   - 100-sample window evaluated every 25 new samples (0.25 s);
- *   - event FSM: a single window with prob >= 0.95 fires, 1 s refractory.
- *     There is no debounce, so false triggers are limited only by the
- *     threshold; raise PINCH_MIN_CONSEC to trade recall for precision.
+ *   - event FSM: a single window with prob >= 0.95 fires, then the detector
+ *     stays disarmed until prob has been below 0.5 for 1 s, so one gesture
+ *     (or a score that sticks high) reports once;
+ *   - events are suppressed while the VC930x reports the band off-wrist. An
+ *     unknown wear state does not suppress them.
  *
  * Unit conversion (device -> OpenWatch raw units):
  *   accel 512 LSB/g -> ~4096 LSB/g : x8
@@ -34,6 +36,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <os_sched.h>
@@ -54,7 +57,9 @@ volatile unsigned int g_pinch_arena_used;
 
 #define PINCH_THRESHOLD     0.95f
 #define PINCH_MIN_CONSEC    1u
-#define PINCH_REFRACTORY_MS 1000u
+#define PINCH_REARM_LEVEL   0.50f
+#define PINCH_REARM_MS      1000u
+#define PINCH_WEAR_LOG_DIV  4u      /* wear state log: every 4th window, ~1 s */
 
 #define PINCH_CLIP_Z        10.0f
 #define PINCH_IN_SCALE      0.07658794522285461f
@@ -93,6 +98,7 @@ static const float k_pinch_std[PINCH_CHANNELS] =
  * latest sample of the PPG stream (VC930x sigppg raw count). */
 static int16_t  s_imu_ring[PINCH_WIN][6];
 static uint32_t s_ppg_ring[PINCH_WIN];
+static uint32_t s_sample_seq;
 static uint8_t  s_head;
 static uint16_t s_filled;
 static uint8_t  s_new;
@@ -104,10 +110,16 @@ static bool     s_ppg_seen;
 static void  *s_task;
 static void  *s_sem;
 static bool   s_ready;
+/* Window end captured when s_new first reaches PINCH_STRIDE. The task must
+ * evaluate exactly this window, not whatever s_head happens to be when it
+ * gets scheduled: taking the head at wake-up time makes the window stride
+ * jitter (23..28 samples), which overlaps or skips samples. */
+static uint8_t  s_pending_head;
+static uint32_t s_pending_seq;
 
-static bool     s_active;
+static bool     s_armed = true;
 static uint8_t  s_hits;
-static uint32_t s_cooldown_until_ms;
+static uint32_t s_last_high_ms;
 static uint8_t  s_last_percent;
 static uint32_t s_event_count;
 
@@ -161,6 +173,7 @@ void app_pinch_feed_imu(const int16_t accel[3], const int16_t gyro[3],
         s_imu_ring[s_head][4] = gyro[1];
         s_imu_ring[s_head][5] = gyro[2];
         s_ppg_ring[s_head] = s_ppg_seen ? s_ppg_last : 0u;
+        s_sample_seq++;
         s_head = (uint8_t)((s_head + 1u) % PINCH_WIN);
         if (s_filled < PINCH_WIN)
         {
@@ -171,12 +184,15 @@ void app_pinch_feed_imu(const int16_t accel[3], const int16_t gyro[3],
             s_new++;
         }
         s_next_ms += PINCH_TICK_MS;
-    }
 
-    if (!s_ready && s_filled == PINCH_WIN && s_new >= PINCH_STRIDE)
-    {
-        s_ready = true;
-        wake = true;
+        if (!s_ready && s_filled == PINCH_WIN && s_new >= PINCH_STRIDE)
+        {
+            s_new = (uint8_t)(s_new - PINCH_STRIDE);
+            s_pending_head = s_head;
+            s_pending_seq = s_sample_seq;
+            s_ready = true;
+            wake = true;
+        }
     }
     os_unlock(key);
 
@@ -203,11 +219,10 @@ static int8_t pinch_quantize(float z)
 
 /* Copy the current ring window into the model input (channel order
  * PPG, AccX/Y/Z, GyroX/Y/Z). Caller must hold os_lock(). */
-static void pinch_build_input_locked(int8_t *input)
+static void pinch_build_input_locked(int8_t *input, uint8_t head)
 {
     float ppg_sum = 0.0f;
     float ppg_sq = 0.0f;
-    const uint8_t head = s_head;
 
     for (uint16_t i = 0u; i < PINCH_WIN; i++)
     {
@@ -254,57 +269,76 @@ static void pinch_build_input_locked(int8_t *input)
     }
 }
 
-static bool pinch_fsm(float prob, uint32_t now_ms)
+typedef enum
 {
-    if ((int32_t)(now_ms - s_cooldown_until_ms) < 0)
+    PINCH_WEAR_OFF     = 0,
+    PINCH_WEAR_ON      = 1,
+    PINCH_WEAR_UNKNOWN = 2,
+} pinch_wear_t;
+
+static pinch_wear_t pinch_wear_state(void)
+{
+    app_health_hrm_state_t hr = {0};
+    health_hrm_get_state(&hr);
+    if (!hr.wear_known)
     {
+        return PINCH_WEAR_UNKNOWN;
+    }
+    return hr.worn ? PINCH_WEAR_ON : PINCH_WEAR_OFF;
+}
+
+static bool pinch_fsm(float prob, bool off_wrist, uint32_t now_ms)
+{
+    /* Off-wrist counts as "high" so that putting the band on also needs a
+     * quiet second before the first event. */
+    if (off_wrist || prob >= PINCH_REARM_LEVEL)
+    {
+        s_last_high_ms = now_ms;
+    }
+    if (off_wrist)
+    {
+        s_armed = false;
+        s_hits = 0u;
         return false;
     }
-    if (!s_active)
+    if (!s_armed)
     {
-        if (prob >= PINCH_THRESHOLD)
-        {
-            s_active = true;
-            s_hits = 1u;
-        }
-        else
+        if ((uint32_t)(now_ms - s_last_high_ms) < PINCH_REARM_MS)
         {
             return false;
         }
+        s_armed = true;
     }
-    else if (prob >= PINCH_THRESHOLD)
+
+    if (prob < PINCH_THRESHOLD)
     {
-        s_hits++;
-    }
-    else
-    {
-        s_active = false;
         s_hits = 0u;
         return false;
     }
-
-    if (s_active && s_hits >= PINCH_MIN_CONSEC)
+    if (++s_hits < PINCH_MIN_CONSEC)
     {
-        s_active = false;
-        s_hits = 0u;
-        s_cooldown_until_ms = now_ms + PINCH_REFRACTORY_MS;
-        s_event_count++;
-        s_last_percent = (uint8_t)(prob * 100.0f + 0.5f);
-        const uint8_t pct = s_last_percent;
-        (void)app_event_publish(EVT_PINCH, &pct, sizeof(pct));
-        DBG_DIRECT("PINCH: detected p=%u%% n=%u",
-                   (unsigned)pct, (unsigned)s_event_count);
-        return true;
+        return false;
     }
-    return false;
+
+    s_hits = 0u;
+    s_armed = false;
+    s_event_count++;
+    s_last_percent = (uint8_t)(prob * 100.0f + 0.5f);
+    const uint8_t pct = s_last_percent;
+    (void)app_event_publish(EVT_PINCH, &pct, sizeof(pct));
+    DBG_DIRECT("PINCH: detected p=%u%% n=%u",
+               (unsigned)pct, (unsigned)s_event_count);
+    return true;
 }
 
 /* Stream the 25 100 Hz samples that completed this window over the
  * HoneyProtocol log stream (CMD 0x0A/0x03) as text lines, 10 samples each:
- *   [D] pinch.raw: ax,ay,az,gx,gy,gz,ppg; ...
+ *   [D] pinch.raw: s=<seq> ax,ay,az,gx,gy,gz,ppg; ...
+ * s= is the global sample sequence of the first sample on that line; the
+ * phone detects gaps (lost lines) from the jump to the next line's seq.
  * head_end is s_head captured when the window was snapshotted; the samples
  * are [head_end-25, head_end) and stay in the ring for ~1 s. */
-static void pinch_log_raw_window(uint8_t head_end)
+static void pinch_log_raw_window(uint8_t head_end, uint32_t seq_end)
 {
     if (!honey_log_stream_is_open())
     {
@@ -316,7 +350,14 @@ static void pinch_log_raw_window(uint8_t head_end)
         const uint16_t count = (PINCH_STRIDE - base < 10u)
                                    ? (uint16_t)(PINCH_STRIDE - base)
                                    : 10u;
-        int len = snprintf(buf, sizeof(buf), "[D] pinch.raw:");
+        const uint16_t first_idx = (uint16_t)(
+            (head_end + PINCH_WIN - PINCH_STRIDE + base) % PINCH_WIN);
+        /* seq_end is the next seq to be assigned; the newest slot
+         * (head_end-1) holds seq_end-1, so walk back by the slot age. */
+        const uint32_t age = (uint32_t)(
+            (head_end + PINCH_WIN - 1u - first_idx) % PINCH_WIN);
+        int len = snprintf(buf, sizeof(buf), "[D] pinch.raw: s=%lu",
+                           (unsigned long)(seq_end - 1u - age));
         if (len <= 0)
         {
             return;
@@ -358,10 +399,15 @@ static void pinch_task(void *context)
 
         const uint32_t key = os_lock();
         s_ready = false;
-        s_new = (s_new >= PINCH_STRIDE) ? (uint8_t)(s_new - PINCH_STRIDE) : 0u;
-        pinch_build_input_locked(input);
-        const uint8_t head_at_eval = s_head;
+        const uint8_t head_at_eval = s_pending_head;
+        const uint32_t seq_at_eval = s_pending_seq;
+        pinch_build_input_locked(input, head_at_eval);
         os_unlock(key);
+
+        /* Send the raw window before the ~250 ms inference: the phone
+         * timestamps pinch.raw on arrival, so logging after inference would
+         * shift every sample by one inference run. */
+        pinch_log_raw_window(head_at_eval, seq_at_eval);
 
         const uint32_t t0 = (uint32_t)os_sys_time_get();
         const int rc = pinch_predictor_run(input);
@@ -376,26 +422,41 @@ static void pinch_task(void *context)
         const float prob =
             ((float)raw - (float)PINCH_OUT_ZP) * PINCH_OUT_SCALE;
         const uint8_t pct = (uint8_t)(prob * 100.0f + 0.5f);
-        DBG_DIRECT("PINCH: score=%u%% ppg=%u t=%ums",
+        const pinch_wear_t wear = pinch_wear_state();
+        DBG_DIRECT("PINCH: score=%u%% ppg=%u t=%ums wear=%u",
                    (unsigned)pct, (unsigned)s_ppg_last,
-                   (unsigned)run_ms);
-        const bool fired = pinch_fsm(prob, (uint32_t)os_sys_time_get());
+                   (unsigned)run_ms, (unsigned)wear);
+        const bool fired = pinch_fsm(prob, wear == PINCH_WEAR_OFF,
+                                     (uint32_t)os_sys_time_get());
         if (honey_log_stream_is_open())
         {
             char line[64];
-            const int n = snprintf(line, sizeof(line),
-                                   "[I] pinch: score=%u%% ev=%u t=%ums\n",
-                                   (unsigned)pct,
-                                   (unsigned)(fired ? 1u : 0u),
-                                   (unsigned)run_ms);
+            int n = snprintf(line, sizeof(line),
+                             "[I] pinch: score=%u%% ev=%u t=%ums\n",
+                             (unsigned)pct,
+                             (unsigned)(fired ? 1u : 0u),
+                             (unsigned)run_ms);
             if (n > 0)
             {
                 (void)honey_log_stream_write(
                     (const uint8_t *)line,
                     (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1u);
             }
+
+            /* Own short line: the phone's debug log only previews the first
+             * 24 bytes of a frame. 0 = off-wrist, 1 = worn, 2 = unknown. */
+            static uint8_t wear_tick;
+            if ((++wear_tick % PINCH_WEAR_LOG_DIV) == 0u)
+            {
+                n = snprintf(line, sizeof(line), "[I] pinch.wear=%u\n",
+                             (unsigned)wear);
+                if (n > 0)
+                {
+                    (void)honey_log_stream_write((const uint8_t *)line,
+                                                 (size_t)n);
+                }
+            }
         }
-        pinch_log_raw_window(head_at_eval);
     }
 }
 

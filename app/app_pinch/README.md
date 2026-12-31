@@ -105,9 +105,18 @@ health: worker started LSM6DSO 104Hz
   mean/std 归一化到 0.01 ± 0.05**（不依赖原始刻度；无 PPG 时填 0）。
 - 事件状态机：`prob >= 0.95` 的窗口出现 1 个即触发 → 发布 `EVT_PINCH`
   （`app_event_defs.h`, 0x1202, payload `uint8_t` 百分比）+ 日志
-  `PINCH: detected p=..% n=..`；冷却 1 s 后再检测。
+  `PINCH: detected p=..% n=..`；触发后 `prob` 须连续 1 s 低于 0.5 才允许
+  下一次触发（避免一次动作或分数停在高位时重复上报）。
+- 佩戴门控：VC930x 判定未佩戴时不触发；佩戴状态未知时不拦截。状态随
+  `PINCH: score=.. wear=..` 打印，并约每秒经 0x0A 日志流发一行
+  `[I] pinch.wear=N`（0 = 未佩戴，1 = 佩戴，2 = 未知）。
 - 每次推理打 `PINCH: score=..% ppg=..`（约 4 次/秒）；`app_pinch_last_percent()`
   / `app_pinch_event_count()` 可查询。
+- 原始数据流（0x0A）：每 0.25 s 把刚凑满的 25 个 100 Hz 样本拆成 3 行文本
+  （10 + 10 + 5 个样本）发出，行格式
+  `[D] pinch.raw: s=<seq> ax,ay,az,gx,gy,gz,ppg; ...`。`s=` 是该行第一个样本的
+  全局序号（每来一个 100 Hz 样本 +1）；手机用「上一行起始序号 + 本行样本数」
+  对比下一行的 `s=` 判断丢了多少个样本。
 
 真机（开发板，未佩戴）验证：`PINCH: probe rc=0`，静置时 score 0–6%，无
 误触发；推理约 250 ms 一次（与 0.25 s 步长一致），`health` 等其它任务正常。
