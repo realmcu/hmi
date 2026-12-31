@@ -1,0 +1,32 @@
+#ifndef WRISTBAND_GENERATED_VERSION_H
+#define WRISTBAND_GENERATED_VERSION_H
+
+/*
+ * Generated from mp.ini by wristband/CMakeLists.txt.
+ * This directory is placed before sdk/inc/platform on the include path so
+ * this file shadows the SDK's version.h for the application and the SDK
+ * system init / image header build.
+ */
+#define VERSION_MAJOR            @_wristband_ver_major@
+#define VERSION_MINOR            @_wristband_ver_minor@
+#define VERSION_REVISION         @_wristband_ver_revision@
+#define VERSION_BUILDNUM         @_wristband_ver_build@
+#define VERSION_GCID             0x@WRISTBAND_GCID@
+#define VERSION_GCID2            0x@WRISTBAND_GCID@
+#define CUSTOMER_NAME            sdk
+#define CN_1                     's'
+#define CN_2                     'd'
+#define CN_3                     'k'
+#define CN_4                     '#'
+#define CN_5                     '#'
+#define CN_6                     '#'
+#define CN_7                     '#'
+#define CN_8                     '#'
+#define BUILDING_TIME            "@_wristband_build_time@"
+#define NAME2STR(a)              #a
+#define CUSTOMER_NAME_S          #NAME2STR(CUSTOMER_NAME)
+#define NUM4STR(a,b,c,d)         #a "." #b "." #c "." #d
+#define VERSIONBUILDSTR(a,b,c,d) NUM4STR(a,b,c,d)
+#define VERSION_BUILD_STR        VERSIONBUILDSTR(VERSION_MAJOR,VERSION_MINOR,VERSION_REVISION,VERSION_BUILDNUM)
+
+#endif /* WRISTBAND_GENERATED_VERSION_H */

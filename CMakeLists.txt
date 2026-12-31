@@ -25,6 +25,98 @@ endif()
 
 project(wristband LANGUAGES C CXX ASM)
 
+# ---------------------------------------------------------------------------
+# Firmware version
+#
+# mp.ini is the single source of truth for the release version.  The SDK
+# keeps its own inc/platform/version.h, so generate a shadow copy first in the
+# include path: the image header, boot log and MP/MD5 image name all then use
+# the same version (including the application commit ID).
+# ---------------------------------------------------------------------------
+set(WRISTBAND_VERSION "" CACHE STRING "Firmware version (defaults to Version= in mp.ini)")
+if(NOT WRISTBAND_VERSION)
+    file(STRINGS "${WRISTBAND_BOARD_DIR}/mp.ini" _mp_version_line
+         REGEX "^[ \t]*Version[ \t]*=[ \t]*[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+[ \t\r]*$")
+    if(NOT _mp_version_line)
+        message(FATAL_ERROR "mp.ini has no Version=major.minor.revision.build entry")
+    endif()
+    string(REGEX REPLACE "^[^=]*=[ \t]*([0-9.]+).*$" "\\1" WRISTBAND_VERSION "${_mp_version_line}")
+endif()
+
+string(REPLACE "." ";" _wristband_ver_parts "${WRISTBAND_VERSION}")
+list(LENGTH _wristband_ver_parts _wristband_ver_len)
+if(NOT _wristband_ver_len EQUAL 4)
+    message(FATAL_ERROR "WRISTBAND_VERSION must be major.minor.revision.build, got '${WRISTBAND_VERSION}'")
+endif()
+list(GET _wristband_ver_parts 0 _wristband_ver_major)
+list(GET _wristband_ver_parts 1 _wristband_ver_minor)
+list(GET _wristband_ver_parts 2 _wristband_ver_revision)
+list(GET _wristband_ver_parts 3 _wristband_ver_build)
+foreach(_wristband_part IN ITEMS _wristband_ver_major _wristband_ver_minor
+                               _wristband_ver_revision _wristband_ver_build)
+    if(NOT ${_wristband_part} MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "WRISTBAND_VERSION component is not numeric: '${WRISTBAND_VERSION}'")
+    endif()
+endforeach()
+if(_wristband_ver_major GREATER 255 OR _wristband_ver_minor GREATER 255
+   OR _wristband_ver_revision GREATER 255)
+    message(FATAL_ERROR "WRISTBAND_VERSION major/minor/revision must fit in 8 bits: '${WRISTBAND_VERSION}'")
+endif()
+math(EXPR _wristband_ver_build_wrapped "${_wristband_ver_build} % 32")
+if(NOT _wristband_ver_build EQUAL _wristband_ver_build_wrapped)
+    message(FATAL_ERROR
+        "WRISTBAND_VERSION build component ${_wristband_ver_build} does not fit in the 5-bit image header field (0..31)")
+endif()
+
+find_package(Git QUIET)
+set(WRISTBAND_GCID "" CACHE STRING "8-hex-digit VERSION_GCID (defaults to git HEAD)")
+if(NOT WRISTBAND_GCID)
+    if(GIT_FOUND)
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --short=8 HEAD
+            OUTPUT_VARIABLE _wristband_git_gcid
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+            RESULT_VARIABLE _wristband_git_rc)
+        if(_wristband_git_rc EQUAL 0 AND _wristband_git_gcid MATCHES "^[0-9a-fA-F]+$")
+            string(LENGTH "${_wristband_git_gcid}" _wristband_git_gcid_len)
+        else()
+            set(_wristband_git_gcid_len 0)
+        endif()
+        if(_wristband_git_gcid_len EQUAL 8)
+            set(WRISTBAND_GCID "${_wristband_git_gcid}")
+        endif()
+    endif()
+endif()
+if(NOT WRISTBAND_GCID)
+    set(WRISTBAND_GCID "b2812c5a")
+endif()
+string(TOLOWER "${WRISTBAND_GCID}" WRISTBAND_GCID)
+
+# Use the commit date instead of the wall clock so repeated builds of the same
+# commit are byte-identical.
+set(_wristband_build_time "unknown")
+if(GIT_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" show -s --format=%ci HEAD
+        OUTPUT_VARIABLE _wristband_build_time
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE _wristband_time_rc)
+    if(NOT _wristband_time_rc EQUAL 0 OR NOT _wristband_build_time)
+        set(_wristband_build_time "unknown")
+    endif()
+endif()
+
+set(WRISTBAND_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_include")
+file(MAKE_DIRECTORY "${WRISTBAND_GENERATED_INCLUDE_DIR}")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.h.in"
+    "${WRISTBAND_GENERATED_INCLUDE_DIR}/version.h"
+    @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${WRISTBAND_BOARD_DIR}/mp.ini")
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
@@ -100,16 +192,17 @@ target_compile_definitions(wristband_common INTERFACE REALTEK_OSIF_NO_NAME_ARGS)
 target_link_libraries(wristband_common INTERFACE wristband_platform)
 
 # ---------------------------------------------------------------------------
-# TFLite Micro + CMSIS-NN (prebuilt on D1 for Cortex-M4F hard-float).
-# Build with third_party/tflm_m4:
-#   cmake -S third_party/tflm_m4 -B third_party/tflm_m4/build -G Ninja \
-#         -DCMAKE_TOOLCHAIN_FILE=$PWD/third_party/tflm_m4/arm-none-eabi.cmake \
+# TFLite Micro + CMSIS-NN (prebuilt libraries for Cortex-M4F hard-float).
+# Build with cmake/tflm_m4 before configuring this project:
+#   cmake -S cmake/tflm_m4 -B build/tflm_m4 -G Ninja \
+#         -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/tflm_m4/arm-none-eabi.cmake \
+#         -DTFLM_THIRD_PARTY_ROOT=$PWD/../third_party \
 #         -DPINCH_TFLM_CMSIS_NN=ON
-#   cmake --build third_party/tflm_m4/build --target tflm_micro
+#   cmake --build build/tflm_m4 --target tflm_micro
 # ---------------------------------------------------------------------------
 set(WRISTBAND_THIRD_PARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"
     CACHE PATH "Third-party sources and prebuilt libraries")
-set(WRISTBAND_TFLM_BUILD_DIR "${WRISTBAND_THIRD_PARTY_DIR}/tflm_m4/build"
+set(WRISTBAND_TFLM_BUILD_DIR "${CMAKE_BINARY_DIR}/tflm_m4"
     CACHE PATH "Prebuilt TFLite Micro build directory")
 set(WRISTBAND_TFLM_LIB "${WRISTBAND_TFLM_BUILD_DIR}/tflite-micro/libtflm_micro.a")
 set(WRISTBAND_CMSIS_NN_LIB "${WRISTBAND_TFLM_BUILD_DIR}/cmsis-nn/libcmsis-nn.a")
@@ -144,7 +237,7 @@ if(EXISTS "${WRISTBAND_TFLM_LIB}" AND EXISTS "${WRISTBAND_CMSIS_NN_LIB}")
 else()
     message(FATAL_ERROR
         "Prebuilt TFLite Micro libraries not found under "
-        "${WRISTBAND_TFLM_BUILD_DIR}; build third_party/tflm_m4 first")
+        "${WRISTBAND_TFLM_BUILD_DIR}; build cmake/tflm_m4 first")
 endif()
 
 add_subdirectory(app)

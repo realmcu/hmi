@@ -12,6 +12,7 @@ add_library(wristband_platform STATIC
 )
 
 target_include_directories(wristband_platform PUBLIC
+    ${WRISTBAND_GENERATED_INCLUDE_DIR}
     ${WRISTBAND_SDK_ROOT}/inc
     ${WRISTBAND_SDK_ROOT}/inc/app
     ${WRISTBAND_SDK_ROOT}/inc/bluetooth

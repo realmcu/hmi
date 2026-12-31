@@ -38,6 +38,16 @@ stack (and, for `port/`, the FlashDB / device drivers) exist.
 ## Build
 
 Needs the Arm GNU Toolchain (validated with 13.2.rel1), CMake >= 3.20 and Ninja.
+The TFLite Micro / CMSIS-NN static libraries must be built once (or whenever
+the pinned third-party sources change) before the application itself:
+
+```bash
+cmake -S cmake/tflm_m4 -B build/tflm_m4 -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/tflm_m4/arm-none-eabi.cmake" \
+      -DTFLM_THIRD_PARTY_ROOT="$PWD/../third_party" \
+      -DPINCH_TFLM_CMSIS_NN=ON
+cmake --build build/tflm_m4 --target tflm_micro
+```
 
 ```bash
 ./tools/build.sh            # configure (if needed), build, print the image path
@@ -60,14 +70,27 @@ The board config follows the internal HoneyComb `board/evb_stack_img/honeygui`
 project and the C18 400K flash layout: files sit in the project root,
 `tools/firmware/flash_map.h` is generated from `tools/firmware/flash map.ini`
 (8 MByte flash, 400 KByte app area, 16 KByte FTL, 400 KByte OTA tmp and 128 KByte
-app data at `0x008FA000`), and `mem_config.h` gives the app 70 KByte of the
+app data at `0x008FA000`), and `mem_config.h` gives the app 71 KByte of the
 144 KByte data RAM.
 
 `app.ld` is run through the C preprocessor (it includes `mem_config.h` and
 `tools/firmware/flash_map.h`), producing `build/app.ld.gen`, which is passed to
-`-T`. `APP_GLOBAL_SIZE` reserves 70 KByte for application globals and leaves
+`-T`. `APP_GLOBAL_SIZE` reserves 71 KByte for application globals and leaves
 about 41 KByte for the OSIF heap used by task stacks. Override the config
 directory with `-DWRISTBAND_BOARD_DIR=<dir>`.
+
+## Version and release
+
+`mp.ini` (`Version=major.minor.revision.build`) is the version source. CMake
+generates `build/generated_include/version.h` from it, using the current git
+commit as `VERSION_GCID`, and shadows `sdk/inc/platform/version.h` so the image
+header, boot log and `wristband_MP_*` file name agree.
+
+GitHub release tags use `wristband-v<major>.<minor>.<patch>` (for example
+`Version=1.8.2.31` is released as `wristband-v1.8.2`). Pushing such a tag runs
+`.github/workflows/release.yml`, which builds from the GitHub manifest
+`wristband/rtl8762d-wristband-github.yml` and uploads the firmware zip to the
+GitHub release.
 
 ## Output
 

@@ -1,0 +1,351 @@
+name: Release wristband firmware
+
+# Build the RTL8762D wristband from the public GitHub manifest and publish the
+# firmware images. Tag pushes create a release; manual runs only build unless
+# "publish" is checked.
+on:
+  push:
+    tags:
+      - 'wristband-v*'
+      # Build-only validation tags. They never create a release.
+      - 'wristband-ci-*'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build
+        required: false
+        default: rtl8762d-wristband
+      version:
+        description: Release version (must match mp.ini when set)
+        required: false
+        default: ''
+      publish:
+        description: Create the GitHub release
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wristband-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MANIFEST_REPO: https://github.com/realmcu/HMI-MANIFEST.git
+  MANIFEST_FILE: wristband/rtl8762d-wristband-github.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin >/dev/null 2>&1 || true
+
+          sha="$(git rev-parse HEAD)"
+          mp_version="$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*//p' mp.ini | head -n1 | tr -d '\r')"
+          [ -n "$mp_version" ] || { echo "::error::cannot read Version from mp.ini"; exit 1; }
+
+          # Release tags follow <prefix>-v<major>.<minor>.<patch>.  The fourth
+          # component in mp.ini is the image build number (5-bit in the header).
+          tag_version="$mp_version"
+          if [[ "$mp_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            tag_version="${mp_version%.*}"
+          fi
+          if [[ ! "$tag_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::mp.ini Version $mp_version does not yield a three-part release tag"
+            exit 1
+          fi
+
+          version="${{ inputs.version }}"
+          [ -n "$version" ] || version="$mp_version"
+          if [ "$version" != "$mp_version" ]; then
+            echo "::error::requested version $version does not match mp.ini Version $mp_version"
+            exit 1
+          fi
+
+          mode=build
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+            case "$tag" in
+              wristband-v*)
+                mode=release
+                ref_tag_version="${tag#wristband-v}"
+                ;;
+              wristband-ci-*)
+                mode=build
+                ref_tag_version="$tag_version"
+                ;;
+              *)
+                echo "::error::unexpected tag $tag"
+                exit 1
+                ;;
+            esac
+            if [ "$mode" = "release" ] && [ "$ref_tag_version" != "$tag_version" ]; then
+              echo "::error::tag $tag does not match expected release tag wristband-v${tag_version} (mp.ini Version $version)"
+              exit 1
+            fi
+          else
+            tag="wristband-v${tag_version}"
+          fi
+
+          if [ "$mode" = "release" ] || [ "${{ inputs.publish }}" = "true" ]; then
+            publish=true
+          else
+            publish=false
+          fi
+
+          {
+            echo "sha=$sha"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "title=RTL8762D Wristband ${version}"
+            echo "publish=$publish"
+          } >> "${GITHUB_OUTPUT}"
+
+          echo "Building $tag from $sha (publish=$publish)"
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build gcc-arm-none-eabi \
+            libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib zip
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install west
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install west==1.5.0 pyyaml
+
+      - name: Fetch west workspace
+        shell: bash
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_USERNAME: ${{ vars.GITEE_USERNAME }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          if [ -n "${GITEE_TOKEN:-}" ]; then
+            export GITEE_TOKEN GITEE_USERNAME
+            git config --global credential.https://gitee.com.helper \
+              '!f() { echo username="${GITEE_USERNAME:-realmcu_admin}"; echo "password=${GITEE_TOKEN}"; }; f'
+          fi
+          # Abort stalled Gitee transfers so the retry loop below can run.
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 60
+
+          ws="$GITHUB_WORKSPACE/ws"
+          mkdir -p "$ws"
+          west init -m "$MANIFEST_REPO" --mr master --mf "$MANIFEST_FILE" "$ws"
+          cd "$ws"
+          for attempt in 1 2 3; do
+            if west update --narrow -o=--depth=1; then
+              break
+            fi
+            if [ "$attempt" = "3" ]; then
+              echo "::error::west update failed after 3 attempts"
+              exit 1
+            fi
+            echo "west update failed; retrying in 20s"
+            sleep 20
+          done
+
+      - name: Pin application checkout
+        shell: bash
+        env:
+          BUILD_SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          set -euo pipefail
+          app="$GITHUB_WORKSPACE/ws/wristband"
+          git -C "$app" remote add github https://github.com/realmcu/hmi.git 2>/dev/null || true
+          if ! git -C "$app" fetch --depth=1 github "$BUILD_SHA"; then
+            git -C "$app" fetch --tags --force --depth=1 github "+refs/tags/*:refs/tags/*"
+          fi
+          git -C "$app" fetch --tags --force --depth=1 github "+refs/tags/*:refs/tags/*" || true
+          git -C "$app" checkout --detach "$BUILD_SHA"
+          test "$(git -C "$app" rev-parse HEAD)" = "$BUILD_SHA"
+
+      - name: Build TFLite Micro and CMSIS-NN
+        shell: bash
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE/ws"
+          src_dir="$ws/wristband/cmake/tflm_m4"
+          build_dir="$ws/wristband/build/tflm_m4"
+          cmake -S "$src_dir" -B "$build_dir" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$src_dir/arm-none-eabi.cmake" \
+            -DTFLM_THIRD_PARTY_ROOT="$ws/third_party" \
+            -DPINCH_TFLM_CMSIS_NN=ON
+          cmake --build "$build_dir" --target tflm_micro --parallel "$(nproc)"
+          test -f "$build_dir/tflite-micro/libtflm_micro.a"
+          test -f "$build_dir/cmsis-nn/libcmsis-nn.a"
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE/ws"
+          cd "$ws/wristband"
+          ./tools/build.sh -j "$(nproc)"
+
+      - name: Package firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE/ws"
+          app="$ws/wristband"
+          version="${{ steps.meta.outputs.version }}"
+          dist="$GITHUB_WORKSPACE/dist"
+          rm -rf "$dist"
+          mkdir -p "$dist/image" "$dist/debug"
+
+          [ -f "$app/build/bin/wristband_MP.bin" ] || { echo "::error::wristband_MP.bin was not produced"; exit 1; }
+          [ -f "$app/build/bin/pinch_model_MP.bin" ] || { echo "::error::pinch_model_MP.bin was not produced"; exit 1; }
+          [ -f "$app/build/bin/wristband.bin" ] || { echo "::error::wristband.bin was not produced"; exit 1; }
+          [ -f "$app/build/wristband.elf" ] || { echo "::error::wristband.elf was not produced"; exit 1; }
+
+          mp_bin="$(find "$app/build/bin" -maxdepth 1 -type f -name 'wristband_MP_*' -print -quit)"
+          [ -n "$mp_bin" ] || { echo "::error::versioned wristband_MP_* image was not produced"; exit 1; }
+
+          cp "$app/build/bin/wristband_MP.bin" "$dist/image/wristband_MP_${version}_ota.bin"
+          cp "$mp_bin" "$dist/image/"
+          cp "$app/build/bin/pinch_model_MP.bin" "$dist/image/"
+          cp "$app/build/bin/wristband.bin" "$dist/image/"
+          cp -a "$app/tools/firmware/." "$dist/image/"
+
+          cp "$app/build/wristband.elf" "$app/build/wristband.map" "$dist/debug/"
+          cp "$app/build/bin/wristband.trace" "$dist/debug/"
+          cp "$app/mp.ini" "$dist/debug/mp.ini"
+
+          {
+            echo "version=${version}"
+            echo "tag=${{ steps.meta.outputs.tag }}"
+            echo "commit=$(git -C "$app" rev-parse HEAD)"
+            echo "sdk_commit=$(git -C "$ws/sdk" rev-parse HEAD)"
+            echo "manifest_commit=$(git -C "$ws/.manifest" rev-parse HEAD 2>/dev/null || true)"
+            echo "board=rtl8762d"
+            echo "run=https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > "$dist/debug/build-info.txt"
+          echo "$version" > "$dist/debug/VERSION.txt"
+
+          (cd "$ws" && west manifest --freeze > "$dist/debug/manifest-revisions.yml")
+
+          cat > "$dist/debug/README.txt" <<EOF
+          RTL8762D Wristband firmware ${version}
+
+          Commit: $(git -C "$app" rev-parse HEAD)
+          SDK: $(git -C "$ws/sdk" rev-parse HEAD)
+          Board: RTL8762D (8 MB flash, 400 KB app, C18 400K layout)
+
+          Layout (two directories):
+            image/  flashable images: wristband_MP_${version}_ota.bin,
+                    the versioned wristband_MP_*.bin (MPTool), pinch_model_MP.bin
+                    (USER_DATA2), wristband.bin (J-Link), the base OTA header /
+                    patch / FSBL / upperstack images and flash map.ini.
+            debug/  wristband.elf, wristband.map, wristband.trace, README,
+                    checksums and build metadata.
+
+          Addresses (see image/flash map.ini):
+            OTA header   0x00802000
+            Patch        0x00803000
+            FSBL         0x0080D000
+            Upperstack   0x0080E000
+            App          0x0082C000
+            USER_DATA2   0x00C7C000
+
+          OTA:
+            Use image/wristband_MP_${version}_ota.bin with HoneyOTA
+            (mode normal, target 62d).  The pinch model lives in USER_DATA2 and
+            is not touched by an app-only OTA update.
+
+          MPTool / UART:
+            Flash the versioned wristband_MP_*.bin at 0x0082C000 and
+            pinch_model_MP.bin at 0x00C7C000; see tools/mpcli/wb_loop.py.
+
+          EOF
+
+          (cd "$dist" && find image debug -type f ! -path 'debug/SHA256SUMS' -print0 \
+            | sort -z | xargs -0 sha256sum > debug/SHA256SUMS)
+
+          stage="$GITHUB_WORKSPACE/wristband-${version}"
+          mkdir -p "$stage"
+          cp -a "$dist"/. "$stage/"
+          zip_path="$dist/wristband-${version}-firmware.zip"
+          (cd "$GITHUB_WORKSPACE" && zip -q -r "$zip_path" "wristband-${version}")
+          (cd "$dist" && sha256sum "wristband-${version}-firmware.zip" > "wristband-${version}-firmware.zip.sha256")
+
+          {
+            echo "## ${version}"
+            echo
+            echo "- Commit: \`$(git -C "$app" rev-parse HEAD)\`"
+            echo "- SDK: \`$(git -C "$ws/sdk" rev-parse HEAD)\`"
+            echo "- Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            echo "### Package"
+            echo
+            echo "- \`image/\`: OTA image \`wristband_MP_${version}_ota.bin\`, versioned MPTool image \`$(basename "$mp_bin")\`, \`pinch_model_MP.bin\` (USER_DATA2), \`wristband.bin\`, base OTA/patch/FSBL/upperstack images and \`flash map.ini\`."
+            echo "- \`debug/\`: \`wristband.elf\`, \`wristband.map\`, \`wristband.trace\`, README, checksums and build metadata."
+            echo "- \`wristband-${version}-firmware.zip\`: the complete package."
+            echo
+            echo "### Changes"
+            echo
+            echo '```'
+            git -C "$GITHUB_WORKSPACE" log --oneline -10
+            echo '```'
+          } > "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+
+          ls -lh "$dist"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wristband-firmware-${{ steps.meta.outputs.version }}
+          path: dist/
+          retention-days: 30
+
+      - name: Publish GitHub release
+        if: steps.meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.meta.outputs.title }}
+          SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mapfile -t assets < <(find dist -maxdepth 1 -type f -print | sort)
+          [ "${#assets[@]}" -gt 0 ] || { echo "::error::no release assets found"; exit 1; }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file RELEASE_NOTES.md
+          else
+            # GitHub requires the "workflow" scope for release creation with
+            # target_commitish when newer commits touch .github/workflows,
+            # which GITHUB_TOKEN does not have. Make sure the tag points at
+            # SHA, then create the release without target_commitish.
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              git tag -a "$TAG" "$SHA" -m "$TITLE"
+              git push origin "refs/tags/$TAG"
+            fi
+            gh release create "$TAG" "${assets[@]}" --title "$TITLE" \
+              --notes-file RELEASE_NOTES.md
+          fi
